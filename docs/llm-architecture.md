@@ -29,6 +29,7 @@ flowchart LR
 | `search_knowledge(query)` | 复用 `services.search.search()` 和 `structured-hybrid`，在可见的发布资料中混合检索。 |
 | `get_article(document, article, start_ordinal?)` | 按制度 ID、标题或文号定位发布版本，查找规范化条号并返回按原文顺序排列的切片。 |
 | `get_document_status(document, version_hint?)` | 查询发布版本的文号、时效、生效和核验日期；提供版本线索时核对版次。 |
+| `get_related_documents(document, relation_types?, direction?)` | 查询一部发布制度与其他制度的关系：它废止、修订、依据、引用了谁，以及谁废止、修订、依据、引用了它。只含条文写明或管理员确认过的关系，不含按内容相近推断的；每条关系附所在条文作为可引用的证据。详见 [制度关系图](knowledge-graph.md)。 |
 | `reuse_answer_evidence(turn_id)` | 复核当前会话上下文中已交付答复的原有引用，验证可见性后签发本轮标记。 |
 
 模型用普通 Markdown 表达最终答复，具体监管主张在出处附近附本轮工具发出的不透明标记。FastAPI 保留本轮实际送给模型的摘录和版本；引用只能使用本轮可用标记，最终交付前再次核对来源仍处于发布和授权范围。历史标记、猜测编号与下架资料均不可作为新引用。参见 [工具实现](../backend/app/agent/tools.py) 与 [证据校验](../backend/app/agent/delivery.py)。

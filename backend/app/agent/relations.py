@@ -1,0 +1,161 @@
+"""get_related_documents：查询一部制度与其他制度的关系，并给出可引用的原文依据。
+
+只返回条文里写明、或管理员确认过的关系（引用、依据、修订、废止），不含按内容相近推断的关系：
+推断不是监管事实，不能作为答复的依据。每条关系带上提及处所在条文，模型引用该条文的证据
+标记来支撑“某制度废止了某制度”这类主张；没有记录不代表没有关系，工具结果里会如实注明。
+"""
+
+from typing import Literal
+from uuid import UUID
+
+from pydantic import Field
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.agent.citations import reference_from_chunk
+from app.agent.context import ChatContext
+from app.agent.regulations import (
+    MAX_DOCUMENT_MATCHES,
+    DocumentLookupArguments,
+    document_ambiguity,
+)
+from app.repositories.documents import (
+    DocumentChunkRepository,
+    DocumentVersionRepository,
+)
+from app.repositories.graph import GraphRepository
+
+# 一次最多返回几条关系；证据摘录占用的篇幅有限，宁可少而准
+MAX_RELATIONS = 6
+_EXCERPT_LIMIT = 1_500
+_LABELS = {"repeals": "废止", "amends": "修订", "based_on": "依据", "cites": "引用"}
+_PRIORITY = {"repeals": 0, "amends": 1, "based_on": 2, "cites": 3}
+
+RelatedType = Literal["repeals", "amends", "based_on", "cites"]
+
+
+class RelatedArguments(DocumentLookupArguments):
+    relation_types: list[RelatedType] | None = Field(
+        default=None,
+        max_length=4,
+        description="只看这些关系：repeals 废止、amends 修订、based_on 依据、cites 引用；省略为全部",
+    )
+    direction: Literal["outgoing", "incoming", "both"] = Field(
+        default="both",
+        description="outgoing 为该制度对其他制度所做的（它废止、修订、依据、引用了谁）；"
+        "incoming 为其他制度对它所做的（谁废止、修订、依据、引用了它）",
+    )
+
+
+async def get_related_documents(
+    args: RelatedArguments,
+    document_ids: list[UUID] | None,
+    session: AsyncSession,
+    context: ChatContext,
+) -> dict:
+    types = list(args.relation_types or _LABELS)
+    async with session.begin():
+        matches = await DocumentVersionRepository(session).match_published_reference(
+            args.reference, document_ids, limit=MAX_DOCUMENT_MATCHES
+        )
+        if not matches:
+            return {"error": "DOCUMENT_NOT_FOUND"}
+        if len(matches) > 1:
+            return document_ambiguity(matches)
+        subject = matches[0].document_id
+
+        graph = GraphRepository(session)
+        relations = [
+            relation
+            for relation in await graph.visible_touching([subject], [], types)
+            if relation.source_document_id != relation.target_document_id
+            and (
+                args.direction == "both"
+                or (args.direction == "outgoing")
+                == (relation.source_document_id == subject)
+            )
+        ]
+        relations.sort(
+            key=lambda item: (_PRIORITY[item.relation_type], -item.confidence, item.id)
+        )
+        chosen = relations[:MAX_RELATIONS]
+
+        published = await graph.published_documents(
+            {
+                document_id
+                for relation in chosen
+                for document_id in (
+                    relation.source_document_id,
+                    relation.target_document_id,
+                )
+                if document_id is not None
+            }
+        )
+        chunk_ids = [r.evidence_chunk_id for r in chosen if r.evidence_chunk_id]
+        references = {
+            chunk.id: reference_from_chunk(chunk, version, document)
+            for chunk, version, document in await DocumentChunkRepository(
+                session
+            ).published_with_context(chunk_ids)
+        }
+
+    evidence = context.add_evidence(
+        [
+            references[chunk_id]
+            for chunk_id in dict.fromkeys(chunk_ids)
+            if chunk_id in references
+        ],
+        excerpt_limit=_EXCERPT_LIMIT,
+    )
+    subject_title = published[subject][0].title if subject in published else None
+
+    items = []
+    for relation in chosen:
+        outgoing = relation.source_document_id == subject
+        other_id = (
+            relation.target_document_id if outgoing else relation.source_document_id
+        )
+        other = published.get(other_id) if other_id is not None else None
+        title = other[0].title if other else relation.target_title
+        label = _LABELS[relation.relation_type]
+        items.append(
+            {
+                "direction": "outgoing" if outgoing else "incoming",
+                "relation": relation.relation_type,
+                "statement": (
+                    f"《{subject_title or '该制度'}》{label}《{title}》"
+                    if outgoing
+                    else f"《{title}》{label}《{subject_title or '该制度'}》"
+                ),
+                "counterpart": {
+                    "title": title,
+                    "document_id": str(other[0].id) if other else None,
+                    # 对方不在制度库（或未发布）时，只知道条文里写下的名称
+                    "in_library": other is not None,
+                    "validity_status": other[1].validity_status if other else None,
+                },
+                "cited_article": relation.article,
+                "mentions": relation.mentions,
+                "confirmed_by_admin": relation.review_status == "confirmed",
+                # 引用它支撑这条关系；只有本轮确实发给了模型的证据才给出
+                "evidence_id": (
+                    relation.evidence_chunk_id
+                    if relation.evidence_chunk_id in context.evidence_ids
+                    else None
+                ),
+            }
+        )
+    return {
+        "document": {"title": subject_title, "document_id": str(subject)},
+        "relations": items,
+        "evidence": evidence,
+        "evidence_ids": [
+            chunk_id
+            for chunk_id in dict.fromkeys(chunk_ids)
+            if chunk_id in context.evidence_ids
+        ],
+        "truncated": len(relations) > len(chosen),
+        "note": (
+            "关系由系统从条文中识别，识别不到不代表没有关系；"
+            "时效仍以 get_document_status 为准。"
+        ),
+    }

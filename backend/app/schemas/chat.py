@@ -80,7 +80,11 @@ class ChatProgress(BaseModel):
 
 
 ChatToolName = Literal[
-    "search_knowledge", "get_article", "get_document_status", "reuse_answer_evidence"
+    "search_knowledge",
+    "get_article",
+    "get_document_status",
+    "get_related_documents",
+    "reuse_answer_evidence",
 ]
 ChatStepState = Literal["running", "completed", "failed", "interrupted"]
 

@@ -1001,3 +1001,47 @@ describe('clause-level graph client', () => {
     })
   })
 })
+
+describe('chat stream tool events', () => {
+  it('accepts the relation tool and still rejects tools it does not know', async () => {
+    const turn = 'a7a55e43-8a63-4ed4-bb35-d01155d39dab'
+    const frame = (event: string, data: unknown) =>
+      `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`
+    const stream = (tool: string) =>
+      frame('turn', { turn_id: turn }) +
+      frame('tool', {
+        id: 't1',
+        tool,
+        state: 'completed',
+        target: '某办法',
+        summary: '返回 2 条关系',
+      }) +
+      frame('done', { status: 'answered', answer: '见上。', citations: [], turn_id: turn })
+
+    for (const [tool, accepted] of [
+      ['get_related_documents', true],
+      ['made_up_tool', false],
+    ] as const) {
+      const client = new AuthClient({
+        storage: storage(),
+        fetcher: vi.fn(async (input: string | URL | Request) =>
+          String(input).endsWith('/auth/login')
+            ? json(pair())
+            : new Response(stream(tool), { headers: { 'Content-Type': 'text/event-stream' } }),
+        ),
+      })
+      await client.login('alice', 'Password123')
+      const onEvent = vi.fn()
+      const asked = client.askStream('某办法废止了什么？', onEvent)
+      if (accepted) {
+        await expect(asked).resolves.toMatchObject({ status: 'answered' })
+        expect(onEvent).toHaveBeenCalledWith({
+          type: 'tool',
+          step: expect.objectContaining({ tool, summary: '返回 2 条关系' }),
+        })
+      } else {
+        await expect(asked).rejects.toThrow()
+      }
+    }
+  })
+})

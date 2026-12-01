@@ -7,6 +7,7 @@ from app.agent.articles import ArticleArguments, get_article
 from app.agent.citations import EvidenceId, reference_from_chunk, reference_from_version
 from app.agent.context import ChatContext
 from app.agent.regulations import StatusArguments, get_document_status
+from app.agent.relations import RelatedArguments, get_related_documents
 from app.rag import DEFAULT_INGEST
 from app.rag.pipelines import PipelineRegistry
 from app.rag.pipelines.registry import STRUCTURED_PIPELINE
@@ -22,6 +23,7 @@ MAX_TOOL_EXECUTIONS = 4
 SEARCH_TOOL = "search_knowledge"
 ARTICLE_TOOL = "get_article"
 STATUS_TOOL = "get_document_status"
+RELATED_TOOL = "get_related_documents"
 REUSE_TOOL = "reuse_answer_evidence"
 
 
@@ -38,7 +40,11 @@ class ReuseEvidenceArguments(BaseModel):
 
 
 ToolArguments = (
-    SearchArguments | ArticleArguments | StatusArguments | ReuseEvidenceArguments
+    SearchArguments
+    | ArticleArguments
+    | StatusArguments
+    | RelatedArguments
+    | ReuseEvidenceArguments
 )
 
 
@@ -54,6 +60,12 @@ _TOOL_SCHEMAS = {
     STATUS_TOOL: (
         StatusArguments,
         "查询已发布的制度版本、登记时效、生效和核验日期。指定版本时传入版本线索。",
+    ),
+    RELATED_TOOL: (
+        RelatedArguments,
+        "查询一部已发布制度与其他制度的关系：它废止、修订、依据、引用了谁，"
+        "以及谁废止、修订、依据、引用了它。每条关系附原文依据。"
+        "只含条文写明的关系，没有记录不代表没有。",
     ),
     REUSE_TOOL: (
         ReuseEvidenceArguments,
@@ -101,12 +113,17 @@ def tool_target(args: ToolArguments | None) -> str | None:
         return f"{args.document} · {args.article}"
     if isinstance(args, StatusArguments):
         return " · ".join(part for part in (args.document, args.version_hint) if part)
+    if isinstance(args, RelatedArguments):
+        return args.document
     return None
 
 
 def tool_summary(name: str, result: dict) -> str:
     if error := result.get("error"):
         return _TOOL_ERRORS.get(error, "查询失败")
+    if name == RELATED_TOOL:
+        count = len(result.get("relations", []))
+        return f"返回 {count} 条关系" if count else "没有记录到相关关系"
     matches = result.get("evidence_ids", result.get("evidence", []))
     if not matches:
         return "未取得可引用的依据"
@@ -114,6 +131,7 @@ def tool_summary(name: str, result: dict) -> str:
         SEARCH_TOOL: "条依据",
         ARTICLE_TOOL: "段条文",
         STATUS_TOOL: "个制度版本",
+        RELATED_TOOL: "条关系",
         REUSE_TOOL: "条原有依据",
     }[name]
     return f"返回 {len(matches)} {unit}"
@@ -155,6 +173,10 @@ class ChatTools:
             )
         if isinstance(args, StatusArguments):
             return await get_document_status(
+                args, self.request.document_ids, self.session, context
+            )
+        if isinstance(args, RelatedArguments):
+            return await get_related_documents(
                 args, self.request.document_ids, self.session, context
             )
         if isinstance(args, ReuseEvidenceArguments):

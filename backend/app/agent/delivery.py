@@ -90,6 +90,17 @@ class TurnEvidence:
                     self._alias(original) for original in result["evidence_ids"]
                 ],
             }
+        if "relations" in result:
+            # 关系条目指向支撑它的证据：同样只暴露本轮的不透明标记，不暴露内部切片 ID
+            result = {
+                **result,
+                "relations": [
+                    {**item, "evidence_id": self._alias(item["evidence_id"])}
+                    if item.get("evidence_id") is not None
+                    else item
+                    for item in result["relations"]
+                ],
+            }
         return result
 
 

@@ -364,7 +364,12 @@ interface ChatModelStep {
 
 export interface ChatToolStep {
   id: string
-  tool: 'search_knowledge' | 'get_article' | 'get_document_status' | 'reuse_answer_evidence'
+  tool:
+    | 'search_knowledge'
+    | 'get_article'
+    | 'get_document_status'
+    | 'get_related_documents'
+    | 'reuse_answer_evidence'
   state: ChatStepState
   target?: string | null
   summary?: string | null

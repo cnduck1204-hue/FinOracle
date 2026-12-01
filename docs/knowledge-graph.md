@@ -76,6 +76,15 @@ uv run python scripts/build_graph.py --semantic-only --min-similarity 0.82 --nei
 uv run python scripts/build_graph.py --published-only --llm --llm-limit 100
 ```
 
+## 问答工具
+
+问答 Agent 有一个工具 `get_related_documents`（见 [LLM 架构](llm-architecture.md#工具与证据)），用来回答“某制度被哪些制度废止或修订”“依据哪些上位法”“引用了谁”这类问题。它的约束与其他工具一致：
+
+- 只返回**条文写明或管理员确认过**的关系；语义相近的推断关系和被驳回的关系不返回，因为推断不是监管事实。
+- 每条关系带一句 `statement`（如“《A》废止《B》”）和支撑它的**证据标记**，模型引用该标记，交付前由后端按本轮实际发出的证据核对；关系条目里的证据和证据列表用同一组不透明标记，内部切片 ID 不外露。
+- 结果如实注明“识别不到不代表没有关系”，时效仍以 `get_document_status` 为准；对方不在制度库时只给出条文里写下的名称。
+- 一次最多返回 6 条（废止 > 修订 > 依据 > 引用，同类按置信度），超出时 `truncated` 为真。
+
 ## 条文级下钻
 
 一条关系可能在好几条条文里出现，表 `document_relation_mentions` 保存每一处提及（所在切片、引用了对方的哪一条、摘录，每条关系至多 20 处）。有三处用到它：
