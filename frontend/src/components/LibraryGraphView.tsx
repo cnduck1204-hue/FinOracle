@@ -20,6 +20,7 @@ export interface LibraryGraphFilters {
 }
 
 const MISSING_PREVIEW = 8
+const HUB_PREVIEW = 8
 
 /** 文库的关系图视图：与列表共用同一组筛选条件，所以两处看到的是同一批制度。 */
 export function LibraryGraphView({ filters }: { filters: LibraryGraphFilters }) {
@@ -51,6 +52,15 @@ export function LibraryGraphView({ filters }: { filters: LibraryGraphFilters }) 
   const { graph, expand, expandingId, error: expandError } = useGraphExpansion(overview.data)
   const missing = useMemo(() => (graph ? missingDocuments(graph) : []), [graph])
   const documents = graph?.nodes.filter((node) => node.kind === 'document').length ?? 0
+  // 关系最多的几部制度：新来的人从这里读起，最快知道这批制度的骨架
+  const hubs = useMemo(
+    () =>
+      (graph?.nodes ?? [])
+        .filter((node) => node.kind === 'document' && node.degree > 0)
+        .sort((a, b) => b.degree - a.degree || a.title.localeCompare(b.title, 'zh-CN'))
+        .slice(0, HUB_PREVIEW),
+    [graph],
+  )
 
   return (
     <section className="lib-list-section kg-library" aria-label="制度关系图">
@@ -100,6 +110,22 @@ export function LibraryGraphView({ filters }: { filters: LibraryGraphFilters }) 
           expandingId={expandingId}
           onChanged={overview.reload}
         />
+      )}
+
+      {hubs.length > 0 && (
+        <div className="kg-missing">
+          <div className="kg-missing-head">
+            <h3>关系最多的制度</h3>
+          </div>
+          <ol>
+            {hubs.map((node) => (
+              <li key={node.id}>
+                <Link to={`/library?q=${encodeURIComponent(node.title)}`}>{node.title}</Link>
+                <small>{node.degree} 条关系</small>
+              </li>
+            ))}
+          </ol>
+        </div>
       )}
 
       {missing.length > 0 && (

@@ -10,6 +10,7 @@ const primaryLinks = [
   { path: '/search', label: '全文检索', number: '02' },
   { path: '/library', label: '制度库', number: '03' },
   { path: '/favorites', label: '我的收藏', number: '04' },
+  { path: '/graph', label: '关系图谱', number: '05' },
 ]
 
 const adminLinks = [

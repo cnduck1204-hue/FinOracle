@@ -11,6 +11,7 @@ import { AdminImportNewPage } from './pages/AdminImportNewPage'
 import { AdminImportsPage } from './pages/AdminImportsPage'
 import { AdminUsersPage } from './pages/AdminUsersPage'
 import { FavoritesPage } from './pages/FavoritesPage'
+import { GraphPage } from './pages/GraphPage'
 import { LibraryPage } from './pages/LibraryPage'
 import { SearchPage } from './pages/SearchPage'
 
@@ -127,6 +128,7 @@ export function App() {
             <Route path="/admin/imports/:jobId" element={<AdminImportDetailPage />} />
           </Route>
           <Route path="/library" element={<LibraryPage />} />
+          <Route path="/graph" element={<GraphPage />} />
           <Route path="/search" element={<SearchPage />} />
           <Route path="/favorites" element={<FavoritesPage />} />
         </Route>
