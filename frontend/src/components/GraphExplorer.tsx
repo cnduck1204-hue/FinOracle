@@ -255,7 +255,11 @@ function EdgeDetail({
           {data.occurrences.length > 1 && <OccurrenceList occurrences={data.occurrences} />}
           <p className="chat-source-meta">
             {METHOD_LABELS[edge.method]}，置信度 {data.confidence}
-            {edge.confirmed ? '，管理员已确认。' : '；请以所在条文为准。'}
+            {edge.confirmed
+              ? '，管理员已确认。'
+              : edge.method === 'semantic'
+                ? '；这是按内容相近推断的，条文里并没有写明这层关系。'
+                : '；请以所在条文为准。'}
           </p>
           {data.chunk_id !== null && !showClause && (
             <button type="button" className="text-button" onClick={() => setShowClause(true)}>

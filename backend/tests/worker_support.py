@@ -217,6 +217,14 @@ class MemoryVectorStore(VectorStore):
             if record.version_id != version_id
         }
 
+    def fetch_vectors(self, chunk_ids) -> dict[int, list[float]]:
+        self._check()
+        return {
+            chunk_id: list(self.records[chunk_id].vector)
+            for chunk_id in chunk_ids
+            if chunk_id in self.records
+        }
+
     def by_version(self, version_id) -> list[VectorRecord]:
         return [r for r in self.records.values() if r.version_id == version_id]
 

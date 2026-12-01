@@ -33,6 +33,8 @@ logger = logging.getLogger(__name__)
 
 # VARCHAR 上限；向量化文本已截断到 6000 字（中文约 18 KB）
 _TEXT_MAX_LENGTH = 65535
+# 按切片 ID 取向量时每批的数量
+_FETCH_BATCH = 200
 
 
 @dataclass(frozen=True, slots=True)
@@ -64,6 +66,10 @@ class VectorStore(ABC):
     @abstractmethod
     def delete_by_version(self, version_id: UUID) -> None:
         """删除版本的全部向量；集合或数据不存在时视为已删除。"""
+
+    @abstractmethod
+    def fetch_vectors(self, chunk_ids: Sequence[int]) -> dict[int, list[float]]:
+        """按切片 ID 取回已写入的稠密向量；不存在的切片不在结果里。"""
 
     @abstractmethod
     def search_dense(
@@ -200,6 +206,30 @@ class MilvusVectorStore(MilvusCollection, VectorStore):
             for record in records
         ]
         self._call(lambda client: client.upsert(self.collection, data=data))
+
+    def fetch_vectors(self, chunk_ids: Sequence[int]) -> dict[int, list[float]]:
+        found: dict[int, list[float]] = {}
+
+        def fetch(client: Any) -> None:
+            if not client.has_collection(self.collection):
+                return
+            # 过滤表达式随 ID 数量变长，分批读取
+            for start in range(0, len(chunk_ids), _FETCH_BATCH):
+                batch = [
+                    int(chunk_id)
+                    for chunk_id in chunk_ids[start : start + _FETCH_BATCH]
+                ]
+                rows = client.query(
+                    self.collection,
+                    filter=f"chunk_id in {batch}",
+                    output_fields=["chunk_id", "dense"],
+                    consistency_level="Strong",
+                )
+                for row in rows:
+                    found[int(row["chunk_id"])] = [float(x) for x in row["dense"]]
+
+        self._call(fetch)
+        return found
 
     def search_dense(
         self, vector: Sequence[float], *, version_ids: Sequence[UUID], limit: int

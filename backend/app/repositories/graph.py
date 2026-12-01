@@ -10,6 +10,7 @@ from sqlalchemy.orm import aliased
 
 from app.models.document import Document, DocumentChunk, DocumentVersion
 from app.models.graph import DocumentRelation, RelationMention
+from app.rag import DEFAULT_INGEST
 
 T = TypeVar("T")
 # 自动生成、置信度低于它的关系建议优先复核
@@ -243,6 +244,71 @@ class GraphRepository:
             )
         )
         return result.first()
+
+    # —— 语义相近 ——
+
+    async def published_chunk_layout(self) -> list[Row]:
+        """已发布版本的全部默认方案切片 (切片 ID, 制度 ID, 版本 ID)，按版本与顺序。"""
+        result = await self.session.execute(
+            select(
+                DocumentChunk.id, DocumentChunk.document_id, DocumentChunk.version_id
+            )
+            .join(DocumentVersion, DocumentVersion.id == DocumentChunk.version_id)
+            .where(
+                DocumentVersion.status == "published",
+                DocumentChunk.ingest == DEFAULT_INGEST,
+            )
+            .order_by(DocumentChunk.version_id, DocumentChunk.ordinal)
+        )
+        return list(result.all())
+
+    async def document_titles(self, document_ids: Collection[UUID]) -> dict[UUID, str]:
+        titles: dict[UUID, str] = {}
+        for batch in _batches(document_ids):
+            rows = await self.session.execute(
+                select(Document.id, Document.title).where(Document.id.in_(batch))
+            )
+            titles.update({document_id: title for document_id, title in rows.all()})
+        return titles
+
+    async def stated_pairs(self) -> set[frozenset[UUID]]:
+        """条文里写明、或管理员确认过关系的制度对（不含语义推断）。无方向。"""
+        rows = await self.session.execute(
+            select(
+                DocumentRelation.source_document_id, DocumentRelation.target_document_id
+            ).where(
+                DocumentRelation.method != "semantic",
+                DocumentRelation.target_document_id.is_not(None),
+            )
+        )
+        return {frozenset((source, target)) for source, target in rows.all()}
+
+    async def replace_semantic_relations(
+        self, version_id: UUID, relations: Sequence[DocumentRelation]
+    ) -> int:
+        """替换版本自动生成的语义关系，返回实际写入的条数。
+
+        管理员确认或驳回过的语义关系保留；同一对方已有任何别的关系行（条文写明的、
+        手工的、被驳回的）时不再重复写入，由唯一约束保证每个来源版本对同一对方只有一行。
+        """
+        await self.session.execute(
+            delete(DocumentRelation).where(
+                DocumentRelation.source_version_id == version_id,
+                DocumentRelation.method == "semantic",
+                DocumentRelation.review_status == "auto",
+            )
+        )
+        taken = set(
+            await self.session.scalars(
+                select(DocumentRelation.target_key).where(
+                    DocumentRelation.source_version_id == version_id
+                )
+            )
+        )
+        fresh = [relation for relation in relations if relation.target_key not in taken]
+        self.session.add_all(fresh)
+        await self.session.flush()
+        return len(fresh)
 
     # —— 条文级 ——
 
