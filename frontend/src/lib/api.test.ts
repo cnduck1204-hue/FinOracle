@@ -795,3 +795,83 @@ describe('authentication client', () => {
     expect(result.confidence).toEqual(confidence)
   })
 })
+
+describe('knowledge graph client', () => {
+  const body = {
+    nodes: [{ id: 'doc-1', kind: 'document', title: '甲办法' }],
+    edges: [{ id: 5, source: 'doc-1', target: 'ext:law', relation_type: 'cites' }],
+    truncated: true,
+    center: 'doc-1',
+  }
+
+  async function signedIn(respond: (url: URL) => Response) {
+    const calls: URL[] = []
+    const client = new AuthClient({
+      storage: storage(),
+      fetcher: vi.fn(async (input: string | URL | Request) => {
+        if (String(input).endsWith('/auth/login')) return json(pair())
+        const url = new URL(String(input), 'http://localhost')
+        calls.push(url)
+        return respond(url)
+      }),
+    })
+    await client.login('alice', 'Password123')
+    return { client, calls }
+  }
+
+  it('asks for the overview with the library filters and for the other views by id', async () => {
+    const { client, calls } = await signedIn(() => json(body))
+
+    const overview = await client.getGraphOverview({
+      q: '资本',
+      category: '银行监管',
+      include_repealed: false,
+      external: false,
+      limit: 50,
+    })
+    expect(overview.truncated).toBe(true)
+    expect(overview.center).toBe('doc-1')
+    expect(Object.fromEntries(calls[0].searchParams)).toEqual({
+      q: '资本',
+      category: '银行监管',
+      include_repealed: 'false',
+      external: 'false',
+      limit: '50',
+    })
+    expect(calls[0].pathname).toBe('/api/v1/graph/overview')
+
+    await client.getGraphSubgraph(['doc-a', 'doc-b'])
+    expect(calls[1].pathname).toBe('/api/v1/graph/subgraph')
+    expect(calls[1].searchParams.getAll('document_ids')).toEqual(['doc-a', 'doc-b'])
+
+    await client.getGraphNeighborhood('doc 1', 2)
+    expect(calls[2].pathname).toBe('/api/v1/graph/documents/doc%201')
+    expect(calls[2].searchParams.get('depth')).toBe('2')
+  })
+
+  it('reads the evidence of one edge and checks it is the edge that was asked for', async () => {
+    const evidence = { id: 5, excerpt: '……同时废止……' }
+    const { client, calls } = await signedIn((url) =>
+      json(url.pathname.endsWith('/edges/5') ? evidence : { ...evidence, id: 6 }),
+    )
+    expect(await client.getGraphEdge(5)).toEqual(evidence)
+    expect(calls[0].pathname).toBe('/api/v1/graph/edges/5')
+    await expect(client.getGraphEdge(9)).rejects.toMatchObject({ code: 'INVALID_RESPONSE' })
+  })
+
+  it('rejects a response that is not a graph', async () => {
+    const { client } = await signedIn(() => json({ nodes: [{ title: '没有编号' }], edges: [] }))
+    await expect(client.getGraphOverview()).rejects.toBeInstanceOf(ApiError)
+    await expect(client.getGraphOverview()).rejects.toMatchObject({ status: 502 })
+  })
+
+  it('treats a missing truncated flag as not truncated', async () => {
+    const { client } = await signedIn(() => json({ nodes: [], edges: [] }))
+    expect(await client.getGraphOverview()).toEqual({
+      nodes: [],
+      edges: [],
+      truncated: false,
+      center: null,
+    })
+  })
+})

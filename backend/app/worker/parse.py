@@ -13,18 +13,28 @@ from app.repositories.documents import (
     DocumentChunkRepository,
     DocumentVersionRepository,
 )
+from app.repositories.graph import GraphRepository
 from app.repositories.import_jobs import ImportJobRepository
 from app.services.document_errors import version_not_found
+from app.services.graph_build import build_version_relations_quietly
 from app.worker.runtime import JobContext
 
 
 class ParseHandler:
     kind = "parse"
 
-    def __init__(self, parser: UnitParser, *, auto_approve: bool = False) -> None:
+    def __init__(
+        self,
+        parser: UnitParser,
+        *,
+        auto_approve: bool = False,
+        build_graph: bool = True,
+    ) -> None:
         self.parser = parser
         # 为 True 时，完整解析（没有待 OCR 图片）的版本直接进入向量化，无需人工批准
         self.auto_approve = auto_approve
+        # 解析完成后抽取制度关系；失败只记录日志，不影响解析结果
+        self.build_graph = build_graph
 
     async def run(self, context: JobContext) -> None:
         source = await self._start(context)
@@ -66,6 +76,8 @@ class ParseHandler:
             await DocumentChunkRepository(session).replace_for_version(
                 version, parsed.chunks
             )
+            # 旧切片已被替换，此前的关系引用的证据切片随之失效，先清除再重建
+            await GraphRepository(session).delete_for_version(version.id)
             version.status = "parsed"
             version.parse_status = parsed.status
             version.page_count = parsed.page_count
@@ -83,4 +95,6 @@ class ParseHandler:
                         created_by=context.job.created_by,
                     )
                 )
+            if self.build_graph:
+                await build_version_relations_quietly(session, version.id)
             context.succeed(job)

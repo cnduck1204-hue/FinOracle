@@ -6,6 +6,7 @@ from app.models.document import (
     VersionIndex,
 )
 from app.models.favorite import Favorite, FavoriteFolder
+from app.models.graph import DocumentRelation
 from app.models.import_job import ImportJob
 from app.models.user import User
 
@@ -14,6 +15,7 @@ __all__ = [
     "ChatSessionEvent",
     "Document",
     "DocumentChunk",
+    "DocumentRelation",
     "DocumentVersion",
     "Favorite",
     "FavoriteFolder",

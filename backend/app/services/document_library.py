@@ -2,7 +2,7 @@
 
 import mimetypes
 from collections import Counter
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from typing import Literal
 from urllib.parse import quote
@@ -407,19 +407,16 @@ async def get_library_facets(session: AsyncSession) -> LibraryFacetsResponse:
     )
 
 
-async def list_library_documents(
-    session: AsyncSession,
+def filter_library_rows(
+    rows: Iterable[tuple[Document, DocumentVersion]],
     *,
-    page: int,
-    page_size: int,
     q: str | None = None,
     category: str | None = None,
     tag: str | None = None,
     validity_status: ValidityStatus | None = None,
     include_repealed: bool = True,
-) -> LibraryDocumentPage:
-    async with session.begin():
-        rows = await DocumentVersionRepository(session).list_published_with_documents()
+) -> list[tuple[Document, DocumentVersion]]:
+    """制度库列表与关系图共用的筛选，两处看到的是同一批制度。"""
     keyword = q.strip().casefold() if q else ""
     tag_needle = tag.strip().casefold() if tag else ""
     filtered: list[tuple[Document, DocumentVersion]] = []
@@ -454,6 +451,30 @@ async def list_library_documents(
             if keyword not in haystack:
                 continue
         filtered.append((document, version))
+    return filtered
+
+
+async def list_library_documents(
+    session: AsyncSession,
+    *,
+    page: int,
+    page_size: int,
+    q: str | None = None,
+    category: str | None = None,
+    tag: str | None = None,
+    validity_status: ValidityStatus | None = None,
+    include_repealed: bool = True,
+) -> LibraryDocumentPage:
+    async with session.begin():
+        rows = await DocumentVersionRepository(session).list_published_with_documents()
+    filtered = filter_library_rows(
+        rows,
+        q=q,
+        category=category,
+        tag=tag,
+        validity_status=validity_status,
+        include_repealed=include_repealed,
+    )
     # 现行有效制度优先展示，同状态按更新时间倒序
     filtered.sort(
         key=lambda pair: (

@@ -7,6 +7,7 @@ import { SKIP, visit } from 'unist-util-visit'
 import { useAuth } from '../auth/AuthProvider'
 import { errorMessage } from '../lib/api'
 import { formatDate } from '../lib/dates'
+import { citedDocumentIds } from '../lib/graph'
 import { articlePath, pageLabel } from '../lib/ingestion'
 import type {
   ChatAnswerContent,
@@ -18,6 +19,7 @@ import type {
 import { useResource } from '../lib/useResource'
 import { ValidityTag } from './IngestionUi'
 import { Notice } from './Notice'
+import { RelationGraphPanel } from './RelationGraphPanel'
 import { SaveFavoriteDialog, type SaveFavoriteTarget } from './SaveFavoriteDialog'
 
 function answerMarkdown(
@@ -354,6 +356,9 @@ export const ChatAnswer = memo(function ChatAnswer({
         >
           <AnswerMarkdown body={answer} />
         </div>
+        {!live && outcome.citations.length > 0 && (
+          <RelationGraphPanel documentIds={citedDocumentIds(outcome.citations).slice(0, 50)} />
+        )}
       </div>
       {selected && (
         <CitationPanel

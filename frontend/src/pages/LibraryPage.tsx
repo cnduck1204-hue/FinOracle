@@ -5,6 +5,7 @@ import {
   ExternalLink,
   Layers,
   LoaderCircle,
+  Network,
   Pencil,
   Plus,
   RotateCw,
@@ -17,6 +18,7 @@ import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { useAuth } from '../auth/AuthProvider'
 import { Dialog } from '../components/Dialog'
 import { Field } from '../components/IngestionForms'
+import { LibraryGraphView } from '../components/LibraryGraphView'
 import {
   LoadFailure,
   LoadingState,
@@ -362,6 +364,8 @@ export function LibraryPage() {
   const published = params.get('published') ?? ''
   const hideRepealed = params.get('include_repealed') === 'false'
   const page = Math.max(1, Number(params.get('page')) || 1)
+  // 已发布视图可在列表与关系图之间切换，两者共用同一组筛选条件
+  const layout = view === 'published' && params.get('layout') === 'graph' ? 'graph' : 'list'
 
   const [text, setText] = useState(q)
   const [reading, setReading] = useState<LibraryDocumentSummary | null>(null)
@@ -376,7 +380,7 @@ export function LibraryPage() {
   const facets = useResource(() => client.getLibraryFacets(), [client])
   const publishedList = useResource(
     () =>
-      view === 'published'
+      view === 'published' && layout === 'list'
         ? client.listLibraryDocuments({
             page,
             page_size: PAGE_SIZE,
@@ -387,7 +391,7 @@ export function LibraryPage() {
             include_repealed: !hideRepealed,
           })
         : Promise.resolve(null),
-    [client, view, page, q, category, tag, validity, hideRepealed],
+    [client, view, layout, page, q, category, tag, validity, hideRepealed],
   )
   const manageList = useResource(
     () =>
@@ -521,6 +525,33 @@ export function LibraryPage() {
           </div>
         )}
 
+        {view === 'published' && (
+          <div className="lib-view-bar">
+            <div className="lib-view-tabs" role="tablist" aria-label="已发布制度的展示方式">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={layout === 'list'}
+                className={`lib-view-tab${layout === 'list' ? ' active' : ''}`}
+                onClick={() => updateParams({ layout: null })}
+              >
+                <BookOpen size={14} aria-hidden="true" />
+                列表
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={layout === 'graph'}
+                className={`lib-view-tab${layout === 'graph' ? ' active' : ''}`}
+                onClick={() => updateParams({ layout: 'graph' })}
+              >
+                <Network size={14} aria-hidden="true" />
+                关系图
+              </button>
+            </div>
+          </div>
+        )}
+
         <form className="lib-search-row" onSubmit={submitSearch}>
           <div className="input-wrap lib-search-input">
             <Search size={15} aria-hidden="true" />
@@ -635,7 +666,9 @@ export function LibraryPage() {
         </Notice>
       )}
 
-      {view === 'published' ? (
+      {layout === 'graph' ? (
+        <LibraryGraphView filters={{ q, category, tag, validity, hideRepealed }} />
+      ) : view === 'published' ? (
         <>
           {publishedList.loading && <LoadingState>正在加载制度库…</LoadingState>}
           {Boolean(publishedList.error) && (

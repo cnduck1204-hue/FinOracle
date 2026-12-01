@@ -1,0 +1,402 @@
+/* 制度关系图：问答下方的关系图面板与制度库的关系图视图。颜色全部取自页面令牌。 */
+
+.kg-wrap {
+  /* 图组件按这些名称读取颜色，明暗主题随令牌一起切换 */
+  --kg-ink: var(--ink);
+  --kg-ink-secondary: var(--ink-secondary);
+  --kg-ink-subtle: var(--ink-subtle);
+  --kg-surface: var(--surface);
+  --kg-focus: var(--signal);
+  --kg-danger: var(--danger);
+
+  position: relative;
+  min-width: 0;
+  border: 1px solid var(--border-strong);
+  background: var(--surface) var(--hatch);
+}
+
+.kg-canvas {
+  position: absolute;
+  inset: 0;
+  font-family: var(--font-sans);
+}
+
+.kg-toolbar {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+}
+
+.kg-toolbar .icon-button + .icon-button {
+  border-top-color: var(--border-subtle);
+}
+
+.kg-explorer {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+/* —— 图例：同时是关系类型的显示开关 —— */
+
+.kg-legend {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.kg-legend-group {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.kg-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 30px;
+  padding: 0 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 12.5px;
+  font-weight: 500;
+  transition:
+    background var(--t-fast),
+    opacity var(--t-fast);
+}
+
+.kg-legend-item:hover {
+  background: var(--surface-hover);
+}
+
+.kg-legend-item small {
+  color: var(--ink-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.kg-legend-item.off {
+  opacity: 0.5;
+  text-decoration: line-through;
+}
+
+.kg-glyph {
+  flex: none;
+  color: var(--ink-subtle);
+}
+
+.kg-glyph-based_on {
+  color: var(--ink);
+}
+
+.kg-glyph-amends {
+  color: var(--ink-secondary);
+}
+
+.kg-glyph-repeals {
+  color: var(--danger);
+}
+
+.kg-legend-nodes {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  margin: 0;
+  color: var(--ink-muted);
+  font-size: 12px;
+}
+
+.kg-legend-nodes .kg-key + * {
+  margin-left: 0;
+}
+
+.kg-key {
+  display: inline-block;
+  width: 11px;
+  height: 11px;
+  margin-left: 8px;
+  border: 2px solid var(--ink);
+  border-radius: 50%;
+}
+
+.kg-key:first-child {
+  margin-left: 0;
+}
+
+.kg-key-focus {
+  background: var(--signal);
+}
+
+.kg-key-doc {
+  background: var(--ink);
+}
+
+.kg-key-external {
+  border-style: dashed;
+  border-color: var(--ink-subtle);
+  background: var(--surface);
+}
+
+.kg-legend-state {
+  margin-left: 8px;
+}
+
+/* —— 图与详情 —— */
+
+.kg-stage {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+  align-items: start;
+}
+
+.kg-detail {
+  position: relative;
+  max-height: 560px;
+  overflow: auto;
+}
+
+/* 宽画布：详情悬浮在图上。画布尺寸不变，选中节点时图不会重新缩放或跳动 */
+.kg-stage.overlay .kg-detail {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  z-index: 3;
+  width: min(340px, calc(100% - 20px));
+  max-height: calc(100% - 20px);
+}
+
+.kg-detail h4 {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+.kg-detail blockquote {
+  margin: 0;
+}
+
+.kg-detail-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 14px;
+}
+
+.kg-relation-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 1px 8px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface-subtle);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.kg-relation-pill.kg-type-repeals,
+.text-button.kg-type-repeals {
+  color: var(--bad-text);
+}
+
+.kg-clause {
+  margin-top: 6px;
+}
+
+.kg-hint {
+  margin: 0;
+  color: var(--ink-muted);
+  font-size: 12px;
+}
+
+/* —— 与图等价的关系列表 —— */
+
+.kg-table summary {
+  cursor: pointer;
+  color: var(--ink-secondary);
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.kg-table-scroll {
+  max-height: 320px;
+  margin-top: 8px;
+  overflow: auto;
+  border: 1px solid var(--border);
+}
+
+.kg-table table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.kg-table th,
+.kg-table td {
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--border-subtle);
+  text-align: left;
+  vertical-align: top;
+}
+
+.kg-table th {
+  position: sticky;
+  top: 0;
+  background: var(--surface-subtle);
+  color: var(--ink-muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.kg-table td:last-child {
+  font-variant-numeric: tabular-nums;
+}
+
+.kg-table .text-button {
+  margin: 0;
+  padding: 2px 4px;
+  text-align: left;
+}
+
+/* —— 问答下方的面板 —— */
+
+.kg-chat-panel {
+  margin-top: 16px;
+  border-top: 1px solid var(--border-subtle);
+  padding-top: 8px;
+}
+
+.kg-chat-toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 8px 4px;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 600;
+  text-align: left;
+}
+
+.kg-chat-toggle small {
+  flex: 1;
+  color: var(--ink-muted);
+  font-size: 12px;
+  font-weight: 400;
+}
+
+.kg-chat-toggle:hover {
+  background: var(--surface-hover);
+}
+
+.kg-chevron {
+  transition: transform var(--t-fast);
+}
+
+.kg-chat-toggle[aria-expanded='true'] .kg-chevron {
+  transform: rotate(180deg);
+}
+
+.kg-chat-body {
+  padding: 8px 0 4px;
+}
+
+/* —— 制度库的关系图视图 —— */
+
+.kg-library {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.kg-library-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.kg-summary {
+  margin: 0;
+  color: var(--ink-secondary);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+.kg-missing {
+  padding: 16px 18px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+}
+
+.kg-missing-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 8px;
+}
+
+.kg-missing h3 {
+  margin: 0;
+  font-size: 14px;
+}
+
+.kg-missing ol {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: 2px 24px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.kg-missing li {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 5px 0;
+  border-bottom: 1px solid var(--border-subtle);
+  font-size: 13px;
+}
+
+.kg-missing li small {
+  flex: none;
+  color: var(--ink-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 640px) {
+  /* 窄屏：详情回到图下方，不遮挡本就不大的画布 */
+  .kg-stage.overlay .kg-detail {
+    position: relative;
+    top: auto;
+    right: auto;
+    width: auto;
+    max-height: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .kg-chevron,
+  .kg-legend-item {
+    transition: none;
+  }
+}

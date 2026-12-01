@@ -5,6 +5,7 @@ from app.api.v1.endpoints.auth import router as auth_router
 from app.api.v1.endpoints.chat import router as chat_router
 from app.api.v1.endpoints.documents import router as documents_router
 from app.api.v1.endpoints.favorites import router as favorites_router
+from app.api.v1.endpoints.graph import router as graph_router
 from app.api.v1.endpoints.health import router as health_router
 from app.api.v1.endpoints.imports import router as imports_router
 from app.api.v1.endpoints.library import router as library_router
@@ -30,6 +31,7 @@ api_router.include_router(
 
 api_router.include_router(search_router, prefix="/search", tags=["search"])
 api_router.include_router(library_router, prefix="/library", tags=["library"])
+api_router.include_router(graph_router, prefix="/graph", tags=["graph"])
 api_router.include_router(chat_router, prefix="/chat", tags=["chat"])
 api_router.include_router(favorites_router, prefix="/favorites", tags=["favorites"])
 

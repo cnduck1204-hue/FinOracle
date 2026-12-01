@@ -32,6 +32,19 @@
 | `GET` / `POST /favorites` | 分页查询收藏列表 / 新增收藏 |
 | `PATCH` / `DELETE /favorites/{favorite_id}` | 更新收藏备注/目录/标签或取消收藏 |
 
+## 制度关系图
+
+登录用户可查看制度之间的引用、依据、修订与废止关系。可见范围与制度库一致：节点是有已发布版本的制度，边只采用来源为已发布版本的关系；条文引用、但库内没有（或未发布）的制度以“未收录”节点出现。设计与识别规则见 [制度关系图](knowledge-graph.md)。
+
+| 接口 | 说明 |
+| --- | --- |
+| `GET /graph/overview` | 按制度库筛选条件（`q`、`category`、`tag`、`validity_status`、`include_repealed`）查看制度之间的关系；`external=false` 不含未收录制度，`limit` 为节点上限（10–300，默认 120），超出时保留连接最多的 |
+| `GET /graph/subgraph` | 一组制度（`document_ids`，至多 50 个）及其直接相连的制度，供问答展示引用制度的关系；未发布的制度被忽略 |
+| `GET /graph/documents/{document_id}` | 以某部制度为中心的邻域（`depth` 为 1 或 2）；制度未发布时 404 |
+| `GET /graph/edges/{edge_id}` | 一条关系的原文依据：摘录、所在切片 `chunk_id`、识别方法与置信度；来源版本未发布时 404 |
+
+以上接口均支持 `types`（可重复）限定关系类型：`cites`、`based_on`、`amends`、`repeals`。响应为 `{nodes, edges, truncated, center}`。节点 `id` 对库内制度是制度 ID，对未收录制度是 `ext:` 加规范化标题；边的方向是“发出关系的制度 → 对方”。
+
 ## 文档入库与版本管理（管理员）
 
 以下接口均需管理员 Bearer Access Token。上传后返回 202 `ImportJob`，由后台 worker 解析并按配置自动进入向量化；详情见 [文档入库架构](document-ingestion.md)。

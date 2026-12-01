@@ -1,4 +1,5 @@
 import { readChatStream } from './chat-stream'
+import type { GraphEdgeEvidence, GraphOverviewQuery, GraphResponse } from './graph'
 import type {
   ChatOutcome,
   ChatReference,
@@ -121,6 +122,29 @@ function validateRecord<T>(value: unknown, what: string): T {
   if (!hasId(value))
     throw new ApiError(`${what}未能正确返回，请稍后重试。`, 502, 'INVALID_RESPONSE')
   return value as T
+}
+
+function validateGraph(value: unknown): GraphResponse {
+  const graph = value as Partial<GraphResponse> | null
+  if (
+    !graph ||
+    !Array.isArray(graph.nodes) ||
+    !Array.isArray(graph.edges) ||
+    !graph.nodes.every((node) => typeof node?.id === 'string' && typeof node.title === 'string') ||
+    !graph.edges.every(
+      (edge) =>
+        Number.isSafeInteger(edge?.id) &&
+        typeof edge.source === 'string' &&
+        typeof edge.target === 'string',
+    )
+  )
+    throw new ApiError('关系图未能正确返回，请稍后重试。', 502, 'INVALID_RESPONSE')
+  return {
+    nodes: graph.nodes,
+    edges: graph.edges,
+    truncated: graph.truncated === true,
+    center: typeof graph.center === 'string' ? graph.center : null,
+  }
 }
 
 const pageParams = (query: { page?: number; page_size?: number }) =>
@@ -740,6 +764,57 @@ export class AuthClient {
       (item) => typeof (item as { id?: unknown } | null)?.id === 'number',
       '条文列表',
     )
+  }
+
+  async getGraphOverview(
+    query: GraphOverviewQuery = {},
+    signal?: AbortSignal,
+  ): Promise<GraphResponse> {
+    const params = new URLSearchParams()
+    if (query.q?.trim()) params.set('q', query.q.trim())
+    if (query.category?.trim()) params.set('category', query.category.trim())
+    if (query.tag?.trim()) params.set('tag', query.tag.trim())
+    if (query.validity_status) params.set('validity_status', query.validity_status)
+    if (query.include_repealed !== undefined)
+      params.set('include_repealed', String(query.include_repealed))
+    if (query.external !== undefined) params.set('external', String(query.external))
+    if (query.limit) params.set('limit', String(query.limit))
+    return validateGraph(
+      await this.protectedRequest<unknown>(`/graph/overview?${params}`, { signal }),
+    )
+  }
+
+  async getGraphSubgraph(
+    documentIds: readonly string[],
+    signal?: AbortSignal,
+  ): Promise<GraphResponse> {
+    const params = new URLSearchParams()
+    for (const id of documentIds) params.append('document_ids', id)
+    return validateGraph(
+      await this.protectedRequest<unknown>(`/graph/subgraph?${params}`, { signal }),
+    )
+  }
+
+  async getGraphNeighborhood(
+    documentId: string,
+    depth = 1,
+    signal?: AbortSignal,
+  ): Promise<GraphResponse> {
+    return validateGraph(
+      await this.protectedRequest<unknown>(
+        `/graph/documents/${encodeURIComponent(documentId)}?depth=${depth}`,
+        { signal },
+      ),
+    )
+  }
+
+  async getGraphEdge(edgeId: number, signal?: AbortSignal): Promise<GraphEdgeEvidence> {
+    const result = await this.protectedRequest<GraphEdgeEvidence | null>(`/graph/edges/${edgeId}`, {
+      signal,
+    })
+    if (!result || result.id !== edgeId || typeof result.excerpt !== 'string')
+      throw new ApiError('关系依据未能正确返回，请稍后重试。', 502, 'INVALID_RESPONSE')
+    return result
   }
 
   async listVersions(documentId: string): Promise<DocumentVersion[]> {

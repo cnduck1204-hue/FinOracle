@@ -15,6 +15,12 @@ def version_not_found() -> AppException:
     )
 
 
+def relation_not_found() -> AppException:
+    return AppException(
+        code="RELATION_NOT_FOUND", message="制度关系不存在", status_code=404
+    )
+
+
 def job_not_found() -> AppException:
     return AppException(
         code="IMPORT_JOB_NOT_FOUND", message="导入任务不存在", status_code=404
