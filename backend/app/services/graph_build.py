@@ -23,6 +23,9 @@ from app.services.document_errors import version_not_found
 
 logger = logging.getLogger(__name__)
 
+# 目标是靠“标题差一个字”的容错解析到的，置信度相应降低
+FUZZY_PENALTY = 15
+
 
 def _normalized_numbers(raw_numbers: list[str]) -> list[str]:
     return [number for raw in raw_numbers if (number := extract_number(raw))]
@@ -70,6 +73,10 @@ async def build_version_relations(
     relations: list[tuple[DocumentRelation, list[RelationMention]]] = []
     for item in extracted:
         target = index.resolve(item.target_title, item.target_number)
+        confidence = item.confidence
+        if target is None and (target := index.resolve_fuzzy(item.target_title)):
+            # 标题只差一个字，多半是 OCR 识别错误；能连上，但置信度低于精确匹配
+            confidence = max(40, confidence - FUZZY_PENALTY)
         if target == document.id:
             continue
         # 解析不到、名称也不像制度的引用（书名、表格名等）不进入图
@@ -84,7 +91,7 @@ async def build_version_relations(
             target_number=item.target_number,
             relation_type=item.relation_type,
             method="rule",
-            confidence=item.confidence,
+            confidence=confidence,
             mentions=min(item.mentions, 32000),
             article=item.article,
             evidence_chunk_id=item.chunk_id,

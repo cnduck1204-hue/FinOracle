@@ -9,6 +9,8 @@
 - 修订：``对《X》进行了修订``、``在《X》第N条增加……``。
 - 依据：``根据《X》……制定``。
 - 引用：其余的书名号引用。
+- 批量废止通知：“关于部分规范性文件废止和宣布失效的通知”的附件按“序号、标题、文号”逐件列出，
+  逐件识别为废止，以文号解析。
 """
 
 import re
@@ -45,6 +47,8 @@ _ARTICLE = re.compile(
 )
 _REPEAL_TAIL = re.compile(
     rf"^(?:(?:、|和|及|与)《[^《》]+》(?:{_PAREN})?)*"
+    # “自本通知印发之日起废止”“自本办法施行之日起同时废止”
+    r"(?:自[^，。；《》（）]{1,20}之日起)?"
     r"(?:同时|一并|予以|均)?(?:废止|失效|停止执行|不再执行)"
 )
 _REPEAL_BEFORE = re.compile(r"(?:废止|停止执行|宣布失效)$")
@@ -58,6 +62,10 @@ _URL = re.compile(r"^(?:https?:|www\.)", re.IGNORECASE)
 # 《X》（文号，以下简称《Y》）：后文的《Y》指的就是 X
 _ANY_PAREN = re.compile(r"^[（(][^（）()]*[）)]")
 _ALIAS = re.compile(r"简称《([^《》]{2,60})》")
+# 批量废止通知附件里一件文件的文号行，如“银监发〔2009〕37号”，个别带多出的右括号
+_LIST_NUMBER = re.compile(r"^[（(]?[一-鿿]{1,14}[〔\[（(]\d{4}[〕\]）)]\d+号[）)]?$")
+_LIST_INDEX = re.compile(r"^\d{1,3}$")
+_MIN_LISTED_TITLE = 6
 
 
 @dataclass(frozen=True, slots=True)
@@ -213,6 +221,60 @@ def _mentions(
     return found
 
 
+def _is_repeal_notice(title: str) -> bool:
+    """“关于部分规范性文件废止和宣布失效的通知”一类，正文是被废止文件的清单。"""
+    return bool(re.search("废止|失效", title)) and title.strip().endswith(
+        ("通知", "公告", "决定")
+    )
+
+
+def _listed_documents(text: str) -> list[tuple[str, str | None]]:
+    """清单里逐件列出的 (标题, 规范化文号)。
+
+    附件按“序号、标题（可能折成几行）、文号”排版，序号和文号各占一行，所以按行解析；
+    清单以外的段落没有单独成行的文号，不会被误判。
+    """
+    items: list[tuple[str, str | None]] = []
+    title: list[str] = []
+    for line in (line.strip() for line in text.splitlines()):
+        if not line:
+            continue
+        if _LIST_INDEX.match(line):
+            title = []
+        elif title and _LIST_NUMBER.match(line):
+            items.append(("".join(title), extract_number(line)))
+            title = []
+        else:
+            title.append(compact(line))
+    return [(name, number) for name, number in items if len(name) >= _MIN_LISTED_TITLE]
+
+
+def _repeal_list_relations(
+    chunks: Sequence[ChunkText], own_keys: frozenset[str]
+) -> list[ExtractedRelation]:
+    found: dict[str, ExtractedRelation] = {}
+    for chunk in chunks:
+        for title, number in _listed_documents(chunk.text):
+            key = canonical_key(title)
+            if not key or key in own_keys or key in found:
+                continue
+            excerpt = f"{title}（{number}）" if number else title
+            found[key] = ExtractedRelation(
+                relation_type=REPEALS,
+                target_title=title,
+                target_key=key,
+                target_number=number,
+                article=None,
+                chunk_id=chunk.chunk_id,
+                excerpt=excerpt[:200],
+                mentions=1,
+                confidence=95 if number else 90,
+                regulation_like=True,
+                occurrences=(Occurrence(chunk.chunk_id, REPEALS, None, excerpt[:200]),),
+            )
+    return list(found.values())[:MAX_RELATIONS]
+
+
 def extract_relations(
     chunks: Sequence[ChunkText],
     *,
@@ -224,6 +286,10 @@ def extract_relations(
     own_numbers 是本制度各版本登记的文号（已规范化），文号相同的引用也视为自引。
     """
     own_keys = frozenset({canonical_key(own_title)})
+    if _is_repeal_notice(own_title) and (
+        listed := _repeal_list_relations(chunks, own_keys)
+    ):
+        return listed
     numbers = frozenset(own_numbers)
     aliases = _aliases(chunks)
     demote_repeals = _quotes_other_regulations(own_title)
