@@ -323,6 +323,53 @@ def test_edge_evidence_points_back_to_the_source_text(search):
     assert body["target_document_id"] is None and body["version"]["id"]
 
 
+def test_rejected_relations_are_hidden_everywhere_and_confirmed_ones_are_marked(search):
+    ids = search.ids
+    rejected = relate(
+        search, ids.securities, "cites", "被驳回的条例", review_status="rejected"
+    )
+    confirmed = relate(
+        search, ids.securities, "amends", "被确认的条例", review_status="confirmed"
+    )
+
+    body = search.client.get(f"{URL}/documents/{ids.securities.id}").json()
+    assert [edge["id"] for edge in body["edges"]] == [confirmed]
+    assert body["edges"][0]["confirmed"] is True
+    assert search.client.get(f"{URL}/edges/{rejected}").status_code == 404
+    assert search.client.get(f"{URL}/edges/{confirmed}").json()["confirmed"] is True
+    overview = search.client.get(URL + "/overview").json()
+    assert rejected not in [edge["id"] for edge in overview["edges"]]
+
+
+def test_semantic_relations_never_point_at_unpublished_documents(search):
+    ids = search.ids
+    near = relate(
+        search,
+        ids.securities,
+        "related",
+        "非银行支付机构监督管理条例",
+        target=ids.payment,
+        method="semantic",
+    )
+    relate(
+        search,
+        ids.securities,
+        "related",
+        "证券登记结算办法",
+        target=ids.draft,
+        method="semantic",
+    )
+
+    for body in (
+        search.client.get(f"{URL}/documents/{ids.securities.id}").json(),
+        search.client.get(URL + "/overview").json(),
+    ):
+        assert [edge["id"] for edge in body["edges"]] == [near]
+        assert body["edges"][0]["method"] == "semantic"
+        # 没发布的对方不会以“未收录制度”的面目出现
+        assert not [node for node in body["nodes"] if node["kind"] == "external"]
+
+
 def test_edge_from_an_unpublished_version_is_not_found(search):
     hidden = relate(
         search,

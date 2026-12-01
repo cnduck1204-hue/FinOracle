@@ -51,6 +51,10 @@ export interface GraphEdge {
   confidence: number
   mentions: number
   article: string | null
+  // rule 规则识别；semantic 语义相近（推断）；llm 模型复核；manual 管理员添加
+  method: 'rule' | 'semantic' | 'llm' | 'manual'
+  // 管理员已确认
+  confirmed: boolean
 }
 
 export interface GraphResponse {
@@ -63,7 +67,8 @@ export interface GraphResponse {
 export interface GraphEdgeEvidence {
   id: number
   relation_type: RelationType
-  method: string
+  method: GraphEdge['method']
+  confirmed: boolean
   confidence: number
   mentions: number
   article: string | null

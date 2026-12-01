@@ -44,6 +44,8 @@ const edge = (
   confidence: 60,
   mentions: 1,
   article: null,
+  method: 'rule',
+  confirmed: false,
   ...patch,
 })
 const graph = (nodes: GraphNode[], edges: GraphEdge[], patch: Partial<GraphResponse> = {}) => ({

@@ -37,6 +37,10 @@ class GraphEdge(BaseModel):
     # 条文中提及的次数
     mentions: int
     article: str | None = None
+    # rule 规则识别；semantic 语义相近（推断）；llm 模型复核；manual 管理员添加
+    method: str = "rule"
+    # 管理员已确认
+    confirmed: bool = False
 
 
 class GraphResponse(BaseModel):
@@ -51,6 +55,7 @@ class GraphEdgeEvidence(BaseModel):
     id: int
     relation_type: RelationType
     method: str
+    confirmed: bool = False
     confidence: int
     mentions: int
     article: str | None

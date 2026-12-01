@@ -16,7 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from app.graph import ChunkText, TitleIndex, canonical_key, extract_number
 from app.graph.extract import extract_relations
 from app.models.document import Document, DocumentVersion
-from app.models.graph import DocumentRelation
+from app.models.graph import DocumentRelation, RelationMention
 from app.repositories.documents import DocumentChunkRepository
 from app.repositories.graph import GraphRepository
 from app.services.document_errors import version_not_found
@@ -67,7 +67,7 @@ async def build_version_relations(
         own_title=document.title,
         own_numbers=numbers,
     )
-    relations: list[DocumentRelation] = []
+    relations: list[tuple[DocumentRelation, list[RelationMention]]] = []
     for item in extracted:
         target = index.resolve(item.target_title, item.target_number)
         if target == document.id:
@@ -75,24 +75,33 @@ async def build_version_relations(
         # 解析不到、名称也不像制度的引用（书名、表格名等）不进入图
         if target is None and not item.regulation_like:
             continue
-        relations.append(
-            DocumentRelation(
-                source_version_id=version.id,
-                source_document_id=document.id,
-                target_document_id=target,
-                target_title=item.target_title[:512],
-                target_key=item.target_key[:255],
-                target_number=item.target_number,
-                relation_type=item.relation_type,
-                method="rule",
-                confidence=item.confidence,
-                mentions=min(item.mentions, 32000),
-                article=item.article,
-                evidence_chunk_id=item.chunk_id,
-                excerpt=item.excerpt[:600],
-            )
+        relation = DocumentRelation(
+            source_version_id=version.id,
+            source_document_id=document.id,
+            target_document_id=target,
+            target_title=item.target_title[:512],
+            target_key=item.target_key[:255],
+            target_number=item.target_number,
+            relation_type=item.relation_type,
+            method="rule",
+            confidence=item.confidence,
+            mentions=min(item.mentions, 32000),
+            article=item.article,
+            evidence_chunk_id=item.chunk_id,
+            excerpt=item.excerpt[:600],
         )
-    await graph.replace_for_version(version.id, relations)
+        mentions = [
+            RelationMention(
+                ordinal=ordinal,
+                chunk_id=occurrence.chunk_id,
+                relation_type=occurrence.relation_type,
+                cited_article=occurrence.article,
+                excerpt=occurrence.excerpt[:600],
+            )
+            for ordinal, occurrence in enumerate(item.occurrences)
+        ]
+        relations.append((relation, mentions))
+    await graph.replace_rule_relations(version.id, relations)
     await _resolve_pending(graph, document, numbers, index)
     return len(relations)
 

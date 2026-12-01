@@ -10,6 +10,7 @@ from app.graph.extract import (
     REPEALS,
     ChunkText,
     ExtractedRelation,
+    Occurrence,
     extract_relations,
 )
 from app.graph.normalize import canonical_key, extract_number, is_generic
@@ -22,6 +23,7 @@ __all__ = [
     "REPEALS",
     "ChunkText",
     "ExtractedRelation",
+    "Occurrence",
     "TitleIndex",
     "canonical_key",
     "extract_number",

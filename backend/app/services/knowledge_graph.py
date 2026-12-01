@@ -48,6 +48,11 @@ def _endpoints(relation: DocumentRelation, published: Published) -> tuple[str, s
     return source, ghost_id(relation.target_key)
 
 
+def _hidden_semantic(relation: DocumentRelation, target_id: str) -> bool:
+    """“未收录”只用于条文里写着的制度；语义相近的对方没发布时，这条边不显示。"""
+    return relation.relation_type == "related" and target_id.startswith("ext:")
+
+
 async def _load_endpoints(
     repository: GraphRepository,
     published: Published,
@@ -102,6 +107,8 @@ class _Graph:
         source_id, target_id = _endpoints(relation, published)
         if relation.id in self.edges:
             return True
+        if _hidden_semantic(relation, target_id):
+            return False
         missing = [node for node in (source_id, target_id) if node not in self.nodes]
         if missing and internal_only:
             return False
@@ -127,6 +134,8 @@ class _Graph:
             confidence=relation.confidence,
             mentions=relation.mentions,
             article=relation.article,
+            method=relation.method,
+            confirmed=relation.review_status == "confirmed",
         )
         return True
 
@@ -288,6 +297,8 @@ async def overview(
         if (target is None or target not in all_published) and not include_external:
             continue
         source_id, target_id = _endpoints(relation, published)
+        if _hidden_semantic(relation, target_id):
+            continue
         degree[source_id] += 1
         degree[target_id] += 1
         candidates.append(relation)
@@ -313,6 +324,7 @@ async def edge_evidence(relation_id: int, session: AsyncSession) -> GraphEdgeEvi
             id=relation.id,
             relation_type=relation.relation_type,
             method=relation.method,
+            confirmed=relation.review_status == "confirmed",
             confidence=relation.confidence,
             mentions=relation.mentions,
             article=relation.article,

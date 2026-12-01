@@ -32,6 +32,8 @@ _RANK = {REPEALS: 4, AMENDS: 3, BASED_ON: 2, CITES: 1}
 _BASE_CONFIDENCE = {REPEALS: 90, AMENDS: 85, BASED_ON: 85, CITES: 60}
 # 单个版本保留的关系上限，防止异常文本（如目录、清单）产生海量边
 MAX_RELATIONS = 200
+# 每条关系保留的提及明细上限；总次数另记在 mentions
+MAX_OCCURRENCES = 20
 _EXCERPT_BEFORE = 40
 _EXCERPT_AFTER = 70
 
@@ -67,6 +69,18 @@ class ChunkText:
 
 
 @dataclass(frozen=True, slots=True)
+class Occurrence:
+    """关系在条文中的一次提及。"""
+
+    chunk_id: int | None
+    # 这一处提及自身的类型，可能比关系整体的类型弱
+    relation_type: str
+    # 这一处引用了对方的哪一条
+    article: str | None
+    excerpt: str
+
+
+@dataclass(frozen=True, slots=True)
 class ExtractedRelation:
     relation_type: str
     target_title: str
@@ -81,6 +95,8 @@ class ExtractedRelation:
     confidence: int
     # 名称像一部制度；不像的引用只在能解析到库内制度时才保留
     regulation_like: bool
+    # 全部提及，按条文顺序，至多 MAX_OCCURRENCES 处；mentions 是不设上限的总次数
+    occurrences: tuple[Occurrence, ...] = ()
 
 
 @dataclass(slots=True)
@@ -212,10 +228,19 @@ def extract_relations(
     aliases = _aliases(chunks)
     demote_repeals = _quotes_other_regulations(own_title)
     merged: dict[str, _Mention] = {}
+    occurrences: dict[str, list[Occurrence]] = {}
     for chunk in chunks:
         for mention in _mentions(
             chunk, own_keys, numbers, aliases, demote_repeals=demote_repeals
         ):
+            occurrences.setdefault(mention.key, []).append(
+                Occurrence(
+                    mention.chunk_id,
+                    mention.relation_type,
+                    mention.article,
+                    mention.excerpt,
+                )
+            )
             current = merged.get(mention.key)
             if current is None:
                 merged[mention.key] = mention
@@ -247,6 +272,7 @@ def extract_relations(
                 + (5 if item.article and item.relation_type == CITES else 0),
             ),
             regulation_like=looks_like_regulation(item.key, item.number),
+            occurrences=tuple(occurrences[item.key][:MAX_OCCURRENCES]),
         )
         for item in merged.values()
     ]

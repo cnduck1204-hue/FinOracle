@@ -76,8 +76,8 @@ class ParseHandler:
             await DocumentChunkRepository(session).replace_for_version(
                 version, parsed.chunks
             )
-            # 旧切片已被替换，此前的关系引用的证据切片随之失效，先清除再重建
-            await GraphRepository(session).delete_for_version(version.id)
+            # 旧切片已被替换：自动生成的关系作废，复核过的关系保留结论、等待重建时刷新证据
+            await GraphRepository(session).reset_for_reparse(version.id)
             version.status = "parsed"
             version.parse_status = parsed.status
             version.page_count = parsed.page_count

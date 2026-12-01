@@ -88,3 +88,21 @@ def test_migration_environment_registers_favorites_tables(migration_probe):
     assert re.search(r"CREATE TABLE\s+`?favorites`?\s*\(", sql)
     assert re.search(r"ALTER TABLE\s+`?documents`?\s+ADD COLUMN\s+category", sql)
     assert re.search(r"ALTER TABLE\s+`?documents`?\s+ADD COLUMN\s+tags", sql)
+
+
+def test_relation_migrations_add_review_state_and_per_mention_details(migration_probe):
+    sql = migration_probe["sql"]
+    assert {"document_relations", "document_relation_mentions"} <= set(
+        migration_probe["tables"]
+    )
+    assert re.search(r"CREATE TABLE\s+`?document_relations`?\s*\(", sql)
+    assert re.search(
+        r"ALTER TABLE\s+`?document_relations`?\s+ADD COLUMN\s+review_status", sql
+    )
+    assert "fk_document_relations_reviewed_by" in sql
+    # 删除关系时级联删除它的提及明细
+    assert re.search(
+        r"CONSTRAINT fk_document_relation_mentions_relation FOREIGN KEY\(relation_id\) "
+        r"REFERENCES document_relations \(id\) ON DELETE CASCADE",
+        sql,
+    )

@@ -4,11 +4,11 @@ from collections.abc import Collection, Iterable, Sequence
 from typing import TypeVar
 from uuid import UUID
 
-from sqlalchemy import ColumnElement, Row, delete, or_, select
+from sqlalchemy import ColumnElement, Row, delete, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.document import Document, DocumentVersion
-from app.models.graph import DocumentRelation
+from app.models.graph import DocumentRelation, RelationMention
 
 T = TypeVar("T")
 # IN 子句的分批大小：SQLite 的绑定变量上限较低，MySQL 也不宜过长
@@ -30,19 +30,87 @@ class GraphRepository:
     def __init__(self, session: AsyncSession) -> None:
         self.session = session
 
-    async def delete_for_version(self, version_id: UUID) -> None:
+    async def reset_for_reparse(self, version_id: UUID) -> None:
+        """版本重新解析、旧切片被替换时调用：自动生成的关系全部作废，复核过的和手工的保留。
+
+        保留下来的关系证据指向的切片已不存在，清除后等待重建时按新条文刷新。
+        """
         await self.session.execute(
             delete(DocumentRelation).where(
-                DocumentRelation.source_version_id == version_id
+                DocumentRelation.source_version_id == version_id,
+                DocumentRelation.review_status == "auto",
+                DocumentRelation.method != "manual",
             )
         )
+        kept = select(DocumentRelation.id).where(
+            DocumentRelation.source_version_id == version_id
+        )
+        await self.session.execute(
+            delete(RelationMention).where(RelationMention.relation_id.in_(kept))
+        )
+        await self.session.execute(
+            update(DocumentRelation)
+            .where(DocumentRelation.source_version_id == version_id)
+            .values(evidence_chunk_id=None)
+        )
 
-    async def replace_for_version(
-        self, version_id: UUID, relations: Sequence[DocumentRelation]
+    async def replace_rule_relations(
+        self,
+        version_id: UUID,
+        items: Sequence[tuple[DocumentRelation, Sequence[RelationMention]]],
     ) -> None:
-        """整体替换版本的关系；与调用方的其他写入在同一事务。"""
-        await self.delete_for_version(version_id)
-        self.session.add_all(relations)
+        """用最新的规则抽取结果替换版本的关系；与调用方的其他写入在同一事务。
+
+        - 自动生成的规则、模型关系整体替换；被规则关系取代的自动语义关系一并删除。
+        - 管理员确认或驳回过的关系、手工添加的关系保留其结论，只按当前条文刷新证据。
+          驳回的关系因此成为墓碑：同一制度不会因为重建而被重新识别出来。
+        """
+        existing = {
+            row.target_key: row
+            for row in await self.session.scalars(
+                select(DocumentRelation).where(
+                    DocumentRelation.source_version_id == version_id
+                )
+            )
+        }
+        fresh = {relation.target_key: (relation, m) for relation, m in items}
+        stale = [
+            row.id
+            for key, row in existing.items()
+            if row.review_status == "auto"
+            and (
+                row.method in ("rule", "llm")
+                or (row.method == "semantic" and key in fresh)
+            )
+        ]
+        for batch in _batches(stale):
+            await self.session.execute(
+                delete(DocumentRelation).where(DocumentRelation.id.in_(batch))
+            )
+        kept = {key: row for key, row in existing.items() if row.id not in set(stale)}
+
+        inserted: list[tuple[DocumentRelation, Sequence[RelationMention]]] = []
+        for key, (relation, mentions) in fresh.items():
+            row = kept.get(key)
+            if row is None:
+                inserted.append((relation, mentions))
+                continue
+            row.evidence_chunk_id = relation.evidence_chunk_id
+            row.excerpt = relation.excerpt
+            row.mentions = relation.mentions
+            row.article = relation.article
+            await self.session.execute(
+                delete(RelationMention).where(RelationMention.relation_id == row.id)
+            )
+            for mention in mentions:
+                mention.relation_id = row.id
+                self.session.add(mention)
+        self.session.add_all([relation for relation, _ in inserted])
+        await self.session.flush()
+        for relation, mentions in inserted:
+            for mention in mentions:
+                mention.relation_id = relation.id
+                self.session.add(mention)
         await self.session.flush()
 
     async def title_index_entries(self) -> list[tuple[UUID, str, list[str | None]]]:
@@ -95,7 +163,10 @@ class GraphRepository:
                 DocumentVersion,
                 DocumentVersion.id == DocumentRelation.source_version_id,
             )
-            .where(DocumentVersion.status == "published")
+            .where(
+                DocumentVersion.status == "published",
+                DocumentRelation.review_status != "rejected",
+            )
         )
 
     async def visible_touching(
@@ -165,6 +236,7 @@ class GraphRepository:
             .where(
                 DocumentRelation.id == relation_id,
                 DocumentVersion.status == "published",
+                DocumentRelation.review_status != "rejected",
             )
         )
         return result.first()
