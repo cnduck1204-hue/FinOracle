@@ -245,6 +245,56 @@ class GraphRepository:
         )
         return result.first()
 
+    # —— 模型复核 ——
+
+    async def cue_candidates(self, cues: Sequence[str], limit: int) -> list[Row]:
+        """类型是“引用”、但摘录里有废止、修订一类字眼的自动关系。(关系, 来源制度标题)"""
+        in_excerpt = or_(*(DocumentRelation.excerpt.contains(cue) for cue in cues))
+        in_mention = (
+            select(RelationMention.id)
+            .where(
+                RelationMention.relation_id == DocumentRelation.id,
+                or_(*(RelationMention.excerpt.contains(cue) for cue in cues)),
+            )
+            .exists()
+        )
+        result = await self.session.execute(
+            select(DocumentRelation, Document.title)
+            .join(Document, Document.id == DocumentRelation.source_document_id)
+            .where(
+                DocumentRelation.method == "rule",
+                DocumentRelation.review_status == "auto",
+                DocumentRelation.relation_type == "cites",
+                or_(in_excerpt, in_mention),
+            )
+            .order_by(DocumentRelation.id)
+            .limit(limit)
+        )
+        return list(result.all())
+
+    async def unresolved_candidates(self, limit: int) -> list[Row]:
+        """目标没有解析到库内制度的自动规则关系。(关系, 来源制度标题)"""
+        result = await self.session.execute(
+            select(DocumentRelation, Document.title)
+            .join(Document, Document.id == DocumentRelation.source_document_id)
+            .where(
+                DocumentRelation.method == "rule",
+                DocumentRelation.review_status == "auto",
+                DocumentRelation.target_document_id.is_(None),
+            )
+            .order_by(DocumentRelation.id)
+            .limit(limit)
+        )
+        return list(result.all())
+
+    async def mention_excerpts(self, relation_id: int) -> list[str]:
+        rows = await self.session.scalars(
+            select(RelationMention.excerpt)
+            .where(RelationMention.relation_id == relation_id)
+            .order_by(RelationMention.ordinal)
+        )
+        return list(rows)
+
     # —— 语义相近 ——
 
     async def published_chunk_layout(self) -> list[Row]:

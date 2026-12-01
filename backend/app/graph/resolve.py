@@ -25,6 +25,27 @@ def _differs_by_one_letter(first: str, second: str) -> bool:
     return len(differing) == 1 and not (set(differing[0]) & _ORDINALS)
 
 
+def _bigrams(key: str) -> set[str]:
+    return {key[i : i + 2] for i in range(len(key) - 1)}
+
+
+def similar_keys(
+    key: str, candidates: Iterable[str], *, limit: int = 5, min_score: float = 0.5
+) -> list[str]:
+    """名称相近的候选键，按相邻两字的重合度（Jaccard）从高到低；供模型消歧时列出候选。"""
+    mine = _bigrams(key)
+    if not mine:
+        return []
+    scored = []
+    for other in candidates:
+        theirs = _bigrams(other)
+        union = mine | theirs
+        score = len(mine & theirs) / len(union) if union else 0.0
+        if score >= min_score:
+            scored.append((-score, other))
+    return [other for _, other in sorted(scored)[:limit]]
+
+
 class TitleIndex:
     def __init__(
         self, entries: Iterable[tuple[UUID, str, Iterable[str | None]]]

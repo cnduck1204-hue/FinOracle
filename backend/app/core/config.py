@@ -224,6 +224,33 @@ class ChatSettings(BaseSettings):
     model_config = SettingsConfigDict(**_ENV_SOURCE, env_ignore_empty=True)
 
 
+class GraphLlmSettings(BaseSettings):
+    """制度关系复核用的大模型（OpenAI 兼容接口），与问答共用同一组地址、模型与密钥。
+
+    只在管理员运行重建脚本时调用，不在任何线上请求路径里。
+    """
+
+    chat_base_url: str = "https://api.deepseek.com"
+    chat_model: str = Field(default="deepseek-flash", pattern=r"^[\w.:-]+$")
+    deepseek_api_key: SecretStr | None = Field(default=None, repr=False)
+    graph_llm_timeout_seconds: float = Field(default=60, gt=0)
+
+    @field_validator("chat_base_url")
+    @classmethod
+    def validate_base_url(cls, value: str) -> str:
+        value = value.strip().rstrip("/")
+        if not value.startswith(("http://", "https://")):
+            raise ValueError("CHAT_BASE_URL 必须以 http:// 或 https:// 开头")
+        return value
+
+    @field_validator("deepseek_api_key")
+    @classmethod
+    def blank_key_as_none(cls, value: SecretStr | None) -> SecretStr | None:
+        return value if value and value.get_secret_value().strip() else None
+
+    model_config = _ENV_SOURCE
+
+
 class VectorStoreSettings(BaseSettings):
     """Milvus 向量库。集合名由前缀、模型与维度组成，换模型时写入新集合。"""
 
@@ -281,6 +308,11 @@ def get_storage_settings() -> StorageSettings:
 @lru_cache
 def get_embedding_settings() -> EmbeddingSettings:
     return EmbeddingSettings()
+
+
+@lru_cache
+def get_graph_llm_settings() -> GraphLlmSettings:
+    return GraphLlmSettings()
 
 
 @lru_cache
