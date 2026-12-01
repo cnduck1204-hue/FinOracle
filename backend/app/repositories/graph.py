@@ -8,7 +8,7 @@ from sqlalchemy import ColumnElement, Row, case, delete, func, or_, select, upda
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
-from app.models.document import Document, DocumentVersion
+from app.models.document import Document, DocumentChunk, DocumentVersion
 from app.models.graph import DocumentRelation, RelationMention
 
 T = TypeVar("T")
@@ -243,6 +243,60 @@ class GraphRepository:
             )
         )
         return result.first()
+
+    # —— 条文级 ——
+
+    async def mentions_of(self, relation_id: int) -> list[Row]:
+        """一条关系的全部提及及其所在切片（切片已被替换时为 None），按条文顺序。"""
+        result = await self.session.execute(
+            select(RelationMention, DocumentChunk)
+            .outerjoin(DocumentChunk, DocumentChunk.id == RelationMention.chunk_id)
+            .where(RelationMention.relation_id == relation_id)
+            .order_by(RelationMention.ordinal)
+        )
+        return list(result.all())
+
+    async def outgoing_mentions(self, version_id: UUID) -> list[Row]:
+        """版本里各处对其他制度的提及，只含未被驳回的关系。(提及, 关系)"""
+        result = await self.session.execute(
+            select(RelationMention, DocumentRelation)
+            .join(DocumentRelation, DocumentRelation.id == RelationMention.relation_id)
+            .where(
+                DocumentRelation.source_version_id == version_id,
+                DocumentRelation.review_status != "rejected",
+                RelationMention.chunk_id.is_not(None),
+            )
+            .order_by(RelationMention.chunk_id, RelationMention.ordinal)
+        )
+        return list(result.all())
+
+    async def incoming_mentions(
+        self, document_id: UUID, *, with_article: bool = True
+    ) -> list[Row]:
+        """其他已发布制度对这部制度的提及。(提及, 关系, 来源制度, 提及所在切片)
+
+        默认只含写明了引用哪一条的提及，供统计每一条被引用的次数。
+        """
+        statement = (
+            select(RelationMention, DocumentRelation, Document, DocumentChunk)
+            .join(DocumentRelation, DocumentRelation.id == RelationMention.relation_id)
+            .join(
+                DocumentVersion,
+                DocumentVersion.id == DocumentRelation.source_version_id,
+            )
+            .join(Document, Document.id == DocumentRelation.source_document_id)
+            .outerjoin(DocumentChunk, DocumentChunk.id == RelationMention.chunk_id)
+            .where(
+                DocumentRelation.target_document_id == document_id,
+                DocumentRelation.source_document_id != document_id,
+                DocumentRelation.review_status != "rejected",
+                DocumentVersion.status == "published",
+            )
+            .order_by(DocumentRelation.id, RelationMention.ordinal)
+        )
+        if with_article:
+            statement = statement.where(RelationMention.cited_article.is_not(None))
+        return list((await self.session.execute(statement)).all())
 
     # —— 管理员复核 ——
 

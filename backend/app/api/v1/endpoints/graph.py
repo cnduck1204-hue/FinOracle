@@ -9,7 +9,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.dependencies import require_current_user
 from app.db.session import get_db
 from app.models.graph import RelationType
-from app.schemas.graph import GraphEdgeEvidence, GraphResponse
+from app.schemas.graph import (
+    DocumentClauses,
+    GraphEdgeEvidence,
+    GraphResponse,
+    IncomingCitations,
+)
 from app.schemas.ingestion import ValidityStatus
 from app.services import knowledge_graph
 
@@ -90,6 +95,38 @@ async def graph_document(
     return await knowledge_graph.document_neighborhood(
         document_id, session, depth=depth, types=types, limit=limit
     )
+
+
+@router.get(
+    "/documents/{document_id}/clauses",
+    response_model=DocumentClauses,
+    summary="一部制度各条文的关系",
+    description="每个切片里引用了哪些制度，以及每一条被其他制度引用的次数。",
+)
+async def graph_clauses(
+    document_id: UUID,
+    response: Response,
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> DocumentClauses:
+    response.headers["Cache-Control"] = "no-store"
+    return await knowledge_graph.document_clauses(document_id, session)
+
+
+@router.get(
+    "/documents/{document_id}/citations",
+    response_model=IncomingCitations,
+    summary="其他制度的哪些条文引用了这部制度的某一条",
+)
+async def graph_citations(
+    document_id: UUID,
+    response: Response,
+    session: Annotated[AsyncSession, Depends(get_db)],
+    article: Annotated[
+        str, Query(min_length=1, max_length=64, description="如“第四十六条”")
+    ],
+) -> IncomingCitations:
+    response.headers["Cache-Control"] = "no-store"
+    return await knowledge_graph.article_citations(document_id, article, session)
 
 
 @router.get(

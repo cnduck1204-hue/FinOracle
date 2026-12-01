@@ -6,6 +6,7 @@
 邻域在应用层逐层扩展（至多两层）而不用递归 SQL，既能在 SQLite 上测试，也便于按重要性截断。
 """
 
+import re
 from collections import Counter
 from collections.abc import Collection
 from uuid import UUID
@@ -14,13 +15,20 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.document import Document, DocumentVersion
 from app.models.graph import DocumentRelation
+from app.rag.parsing.text_utils import compact
 from app.repositories.documents import DocumentVersionRepository
 from app.repositories.graph import GraphRepository
 from app.schemas.graph import (
+    ClauseLocation,
+    ClauseRelation,
+    DocumentClauses,
+    EdgeOccurrence,
     GraphEdge,
     GraphEdgeEvidence,
     GraphNode,
     GraphResponse,
+    IncomingCitation,
+    IncomingCitations,
 )
 from app.schemas.ingestion import ValidityStatus
 from app.schemas.search import SearchDocument, SearchVersion
@@ -316,7 +324,8 @@ async def overview(
 
 async def edge_evidence(relation_id: int, session: AsyncSession) -> GraphEdgeEvidence:
     async with session.begin():
-        row = await GraphRepository(session).visible_relation(relation_id)
+        repository = GraphRepository(session)
+        row = await repository.visible_relation(relation_id)
         if row is None:
             raise relation_not_found()
         relation, document, version = row
@@ -345,4 +354,109 @@ async def edge_evidence(relation_id: int, session: AsyncSession) -> GraphEdgeEvi
             target_title=relation.target_title,
             target_number=relation.target_number,
             target_document_id=relation.target_document_id,
+            occurrences=[
+                EdgeOccurrence(
+                    chunk_id=chunk.id if chunk is not None else None,
+                    relation_type=mention.relation_type,
+                    cited_article=mention.cited_article,
+                    excerpt=mention.excerpt,
+                    location=_location(chunk),
+                )
+                for mention, chunk in await repository.mentions_of(relation.id)
+            ],
         )
+
+
+_ARTICLE_HEAD = re.compile(r"^第[^条]+条")
+MAX_INCOMING = 50
+
+
+def _article_head(article: str | None) -> str | None:
+    """“第四十六条第二款”归到“第四十六条”：被引用次数按条统计。"""
+    if not article:
+        return None
+    match = _ARTICLE_HEAD.match(compact(article))
+    return match[0] if match else None
+
+
+def _location(chunk) -> ClauseLocation | None:
+    if chunk is None:
+        return None
+    return ClauseLocation(
+        article=chunk.article, chapter=chunk.chapter, heading=chunk.heading
+    )
+
+
+async def _published_version(
+    repository: GraphRepository, document_id: UUID
+) -> DocumentVersion:
+    published = await repository.published_documents([document_id])
+    if document_id not in published:
+        raise document_not_found()
+    return published[document_id][1]
+
+
+async def document_clauses(document_id: UUID, session: AsyncSession) -> DocumentClauses:
+    """一部制度各条文的关系：每个切片里引用了哪些制度，以及每一条被引用的次数。"""
+    async with session.begin():
+        repository = GraphRepository(session)
+        version = await _published_version(repository, document_id)
+        rows = await repository.outgoing_mentions(version.id)
+        published = await repository.published_documents(
+            {
+                relation.target_document_id
+                for _, relation in rows
+                if relation.target_document_id is not None
+            }
+        )
+        outgoing: dict[str, list[ClauseRelation]] = {}
+        seen: set[tuple[int, int, str | None]] = set()
+        for mention, relation in rows:
+            key = (mention.chunk_id, relation.id, mention.cited_article)
+            if key in seen:
+                continue
+            seen.add(key)
+            target = published.get(relation.target_document_id)
+            outgoing.setdefault(str(mention.chunk_id), []).append(
+                ClauseRelation(
+                    relation_id=relation.id,
+                    relation_type=mention.relation_type,
+                    target_title=target[0].title if target else relation.target_title,
+                    target_document_id=target[0].id if target else None,
+                    cited_article=mention.cited_article,
+                )
+            )
+        incoming = Counter(
+            head
+            for mention, *_ in await repository.incoming_mentions(document_id)
+            if (head := _article_head(mention.cited_article))
+        )
+        return DocumentClauses(outgoing=outgoing, incoming=dict(incoming))
+
+
+async def article_citations(
+    document_id: UUID, article: str, session: AsyncSession
+) -> IncomingCitations:
+    """其他制度的哪些条文引用了这部制度的这一条。"""
+    wanted = _article_head(article)
+    async with session.begin():
+        repository = GraphRepository(session)
+        await _published_version(repository, document_id)
+        items = [
+            IncomingCitation(
+                relation_id=relation.id,
+                relation_type=mention.relation_type,
+                source=SearchDocument(
+                    id=source.id, title=source.title, issuer=source.issuer
+                ),
+                chunk_id=chunk.id if chunk is not None else None,
+                location=_location(chunk),
+                cited_article=mention.cited_article,
+                excerpt=mention.excerpt,
+            )
+            for mention, relation, source, chunk in await repository.incoming_mentions(
+                document_id
+            )
+            if wanted and _article_head(mention.cited_article) == wanted
+        ]
+        return IncomingCitations(items=items[:MAX_INCOMING], total=len(items))

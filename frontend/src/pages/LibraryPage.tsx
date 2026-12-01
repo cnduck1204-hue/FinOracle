@@ -17,6 +17,7 @@ import {
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { useAuth } from '../auth/AuthProvider'
 import { Dialog } from '../components/Dialog'
+import { ClauseRelations } from '../components/ClauseRelations'
 import { Field } from '../components/IngestionForms'
 import { LibraryGraphView } from '../components/LibraryGraphView'
 import {
@@ -157,6 +158,12 @@ function ClauseReaderDialog({
         q: query || undefined,
       }),
     [client, document.id, page, query],
+  )
+
+  // 条文间的关系只是阅读的补充：读不到时不打扰阅读，也不提示错误
+  const clauses = useResource(
+    () => client.getGraphClauses(document.id).catch(() => null),
+    [client, document.id],
   )
 
   useEffect(() => {
@@ -309,6 +316,13 @@ function ClauseReaderDialog({
                         </button>
                       </div>
                       <p className="lib-clause-content">{chunk.content}</p>
+                      <ClauseRelations
+                        documentId={document.id}
+                        chunkId={chunk.id}
+                        article={chunk.article}
+                        part={chunk.part ?? 1}
+                        clauses={clauses.data}
+                      />
                     </li>
                   )
                 })}

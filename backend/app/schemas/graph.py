@@ -3,7 +3,7 @@
 from typing import Literal
 from uuid import UUID
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from app.models.graph import RelationType
 from app.schemas.ingestion import ValidityStatus
@@ -51,6 +51,24 @@ class GraphResponse(BaseModel):
     center: str | None = None
 
 
+class ClauseLocation(BaseModel):
+    """提及处所在的条文位置。"""
+
+    article: str
+    chapter: str
+    heading: str
+
+
+class EdgeOccurrence(BaseModel):
+    # 提及所在切片；用引用接口可读取整条条文
+    chunk_id: int | None
+    relation_type: str
+    # 这一处引用了对方的哪一条
+    cited_article: str | None
+    excerpt: str
+    location: ClauseLocation | None
+
+
 class GraphEdgeEvidence(BaseModel):
     id: int
     relation_type: RelationType
@@ -68,3 +86,40 @@ class GraphEdgeEvidence(BaseModel):
     target_title: str
     target_number: str | None
     target_document_id: UUID | None
+    # 这条关系在条文里的全部提及，按条文顺序
+    occurrences: list[EdgeOccurrence] = Field(default_factory=list)
+
+
+class ClauseRelation(BaseModel):
+    """一条条文里对另一部制度的提及。"""
+
+    relation_id: int
+    relation_type: str
+    target_title: str
+    # 对方是库内已发布制度时有值；否则对方显示为“未收录”
+    target_document_id: UUID | None
+    cited_article: str | None
+
+
+class DocumentClauses(BaseModel):
+    """一部制度各条文的关系：每个切片引用了谁，以及每一条被引用了几次。"""
+
+    # 切片 ID（字符串）→ 该切片里的提及
+    outgoing: dict[str, list[ClauseRelation]] = Field(default_factory=dict)
+    # 被引用的条号（如“第四十六条”）→ 被其他制度引用的次数
+    incoming: dict[str, int] = Field(default_factory=dict)
+
+
+class IncomingCitation(BaseModel):
+    relation_id: int
+    relation_type: str
+    source: SearchDocument
+    chunk_id: int | None
+    location: ClauseLocation | None
+    cited_article: str | None
+    excerpt: str
+
+
+class IncomingCitations(BaseModel):
+    items: list[IncomingCitation]
+    total: int

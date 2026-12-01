@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   EMPTY_GRAPH,
+  articleHead,
   citedDocumentIds,
   describeEdge,
   edgeWidth,
@@ -222,5 +223,17 @@ describe('graph elements', () => {
 
   it('has an empty graph to start from', () => {
     expect(EMPTY_GRAPH).toEqual({ nodes: [], edges: [], truncated: false, center: null })
+  })
+})
+
+describe('counting citations per article', () => {
+  it('folds paragraphs and items into the article they belong to', () => {
+    expect(articleHead('第四十六条')).toBe('第四十六条')
+    expect(articleHead('第四十六条第二款')).toBe('第四十六条')
+    expect(articleHead('第 四十六 条 第二款第三项')).toBe('第四十六条')
+    expect(articleHead('附则')).toBeNull()
+    expect(articleHead('')).toBeNull()
+    expect(articleHead(null)).toBeNull()
+    expect(articleHead(undefined)).toBeNull()
   })
 })

@@ -12,6 +12,7 @@ import {
   filterGraph,
   isExternal,
   relationCounts,
+  type EdgeOccurrence,
   type GraphEdge,
   type GraphNode,
   type GraphResponse,
@@ -125,6 +126,36 @@ function FullClause({ chunkId }: { chunkId: number }) {
   )
 }
 
+/** 条文级下钻：这条关系在哪几条条文里出现、各自引用了对方的哪一条。 */
+function OccurrenceList({ occurrences }: { occurrences: EdgeOccurrence[] }) {
+  const [open, setOpen] = useState<number | null>(null)
+  return (
+    <details className="kg-occurrences">
+      <summary>全部 {occurrences.length} 处提及</summary>
+      <ol>
+        {occurrences.map((item, index) => (
+          <li key={index}>
+            <p className="kg-occurrence-head">
+              <strong>{item.location?.article || (item.chunk_id ? '本制度' : '条文已更新')}</strong>
+              <span className={`kg-type-${item.relation_type}`}>
+                {RELATION_LABELS[item.relation_type]}
+              </span>
+              {item.cited_article && <span>引用对方{item.cited_article}</span>}
+            </p>
+            <blockquote>{item.excerpt}</blockquote>
+            {item.chunk_id !== null && open !== index && (
+              <button type="button" className="text-button" onClick={() => setOpen(index)}>
+                查看所在条文
+              </button>
+            )}
+            {item.chunk_id !== null && open === index && <FullClause chunkId={item.chunk_id} />}
+          </li>
+        ))}
+      </ol>
+    </details>
+  )
+}
+
 /** 管理员在图里直接确认或驳回一条关系；结论保留，重建关系时不会被覆盖。 */
 function ReviewActions({ edge, onChanged }: { edge: GraphEdge; onChanged?: () => void }) {
   const { client } = useAuth()
@@ -221,6 +252,7 @@ function EdgeDetail({
             {data.version.document_number ? ` · ${data.version.document_number}` : ''}
           </p>
           <blockquote>{data.excerpt}</blockquote>
+          {data.occurrences.length > 1 && <OccurrenceList occurrences={data.occurrences} />}
           <p className="chat-source-meta">
             {METHOD_LABELS[edge.method]}，置信度 {data.confidence}
             {edge.confirmed ? '，管理员已确认。' : '；请以所在条文为准。'}

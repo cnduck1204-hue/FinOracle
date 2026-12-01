@@ -101,6 +101,59 @@ export interface GraphEdgeEvidence {
   target_title: string
   target_number: string | null
   target_document_id: string | null
+  // 这条关系在条文里的全部提及，按条文顺序
+  occurrences: EdgeOccurrence[]
+}
+
+export interface ClauseLocation {
+  article: string
+  chapter: string
+  heading: string
+}
+
+export interface EdgeOccurrence {
+  chunk_id: number | null
+  relation_type: RelationType
+  // 这一处引用了对方的哪一条
+  cited_article: string | null
+  excerpt: string
+  location: ClauseLocation | null
+}
+
+export interface ClauseRelation {
+  relation_id: number
+  relation_type: RelationType
+  target_title: string
+  // 对方是库内已发布制度时有值
+  target_document_id: string | null
+  cited_article: string | null
+}
+
+export interface DocumentClauses {
+  // 切片 ID → 该切片里的提及
+  outgoing: Record<string, ClauseRelation[]>
+  // 被引用的条号（如“第四十六条”）→ 被其他制度引用的次数
+  incoming: Record<string, number>
+}
+
+export interface IncomingCitation {
+  relation_id: number
+  relation_type: RelationType
+  source: { id: string; title: string; issuer: string | null }
+  chunk_id: number | null
+  location: ClauseLocation | null
+  cited_article: string | null
+  excerpt: string
+}
+
+export interface IncomingCitations {
+  items: IncomingCitation[]
+  total: number
+}
+
+/** “第四十六条第二款”归到“第四十六条”：被引用次数按条统计。 */
+export function articleHead(article: string | null | undefined): string | null {
+  return article?.replace(/\s+/g, '').match(/^第[^条]+条/)?.[0] ?? null
 }
 
 export interface GraphOverviewQuery {

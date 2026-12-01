@@ -1,11 +1,13 @@
 import { readChatStream } from './chat-stream'
 import type {
   AdminRelation,
+  DocumentClauses,
   GraphEdgeEvidence,
   GraphOverviewQuery,
   GraphRelationQuery,
   GraphResponse,
   GraphSummary,
+  IncomingCitations,
   RelationCreateInput,
   RelationReviewInput,
 } from './graph'
@@ -815,6 +817,31 @@ export class AuthClient {
         { signal },
       ),
     )
+  }
+
+  async getGraphClauses(documentId: string, signal?: AbortSignal): Promise<DocumentClauses> {
+    const result = await this.protectedRequest<DocumentClauses | null>(
+      `/graph/documents/${encodeURIComponent(documentId)}/clauses`,
+      { signal },
+    )
+    if (!result || typeof result.outgoing !== 'object' || typeof result.incoming !== 'object')
+      throw new ApiError('条文关系未能正确返回，请稍后重试。', 502, 'INVALID_RESPONSE')
+    return result
+  }
+
+  async getGraphCitations(
+    documentId: string,
+    article: string,
+    signal?: AbortSignal,
+  ): Promise<IncomingCitations> {
+    const params = new URLSearchParams({ article })
+    const result = await this.protectedRequest<IncomingCitations | null>(
+      `/graph/documents/${encodeURIComponent(documentId)}/citations?${params}`,
+      { signal },
+    )
+    if (!result || !Array.isArray(result.items))
+      throw new ApiError('引用情况未能正确返回，请稍后重试。', 502, 'INVALID_RESPONSE')
+    return result
   }
 
   async getGraphEdge(edgeId: number, signal?: AbortSignal): Promise<GraphEdgeEvidence> {

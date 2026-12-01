@@ -41,7 +41,9 @@
 | `GET /graph/overview` | 按制度库筛选条件（`q`、`category`、`tag`、`validity_status`、`include_repealed`）查看制度之间的关系；`external=false` 不含未收录制度，`limit` 为节点上限（10–300，默认 120），超出时保留连接最多的 |
 | `GET /graph/subgraph` | 一组制度（`document_ids`，至多 50 个）及其直接相连的制度，供问答展示引用制度的关系；未发布的制度被忽略 |
 | `GET /graph/documents/{document_id}` | 以某部制度为中心的邻域（`depth` 为 1 或 2）；制度未发布时 404 |
-| `GET /graph/edges/{edge_id}` | 一条关系的原文依据：摘录、所在切片 `chunk_id`、识别方法与置信度；来源版本未发布时 404 |
+| `GET /graph/edges/{edge_id}` | 一条关系的原文依据：摘录、所在切片 `chunk_id`、识别方法与置信度，以及 `occurrences`（这条关系在条文里的全部提及，含所在条文位置与引用了对方的哪一条）；来源版本未发布时 404 |
+| `GET /graph/documents/{document_id}/clauses` | 一部制度各条文的关系：`outgoing` 是每个切片里引用了哪些制度，`incoming` 是每一条被其他制度引用的次数；制度未发布时 404 |
+| `GET /graph/documents/{document_id}/citations` | 其他制度的哪些条文引用了这部制度的某一条（`article`，如“第四十六条”，“第二款”并入所在的条）；只含已发布来源与未驳回的关系 |
 
 以上接口均支持 `types`（可重复）限定关系类型：`cites`、`based_on`、`amends`、`repeals`、`related`。响应为 `{nodes, edges, truncated, center}`。节点 `id` 对库内制度是制度 ID，对未收录制度是 `ext:` 加规范化标题；边的方向是“发出关系的制度 → 对方”，`method` 标明来源（`rule` 规则、`semantic` 语义相近、`llm` 模型复核、`manual` 手工），`confirmed` 表示管理员已确认。管理员驳回的关系对用户不可见。
 

@@ -960,3 +960,44 @@ describe('knowledge graph review client', () => {
     ).rejects.toMatchObject({ code: 'INVALID_RESPONSE' })
   })
 })
+
+describe('clause-level graph client', () => {
+  async function signedIn(respond: (url: URL) => Response) {
+    const calls: URL[] = []
+    const client = new AuthClient({
+      storage: storage(),
+      fetcher: vi.fn(async (input: string | URL | Request) => {
+        if (String(input).endsWith('/auth/login')) return json(pair())
+        const url = new URL(String(input), 'http://localhost')
+        calls.push(url)
+        return respond(url)
+      }),
+    })
+    await client.login('alice', 'Password123')
+    return { client, calls }
+  }
+
+  it('reads the relations of every clause of a document', async () => {
+    const clauses = { outgoing: { '7': [] }, incoming: { 第四十六条: 2 } }
+    const { client, calls } = await signedIn(() => json(clauses))
+    expect(await client.getGraphClauses('doc 1')).toEqual(clauses)
+    expect(calls[0].pathname).toBe('/api/v1/graph/documents/doc%201/clauses')
+  })
+
+  it('reads who cites an article, sending the article as a query value', async () => {
+    const { client, calls } = await signedIn(() => json({ items: [], total: 0 }))
+    expect(await client.getGraphCitations('doc-1', '第四十六条')).toEqual({ items: [], total: 0 })
+    expect(calls[0].pathname).toBe('/api/v1/graph/documents/doc-1/citations')
+    expect(calls[0].searchParams.get('article')).toBe('第四十六条')
+  })
+
+  it('rejects responses of the wrong shape', async () => {
+    const { client } = await signedIn(() => json({ items: 'nope' }))
+    await expect(client.getGraphClauses('doc-1')).rejects.toMatchObject({
+      code: 'INVALID_RESPONSE',
+    })
+    await expect(client.getGraphCitations('doc-1', '第一条')).rejects.toMatchObject({
+      code: 'INVALID_RESPONSE',
+    })
+  })
+})
