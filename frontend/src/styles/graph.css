@@ -400,3 +400,150 @@
     transition: none;
   }
 }
+
+/* —— 管理员：关系复核 —— */
+
+.kg-review-list {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.kg-review-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px 20px;
+  padding: 14px 18px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.kg-review-row.rejected .kg-review-main {
+  opacity: 0.6;
+}
+
+.kg-review-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  margin: 0;
+  font-size: 14px;
+}
+
+.kg-review-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  margin: 6px 0 0;
+  color: var(--ink-muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.kg-review-excerpt {
+  margin-top: 6px;
+  font-size: 13px;
+}
+
+.kg-review-excerpt summary {
+  cursor: pointer;
+  color: var(--ink-secondary);
+}
+
+.kg-review-excerpt blockquote {
+  margin: 6px 0 0;
+  padding: 8px 12px;
+  border-left: 3px solid var(--ink);
+  background: var(--surface-subtle);
+  line-height: 1.6;
+}
+
+.kg-review-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  align-self: start;
+  gap: 6px 10px;
+}
+
+.kg-review-actions .select-wrap,
+.kg-review-actions > div {
+  min-width: 96px;
+}
+
+.kg-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 14px;
+}
+
+.kg-picker label {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.kg-picked {
+  margin: 0;
+  font-size: 13px;
+}
+
+.kg-picker-search {
+  display: flex;
+  gap: 8px;
+}
+
+.kg-picker-search .input-wrap {
+  flex: 1;
+}
+
+.kg-picker-results {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border: 1px solid var(--border);
+}
+
+.kg-picker-item {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  padding: 8px 12px;
+  border: 0;
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 13px;
+  text-align: left;
+}
+
+.kg-picker-item:hover,
+.kg-picker-item.active {
+  background: var(--surface-hover);
+}
+
+.kg-picker-item.active {
+  box-shadow: inset 3px 0 0 var(--ink);
+  font-weight: 600;
+}
+
+.kg-picker-item small {
+  color: var(--ink-muted);
+}
+
+@media (max-width: 760px) {
+  .kg-review-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .kg-review-actions {
+    justify-content: flex-start;
+  }
+}

@@ -43,7 +43,19 @@
 | `GET /graph/documents/{document_id}` | 以某部制度为中心的邻域（`depth` 为 1 或 2）；制度未发布时 404 |
 | `GET /graph/edges/{edge_id}` | 一条关系的原文依据：摘录、所在切片 `chunk_id`、识别方法与置信度；来源版本未发布时 404 |
 
-以上接口均支持 `types`（可重复）限定关系类型：`cites`、`based_on`、`amends`、`repeals`。响应为 `{nodes, edges, truncated, center}`。节点 `id` 对库内制度是制度 ID，对未收录制度是 `ext:` 加规范化标题；边的方向是“发出关系的制度 → 对方”。
+以上接口均支持 `types`（可重复）限定关系类型：`cites`、`based_on`、`amends`、`repeals`、`related`。响应为 `{nodes, edges, truncated, center}`。节点 `id` 对库内制度是制度 ID，对未收录制度是 `ext:` 加规范化标题；边的方向是“发出关系的制度 → 对方”，`method` 标明来源（`rule` 规则、`semantic` 语义相近、`llm` 模型复核、`manual` 手工），`confirmed` 表示管理员已确认。管理员驳回的关系对用户不可见。
+
+### 关系复核（管理员）
+
+| 接口 | 说明 |
+| --- | --- |
+| `GET /admin/graph/summary` | 关系总数，按复核状态、方法、类型分组的数量，未连接制度的数量，以及需关注（自动生成、置信度低于 70、未复核）的数量 |
+| `GET /admin/graph/relations` | 分页查看全部关系（含未发布版本发出的）。支持 `q`、`relation_type`、`method`、`review_status`、`max_confidence`、`unresolved`；待复核且置信度低的排在前面 |
+| `PATCH /admin/graph/relations/{id}` | 确认、驳回或恢复（`review_status`），改关系类型（`relation_type`），改连目标制度（`target_document_id`，`null` 为解除）。改类型或目标而未指定状态时视为确认 |
+| `POST /admin/graph/relations` | 手工添加关系（`source_document_id`、`target_document_id`、`relation_type`）。来源制度须有已发布版本；已存在同一对制度的关系时 409 |
+| `DELETE /admin/graph/relations/{id}` | 删除手工添加的关系；自动识别的关系只能驳回（409） |
+
+确认、驳回、改动与手工添加的结论在重新解析或重建关系时保留；驳回的关系留作墓碑，不会被重建重新识别出来。
 
 ## 文档入库与版本管理（管理员）
 

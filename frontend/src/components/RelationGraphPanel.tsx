@@ -73,6 +73,7 @@ export function RelationGraphPanel({ documentIds }: { documentIds: readonly stri
                 stacked
                 onExpand={(id) => void expand(id)}
                 expandingId={expandingId}
+                onChanged={loaded.reload}
               />
             ))}
         </div>

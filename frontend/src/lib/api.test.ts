@@ -875,3 +875,88 @@ describe('knowledge graph client', () => {
     })
   })
 })
+
+describe('knowledge graph review client', () => {
+  const relation = (id: number) => ({ id, relation_type: 'cites', review_status: 'auto' })
+
+  async function signedIn(respond: (url: URL, init?: RequestInit) => Response) {
+    const calls: { url: URL; init?: RequestInit }[] = []
+    const client = new AuthClient({
+      storage: storage(),
+      fetcher: vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+        if (String(input).endsWith('/auth/login')) return json(pair())
+        const url = new URL(String(input), 'http://localhost')
+        calls.push({ url, init })
+        return respond(url, init)
+      }),
+    })
+    await client.login('alice', 'Password123')
+    return { client, calls }
+  }
+
+  it('lists relations with the review filters and checks that ids are numbers', async () => {
+    const { client, calls } = await signedIn(() =>
+      json({ items: [relation(3)], total: 1, page: 2, page_size: 20 }),
+    )
+    const page = await client.listGraphRelations({
+      page: 2,
+      q: '资本',
+      relation_type: 'repeals',
+      review_status: 'auto',
+      max_confidence: 69,
+      unresolved: true,
+    })
+    expect(page.items[0].id).toBe(3)
+    expect(calls[0].url.pathname).toBe('/api/v1/admin/graph/relations')
+    expect(Object.fromEntries(calls[0].url.searchParams)).toEqual({
+      page: '2',
+      page_size: '20',
+      q: '资本',
+      relation_type: 'repeals',
+      review_status: 'auto',
+      max_confidence: '69',
+      unresolved: 'true',
+    })
+  })
+
+  it('rejects a relation page whose ids are not numbers', async () => {
+    const { client } = await signedIn(() =>
+      json({ items: [{ id: 'x' }], total: 1, page: 1, page_size: 20 }),
+    )
+    await expect(client.listGraphRelations()).rejects.toMatchObject({ code: 'INVALID_RESPONSE' })
+  })
+
+  it('sends reviews, additions and deletions to the right endpoints', async () => {
+    const { client, calls } = await signedIn((url, init) =>
+      init?.method === 'DELETE'
+        ? new Response(null, { status: 204 })
+        : json(relation(Number(url.pathname.split('/').pop()) || 9)),
+    )
+    await client.reviewGraphRelation(4, { review_status: 'rejected' })
+    expect(calls[0].init?.method).toBe('PATCH')
+    expect(JSON.parse(String(calls[0].init?.body))).toEqual({ review_status: 'rejected' })
+
+    // 目标显式传 null 表示解除连接，不能被序列化丢掉
+    await client.reviewGraphRelation(4, { target_document_id: null })
+    expect(JSON.parse(String(calls[1].init?.body))).toEqual({ target_document_id: null })
+
+    await client.createGraphRelation({
+      source_document_id: 'a',
+      target_document_id: 'b',
+      relation_type: 'amends',
+    })
+    expect(calls[2].url.pathname).toBe('/api/v1/admin/graph/relations')
+    expect(calls[2].init?.method).toBe('POST')
+
+    await client.deleteGraphRelation(9)
+    expect(calls[3].url.pathname).toBe('/api/v1/admin/graph/relations/9')
+    expect(calls[3].init?.method).toBe('DELETE')
+  })
+
+  it('refuses a review response for a different relation', async () => {
+    const { client } = await signedIn(() => json(relation(5)))
+    await expect(
+      client.reviewGraphRelation(4, { review_status: 'confirmed' }),
+    ).rejects.toMatchObject({ code: 'INVALID_RESPONSE' })
+  })
+})

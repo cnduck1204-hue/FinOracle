@@ -4,13 +4,16 @@ from collections.abc import Collection, Iterable, Sequence
 from typing import TypeVar
 from uuid import UUID
 
-from sqlalchemy import ColumnElement, Row, delete, or_, select, update
+from sqlalchemy import ColumnElement, Row, case, delete, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
 from app.models.document import Document, DocumentVersion
 from app.models.graph import DocumentRelation, RelationMention
 
 T = TypeVar("T")
+# 自动生成、置信度低于它的关系建议优先复核
+ATTENTION_CONFIDENCE = 70
 # IN 子句的分批大小：SQLite 的绑定变量上限较低，MySQL 也不宜过长
 _BATCH = 500
 
@@ -240,3 +243,158 @@ class GraphRepository:
             )
         )
         return result.first()
+
+    # —— 管理员复核 ——
+
+    async def get(
+        self, relation_id: int, *, for_update: bool = False
+    ) -> DocumentRelation | None:
+        return await self.session.get(
+            DocumentRelation,
+            relation_id,
+            populate_existing=True,
+            with_for_update=for_update,
+        )
+
+    async def find(self, version_id: UUID, target_key: str) -> DocumentRelation | None:
+        return await self.session.scalar(
+            select(DocumentRelation).where(
+                DocumentRelation.source_version_id == version_id,
+                DocumentRelation.target_key == target_key,
+            )
+        )
+
+    def _admin_filters(
+        self,
+        *,
+        q: str | None,
+        relation_type: str | None,
+        method: str | None,
+        review_status: str | None,
+        max_confidence: int | None,
+        unresolved: bool | None,
+        target: type[Document],
+    ) -> list[ColumnElement[bool]]:
+        filters: list[ColumnElement[bool]] = []
+        if relation_type:
+            filters.append(DocumentRelation.relation_type == relation_type)
+        if method:
+            filters.append(DocumentRelation.method == method)
+        if review_status:
+            filters.append(DocumentRelation.review_status == review_status)
+        if max_confidence is not None:
+            filters.append(DocumentRelation.confidence <= max_confidence)
+        if unresolved is not None:
+            filters.append(
+                DocumentRelation.target_document_id.is_(None)
+                if unresolved
+                else DocumentRelation.target_document_id.is_not(None)
+            )
+        if q:
+            filters.append(
+                or_(
+                    Document.title.contains(q, autoescape=True),
+                    DocumentRelation.target_title.contains(q, autoescape=True),
+                    target.title.contains(q, autoescape=True),
+                )
+            )
+        return filters
+
+    async def list_admin(
+        self,
+        *,
+        q: str | None,
+        relation_type: str | None,
+        method: str | None,
+        review_status: str | None,
+        max_confidence: int | None,
+        unresolved: bool | None,
+        offset: int,
+        limit: int,
+    ) -> tuple[list[Row], int]:
+        """全部关系（含未发布版本发出的），待复核且置信度低的排在前面。
+
+        返回 (关系, 来源制度, 来源版本, 目标制度或 None) 的行与总数。
+        """
+        target = aliased(Document)
+        filters = self._admin_filters(
+            q=q,
+            relation_type=relation_type,
+            method=method,
+            review_status=review_status,
+            max_confidence=max_confidence,
+            unresolved=unresolved,
+            target=target,
+        )
+
+        def joined(statement):
+            return (
+                statement.select_from(DocumentRelation)
+                .join(
+                    DocumentVersion,
+                    DocumentVersion.id == DocumentRelation.source_version_id,
+                )
+                .join(Document, Document.id == DocumentRelation.source_document_id)
+                .outerjoin(target, target.id == DocumentRelation.target_document_id)
+                .where(*filters)
+            )
+
+        total = await self.session.scalar(
+            joined(select(func.count(DocumentRelation.id)))
+        )
+        pending_first = case(
+            (DocumentRelation.review_status == "auto", 0),
+            (DocumentRelation.review_status == "confirmed", 1),
+            else_=2,
+        )
+        rows = await self.session.execute(
+            joined(select(DocumentRelation, Document, DocumentVersion, target))
+            .order_by(
+                pending_first, DocumentRelation.confidence, DocumentRelation.id.desc()
+            )
+            .offset(offset)
+            .limit(limit)
+        )
+        return list(rows.all()), int(total or 0)
+
+    async def admin_row(self, relation_id: int) -> Row | None:
+        """一条关系及其来源制度、来源版本、目标制度（未解析时为 None）。"""
+        target = aliased(Document)
+        result = await self.session.execute(
+            select(DocumentRelation, Document, DocumentVersion, target)
+            .join(
+                DocumentVersion,
+                DocumentVersion.id == DocumentRelation.source_version_id,
+            )
+            .join(Document, Document.id == DocumentRelation.source_document_id)
+            .outerjoin(target, target.id == DocumentRelation.target_document_id)
+            .where(DocumentRelation.id == relation_id)
+        )
+        return result.first()
+
+    async def summary(self) -> dict[str, dict[str, int]]:
+        """按复核状态、方法、类型分组的数量，以及未解析、待关注的数量。"""
+        counts: dict[str, dict[str, int]] = {}
+        for name, column in (
+            ("by_review", DocumentRelation.review_status),
+            ("by_method", DocumentRelation.method),
+            ("by_type", DocumentRelation.relation_type),
+        ):
+            rows = await self.session.execute(
+                select(column, func.count()).group_by(column)
+            )
+            counts[name] = {key: int(count) for key, count in rows.all()}
+        unresolved = await self.session.scalar(
+            select(func.count()).where(DocumentRelation.target_document_id.is_(None))
+        )
+        attention = await self.session.scalar(
+            select(func.count()).where(
+                DocumentRelation.review_status == "auto",
+                DocumentRelation.confidence < ATTENTION_CONFIDENCE,
+            )
+        )
+        counts["other"] = {
+            "unresolved": int(unresolved or 0),
+            "attention": int(attention or 0),
+        }
+        return counts

@@ -98,6 +98,7 @@ export function LibraryGraphView({ filters }: { filters: LibraryGraphFilters }) 
           height={520}
           onExpand={(id) => void expand(id)}
           expandingId={expandingId}
+          onChanged={overview.reload}
         />
       )}
 

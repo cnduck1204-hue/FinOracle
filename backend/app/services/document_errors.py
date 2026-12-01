@@ -21,6 +21,34 @@ def relation_not_found() -> AppException:
     )
 
 
+def relation_exists() -> AppException:
+    return AppException(
+        code="RELATION_EXISTS",
+        message="这两部制度之间已有关系，请直接修改它",
+        status_code=409,
+    )
+
+
+def relation_invalid(message: str) -> AppException:
+    return AppException(code="RELATION_INVALID", message=message, status_code=422)
+
+
+def relation_source_unpublished() -> AppException:
+    return AppException(
+        code="RELATION_SOURCE_NOT_PUBLISHED",
+        message="来源制度没有已发布的版本，关系不会对用户显示",
+        status_code=409,
+    )
+
+
+def relation_not_deletable() -> AppException:
+    return AppException(
+        code="RELATION_NOT_DELETABLE",
+        message="只能删除手工添加的关系；自动识别的关系请驳回",
+        status_code=409,
+    )
+
+
 def job_not_found() -> AppException:
     return AppException(
         code="IMPORT_JOB_NOT_FOUND", message="导入任务不存在", status_code=404

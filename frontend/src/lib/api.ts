@@ -1,5 +1,14 @@
 import { readChatStream } from './chat-stream'
-import type { GraphEdgeEvidence, GraphOverviewQuery, GraphResponse } from './graph'
+import type {
+  AdminRelation,
+  GraphEdgeEvidence,
+  GraphOverviewQuery,
+  GraphRelationQuery,
+  GraphResponse,
+  GraphSummary,
+  RelationCreateInput,
+  RelationReviewInput,
+} from './graph'
 import type {
   ChatOutcome,
   ChatReference,
@@ -815,6 +824,54 @@ export class AuthClient {
     if (!result || result.id !== edgeId || typeof result.excerpt !== 'string')
       throw new ApiError('关系依据未能正确返回，请稍后重试。', 502, 'INVALID_RESPONSE')
     return result
+  }
+
+  async getGraphSummary(): Promise<GraphSummary> {
+    const result = await this.protectedRequest<GraphSummary | null>('/admin/graph/summary')
+    if (!result || typeof result.total !== 'number')
+      throw new ApiError('关系统计未能正确返回，请稍后重试。', 502, 'INVALID_RESPONSE')
+    return result
+  }
+
+  async listGraphRelations(query: GraphRelationQuery = {}): Promise<Page<AdminRelation>> {
+    const params = pageParams(query)
+    if (query.q?.trim()) params.set('q', query.q.trim())
+    if (query.relation_type) params.set('relation_type', query.relation_type)
+    if (query.method) params.set('method', query.method)
+    if (query.review_status) params.set('review_status', query.review_status)
+    if (query.max_confidence !== undefined)
+      params.set('max_confidence', String(query.max_confidence))
+    if (query.unresolved !== undefined) params.set('unresolved', String(query.unresolved))
+    const result = await this.protectedRequest<unknown>(`/admin/graph/relations?${params}`)
+    return validatePage(
+      result,
+      (item) => typeof (item as { id?: unknown } | null)?.id === 'number',
+      '关系列表',
+    )
+  }
+
+  async reviewGraphRelation(id: number, input: RelationReviewInput): Promise<AdminRelation> {
+    const result = await this.protectedRequest<AdminRelation | null>(
+      `/admin/graph/relations/${id}`,
+      { method: 'PATCH', body: JSON.stringify(input) },
+    )
+    if (!result || result.id !== id)
+      throw new ApiError('关系未能正确返回，请稍后重试。', 502, 'INVALID_RESPONSE')
+    return result
+  }
+
+  async createGraphRelation(input: RelationCreateInput): Promise<AdminRelation> {
+    const result = await this.protectedRequest<AdminRelation | null>('/admin/graph/relations', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    })
+    if (!result || typeof result.id !== 'number')
+      throw new ApiError('关系未能正确返回，请稍后重试。', 502, 'INVALID_RESPONSE')
+    return result
+  }
+
+  async deleteGraphRelation(id: number): Promise<void> {
+    await this.protectedRequest<unknown>(`/admin/graph/relations/${id}`, { method: 'DELETE' })
   }
 
   async listVersions(documentId: string): Promise<DocumentVersion[]> {

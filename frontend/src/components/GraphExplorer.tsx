@@ -4,6 +4,7 @@ import { Link } from 'react-router-dom'
 import { useAuth } from '../auth/AuthProvider'
 import { errorMessage } from '../lib/api'
 import {
+  METHOD_LABELS,
   RELATION_HINTS,
   RELATION_LABELS,
   RELATION_TYPES,
@@ -26,7 +27,7 @@ import { Notice } from './Notice'
 // 图库较大，只在真正展示关系图时才下载。
 const KnowledgeGraph = lazy(() => import('./KnowledgeGraph'))
 
-function RelationGlyph({ type }: { type: RelationType }) {
+export function RelationGlyph({ type }: { type: RelationType }) {
   return (
     <svg
       className={`kg-glyph kg-glyph-${type}`}
@@ -124,8 +125,66 @@ function FullClause({ chunkId }: { chunkId: number }) {
   )
 }
 
-function EdgeDetail({ edge, graph }: { edge: GraphEdge; graph: GraphResponse }) {
+/** 管理员在图里直接确认或驳回一条关系；结论保留，重建关系时不会被覆盖。 */
+function ReviewActions({ edge, onChanged }: { edge: GraphEdge; onChanged?: () => void }) {
   const { client } = useAuth()
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<unknown>(null)
+
+  async function review(status: 'confirmed' | 'rejected') {
+    setBusy(true)
+    setError(null)
+    try {
+      await client.reviewGraphRelation(edge.id, { review_status: status })
+      onChanged?.()
+    } catch (caught) {
+      setError(caught)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <div className="kg-review-inline">
+      {Boolean(error) && (
+        <Notice kind="error" error={error}>
+          {errorMessage(error)}
+        </Notice>
+      )}
+      <div className="kg-detail-actions">
+        {!edge.confirmed && (
+          <button
+            type="button"
+            className="btn btn-sm btn-primary"
+            disabled={busy}
+            onClick={() => void review('confirmed')}
+          >
+            确认这条关系
+          </button>
+        )}
+        <button
+          type="button"
+          className="btn btn-sm"
+          disabled={busy}
+          onClick={() => void review('rejected')}
+        >
+          驳回
+        </button>
+      </div>
+    </div>
+  )
+}
+
+function EdgeDetail({
+  edge,
+  graph,
+  onChanged,
+}: {
+  edge: GraphEdge
+  graph: GraphResponse
+  onChanged?: () => void
+}) {
+  const { client, user } = useAuth()
   const [showClause, setShowClause] = useState(false)
   const { data, error, loading } = useResource(
     () => client.getGraphEdge(edge.id),
@@ -163,7 +222,8 @@ function EdgeDetail({ edge, graph }: { edge: GraphEdge; graph: GraphResponse }) 
           </p>
           <blockquote>{data.excerpt}</blockquote>
           <p className="chat-source-meta">
-            由规则从条文中识别，识别置信度 {data.confidence}；请以所在条文为准。
+            {METHOD_LABELS[edge.method]}，置信度 {data.confidence}
+            {edge.confirmed ? '，管理员已确认。' : '；请以所在条文为准。'}
           </p>
           {data.chunk_id !== null && !showClause && (
             <button type="button" className="text-button" onClick={() => setShowClause(true)}>
@@ -173,6 +233,7 @@ function EdgeDetail({ edge, graph }: { edge: GraphEdge; graph: GraphResponse }) 
           {data.chunk_id !== null && showClause && <FullClause chunkId={data.chunk_id} />}
         </>
       )}
+      {user?.role === 'admin' && <ReviewActions edge={edge} onChanged={onChanged} />}
     </>
   )
 }
@@ -308,12 +369,15 @@ export function GraphExplorer({
   onExpand,
   expandingId = null,
   stacked = false,
+  onChanged,
 }: {
   graph: GraphResponse
   label: string
   height?: number
   onExpand?: (nodeId: string) => void
   expandingId?: string | null
+  // 管理员确认或驳回关系之后，让上层重新取图
+  onChanged?: () => void
   // 问答里空间有限：详情放在图下方而不是右侧
   stacked?: boolean
 }) {
@@ -372,7 +436,7 @@ export function GraphExplorer({
               </button>
             </div>
             {selectedEdge ? (
-              <EdgeDetail edge={selectedEdge} graph={graph} />
+              <EdgeDetail edge={selectedEdge} graph={graph} onChanged={onChanged} />
             ) : (
               <NodeDetail
                 node={selectedNode!}

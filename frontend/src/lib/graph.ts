@@ -28,6 +28,22 @@ export const RELATION_HINTS: Record<RelationType, string> = {
   related: '内容相近（推断）',
 }
 
+// auto 自动生成、未经复核；confirmed 管理员确认；rejected 管理员驳回（用户不可见）
+export type ReviewStatus = 'auto' | 'confirmed' | 'rejected'
+
+export const REVIEW_LABELS: Record<ReviewStatus, string> = {
+  auto: '待复核',
+  confirmed: '已确认',
+  rejected: '已驳回',
+}
+
+export const METHOD_LABELS: Record<GraphEdge['method'], string> = {
+  rule: '规则识别',
+  semantic: '语义相近',
+  llm: '模型复核',
+  manual: '手工添加',
+}
+
 export type GraphNodeKind = 'document' | 'external'
 
 export interface GraphNode {
@@ -235,4 +251,61 @@ export function toElements(graph: GraphResponse): { nodes: ElementData[]; edges:
       },
     })),
   }
+}
+
+// —— 管理员复核 ——
+
+export interface AdminRelation {
+  id: number
+  relation_type: RelationType
+  method: GraphEdge['method']
+  review_status: ReviewStatus
+  confidence: number
+  mentions: number
+  article: string | null
+  source: { document_id: string; title: string; version_id: string; published: boolean }
+  // 条文里写下的名称与文号，及解析到的库内制度
+  target_title: string
+  target_number: string | null
+  target_document_id: string | null
+  target_document_title: string | null
+  target_published: boolean
+  excerpt: string
+  chunk_id: number | null
+  reviewed_at: string | null
+}
+
+export interface GraphSummary {
+  total: number
+  by_review: Partial<Record<ReviewStatus, number>>
+  by_method: Partial<Record<GraphEdge['method'], number>>
+  by_type: Partial<Record<RelationType, number>>
+  // 目标尚未解析到库内制度
+  unresolved: number
+  // 自动生成、置信度低于 70、还没人复核的关系
+  needs_attention: number
+}
+
+export interface GraphRelationQuery {
+  page?: number
+  page_size?: number
+  q?: string
+  relation_type?: RelationType
+  method?: GraphEdge['method']
+  review_status?: ReviewStatus
+  max_confidence?: number
+  unresolved?: boolean
+}
+
+export interface RelationReviewInput {
+  review_status?: ReviewStatus
+  relation_type?: RelationType
+  // 改连到另一部库内制度；null 表示解除连接
+  target_document_id?: string | null
+}
+
+export interface RelationCreateInput {
+  source_document_id: string
+  target_document_id: string
+  relation_type: RelationType
 }

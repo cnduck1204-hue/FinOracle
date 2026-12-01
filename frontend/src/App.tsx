@@ -5,6 +5,7 @@ import { useAuth } from './auth/AuthProvider'
 import { Brand } from './components/Brand'
 import { AccountPage } from './pages/AccountPage'
 import { AdminDocumentVersionsPage } from './pages/AdminDocumentVersionsPage'
+import { AdminGraphPage } from './pages/AdminGraphPage'
 import { AdminImportDetailPage } from './pages/AdminImportDetailPage'
 import { AdminImportNewPage } from './pages/AdminImportNewPage'
 import { AdminImportsPage } from './pages/AdminImportsPage'
@@ -112,6 +113,7 @@ export function App() {
           <Route path="/account" element={<AccountPage />} />
           <Route element={<RequireAdmin />}>
             <Route path="/admin/users" element={<AdminUsersPage />} />
+            <Route path="/admin/graph" element={<AdminGraphPage />} />
             <Route
               path="/admin/documents"
               element={<Navigate to="/library?view=manage" replace />}
