@@ -1,5 +1,7 @@
 """问答 Agent 的 get_related_documents：只返回条文写明的关系，并给出可引用的证据。"""
 
+from uuid import UUID
+
 import pytest
 from sqlalchemy import select
 
@@ -244,6 +246,34 @@ def test_copies_of_one_document_are_queried_together(tmp_path):
         assert [item["statement"] for item in incoming["relations"]] == [
             f"《{COMPLIANCE}》废止《{OLD_GUIDE}》"
         ]
+
+    run(tmp_path, scenario)
+
+
+def test_a_short_name_finds_a_document_registered_under_its_notice_title(tmp_path):
+    """库里的登记标题多是“关于印发《X》的通知”，用户说的是 X；精确匹配落空时按规范化名称再找。"""
+
+    async def scenario(env):
+        async with env.sessions() as session, session.begin():
+            registered, version = await add_document(
+                session,
+                "国家金融监督管理总局关于印发《乙管理办法》的通知",
+                chunks=["第一条 为规范管理，根据《中华人民共和国商业银行法》制定本办法。"],
+            )
+            await build_version_relations(session, version.id)
+
+        async def ask(document, scope=None):
+            async with env.sessions() as session:
+                return await get_related_documents(
+                    tool({"document": document}), scope, session, ChatContext()
+                )
+
+        result = await ask("《乙管理办法》")
+        assert result["document"]["document_id"] == str(registered.id)
+        assert [item["relation"] for item in result["relations"]] == ["based_on"]
+        # 仍受问答范围限制，也不会匹配到名称不同的制度
+        assert await ask("乙管理办法", [UUID(int=9)]) == {"error": "DOCUMENT_NOT_FOUND"}
+        assert await ask("丙管理办法") == {"error": "DOCUMENT_NOT_FOUND"}
 
     run(tmp_path, scenario)
 

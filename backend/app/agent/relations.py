@@ -5,7 +5,7 @@
 标记来支撑“某制度废止了某制度”这类主张；没有记录不代表没有关系，工具结果里会如实注明。
 """
 
-from typing import Literal
+from typing import Literal, NamedTuple
 from uuid import UUID
 
 from pydantic import Field
@@ -47,6 +47,36 @@ class RelatedArguments(DocumentLookupArguments):
     )
 
 
+class _Match(NamedTuple):
+    document_id: UUID
+    title: str
+    document_number: str | None
+
+
+async def _match_short_name(
+    graph: GraphRepository, reference: str, document_ids: list[UUID] | None
+) -> list[_Match]:
+    """登记标题带着“关于印发《…》的通知”之类外壳时，用户说的简称不会与它精确相等；
+    按规范化名称再找一次。只在精确匹配落空时用。"""
+    key = canonical_key(reference)
+    if not key:
+        return []
+    candidates = [
+        document_id
+        for document_id, title, _ in await graph.title_index_entries()
+        if canonical_key(title) == key
+        and (document_ids is None or document_id in document_ids)
+    ]
+    found = await graph.published_documents(candidates)
+    return sorted(
+        (
+            _Match(document.id, document.title, version.document_number)
+            for document, version in found.values()
+        ),
+        key=lambda match: (match.title, str(match.document_id)),
+    )[:MAX_DOCUMENT_MATCHES]
+
+
 async def get_related_documents(
     args: RelatedArguments,
     document_ids: list[UUID] | None,
@@ -58,6 +88,10 @@ async def get_related_documents(
         matches = await DocumentVersionRepository(session).match_published_reference(
             args.reference, document_ids, limit=MAX_DOCUMENT_MATCHES
         )
+        if not matches and isinstance(args.reference, str):
+            matches = await _match_short_name(
+                GraphRepository(session), args.reference, document_ids
+            )
         if not matches:
             return {"error": "DOCUMENT_NOT_FOUND"}
         # 名称规范化后相同的几部制度多半是同一份文件被导入了多次，关系对它们是一回事：
