@@ -23,8 +23,10 @@ from tests.worker_support import NO_OCR_OPTIONS, load, run_with_database, seed
 SETTINGS = ParsingSettings(_env_file=None)
 
 
-async def add_document(session, title, *, number=None, status="published", chunks=()):
-    document = Document(title=title)
+async def add_document(
+    session, title, *, number=None, status="published", chunks=(), document_id=None
+):
+    document = Document(title=title, **({"id": document_id} if document_id else {}))
     session.add(document)
     await session.flush()
     version = DocumentVersion(

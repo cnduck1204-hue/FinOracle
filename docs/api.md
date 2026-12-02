@@ -52,6 +52,7 @@
 | 接口 | 说明 |
 | --- | --- |
 | `GET /admin/graph/summary` | 关系总数，按复核状态、方法、类型分组的数量，未连接制度的数量，以及需关注（自动生成、置信度低于 70、未复核）的数量 |
+| `GET /admin/graph/duplicates` | 规范化后名称相同的已发布制度分组。多半是同一份文件被导入了多次：引用方无法确定指的是哪一份，关系因此连不上。只列出，不删除；摘要里的 `duplicate_groups` 是组数 |
 | `GET /admin/graph/relations` | 分页查看全部关系（含未发布版本发出的）。支持 `q`、`relation_type`、`method`、`review_status`、`max_confidence`、`unresolved`；待复核且置信度低的排在前面 |
 | `PATCH /admin/graph/relations/{id}` | 确认、驳回或恢复（`review_status`），改关系类型（`relation_type`），改连目标制度（`target_document_id`，`null` 为解除）。改类型或目标而未指定状态时视为确认 |
 | `POST /admin/graph/relations` | 手工添加关系（`source_document_id`、`target_document_id`、`relation_type`）。来源制度须有已发布版本；已存在同一对制度的关系时 409 |

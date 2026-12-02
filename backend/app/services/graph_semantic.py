@@ -8,6 +8,7 @@
 推断不是条文写下的事实，所以：
 
 - 关系类型是 ``related``，方法是 ``semantic``，图里画成无箭头的点线，置信度就是相似度；
+- 名称完全相同的一对是同一份文件被导入了多次，属于重复而不是相近，不连边（管理员在复核页能看到这些重复）；
 - 条文里已经写明关系（任何一个方向）的一对不再重复推断；
 - 管理员确认或驳回过的语义关系在重建时保留。
 """
@@ -50,6 +51,8 @@ class SemanticResult:
     pairs: int = 0
     # 其中条文里已经写明关系、不再推断的
     already_related: int = 0
+    # 其中名称完全相同的：同一份文件被导入了多次，是重复而不是相近，不连边
+    duplicates: int = 0
     written: int = 0
 
 
@@ -134,6 +137,9 @@ async def build_semantic_relations(
             if str(first) >= str(second) or first not in nearest.get(second, {}):
                 continue
             result.pairs += 1
+            if canonical_key(titles[first]) == canonical_key(titles[second]):
+                result.duplicates += 1
+                continue
             if frozenset((first, second)) in stated:
                 result.already_related += 1
                 continue
@@ -154,7 +160,11 @@ async def build_semantic_relations(
                 mentions=1,
                 excerpt=f"内容语义相近，相似度 {value:.2f}",
             )
-            for other, value in by_source.get(document_id, [])
+            # 相似度高的排在前面：规范化后同名的两部制度，留下更相近的那一部
+            for other, value in sorted(
+                by_source.get(document_id, []),
+                key=lambda item: (-item[1], str(item[0])),
+            )
             if canonical_key(titles[other])
         ]
         async with sessions() as session, session.begin():

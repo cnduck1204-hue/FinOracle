@@ -20,6 +20,9 @@ from app.schemas.graph_admin import (
     AdminRelation,
     AdminRelationPage,
     AdminRelationSource,
+    DuplicateDocument,
+    DuplicateGroup,
+    DuplicateGroups,
     GraphSummary,
     RelationCreate,
     RelationReview,
@@ -194,9 +197,49 @@ async def delete_relation(relation_id: int, session: AsyncSession) -> None:
         await session.delete(relation)
 
 
+async def _duplicate_groups(session: AsyncSession) -> list[DuplicateGroup]:
+    groups: dict[str, list[DuplicateDocument]] = {}
+    for document, version in await DocumentVersionRepository(
+        session
+    ).list_published_with_documents():
+        key = canonical_key(document.title)
+        if not key:
+            continue
+        groups.setdefault(key, []).append(
+            DuplicateDocument(
+                document_id=document.id,
+                title=document.title,
+                file_name=version.file_name,
+                chunk_count=version.chunk_count,
+                document_number=version.document_number,
+                published_at=version.published_at,
+            )
+        )
+    return [
+        DuplicateGroup(
+            title=documents[0].title,
+            documents=sorted(
+                documents,
+                key=lambda item: (str(item.published_at), str(item.document_id)),
+            ),
+        )
+        for documents in sorted(
+            (found for found in groups.values() if len(found) > 1),
+            key=lambda found: (-len(found), found[0].title),
+        )
+    ]
+
+
+async def duplicates(session: AsyncSession) -> DuplicateGroups:
+    """同名的已发布制度：多半是同一份文件被导入了多次。只列出，不替管理员删除。"""
+    async with session.begin():
+        return DuplicateGroups(groups=await _duplicate_groups(session))
+
+
 async def summary(session: AsyncSession) -> GraphSummary:
     async with session.begin():
         counts = await GraphRepository(session).summary()
+        duplicate_groups = len(await _duplicate_groups(session))
     return GraphSummary(
         total=sum(counts["by_review"].values()),
         by_review=counts["by_review"],
@@ -204,4 +247,5 @@ async def summary(session: AsyncSession) -> GraphSummary:
         by_type=counts["by_type"],
         unresolved=counts["other"]["unresolved"],
         needs_attention=counts["other"]["attention"],
+        duplicate_groups=duplicate_groups,
     )

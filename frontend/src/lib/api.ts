@@ -2,6 +2,7 @@ import { readChatStream } from './chat-stream'
 import type {
   AdminRelation,
   DocumentClauses,
+  DuplicateGroup,
   GraphEdgeEvidence,
   GraphOverviewQuery,
   GraphRelationQuery,
@@ -858,6 +859,15 @@ export class AuthClient {
     if (!result || typeof result.total !== 'number')
       throw new ApiError('关系统计未能正确返回，请稍后重试。', 502, 'INVALID_RESPONSE')
     return result
+  }
+
+  async getGraphDuplicates(): Promise<DuplicateGroup[]> {
+    const result = await this.protectedRequest<{ groups?: DuplicateGroup[] } | null>(
+      '/admin/graph/duplicates',
+    )
+    if (!result || !Array.isArray(result.groups))
+      throw new ApiError('同名制度未能正确返回，请稍后重试。', 502, 'INVALID_RESPONSE')
+    return result.groups
   }
 
   async listGraphRelations(query: GraphRelationQuery = {}): Promise<Page<AdminRelation>> {

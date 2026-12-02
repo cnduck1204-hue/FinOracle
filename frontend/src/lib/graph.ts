@@ -337,6 +337,22 @@ export interface GraphSummary {
   unresolved: number
   // 自动生成、置信度低于 70、还没人复核的关系
   needs_attention: number
+  // 有几组同名的已发布制度（可能是同一份文件被导入了多次）
+  duplicate_groups: number
+}
+
+export interface DuplicateDocument {
+  document_id: string
+  title: string
+  file_name: string
+  chunk_count: number
+  document_number: string | null
+  published_at: string | null
+}
+
+export interface DuplicateGroup {
+  title: string
+  documents: DuplicateDocument[]
 }
 
 export interface GraphRelationQuery {

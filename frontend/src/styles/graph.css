@@ -656,3 +656,39 @@
   color: var(--ink);
   font-weight: 600;
 }
+
+/* —— 同名制度（疑似重复导入） —— */
+
+.kg-duplicates {
+  margin: 12px 0;
+  padding: 10px 14px;
+  border: 1px solid var(--warn-border);
+  background: var(--warn-bg);
+  color: var(--warn-ink);
+  font-size: 13px;
+}
+
+.kg-duplicates summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.kg-duplicate-list,
+.kg-duplicate-list ul {
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.kg-duplicate-list > li {
+  padding: 8px 0;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.kg-duplicate-list ul li {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 2px 0 2px 12px;
+  color: var(--ink-secondary);
+}

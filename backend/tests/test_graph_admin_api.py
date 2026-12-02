@@ -7,7 +7,7 @@ from sqlalchemy import select
 from app.api.dependencies import require_current_user
 from app.main import app
 from app.models import DocumentRelation
-from tests.test_graph_api import relate
+from tests.test_graph_api import add_published, relate
 from tests.test_ingestion_api import make_user
 from tests.test_search_api import search as search  # noqa: F401  (fixture)
 
@@ -299,3 +299,43 @@ def test_the_summary_counts_what_needs_attention(admin):
     assert body["by_method"] == {"rule": 3}
     # 目标未解析的有两条；自动生成且置信度低于 70 的只有存疑的那条（已确认的不再算）
     assert (body["unresolved"], body["needs_attention"]) == (2, 1)
+
+
+def test_documents_with_the_same_name_are_listed_for_the_administrator(admin):
+    ids = admin.ids
+    # 同一份文件导入了两次，另有一份“关于印发《X》的通知”与“X”规范化后同名
+    twin = add_published(admin, ids.securities.title)
+    notice = add_published(
+        admin, f"国家金融监督管理总局关于印发《{ids.payment.title}》的通知"
+    )
+
+    body = admin.client.get(f"{ADMIN}/duplicates").json()
+    assert len(body["groups"]) == 2
+    securities = next(
+        g
+        for g in body["groups"]
+        if ids.securities.title in {d["title"] for d in g["documents"]}
+    )
+    assert {d["document_id"] for d in securities["documents"]} == {
+        str(ids.securities.id),
+        str(twin.id),
+    }
+    payment = next(
+        g
+        for g in body["groups"]
+        if ids.payment.title in {d["title"] for d in g["documents"]}
+    )
+    assert {d["document_id"] for d in payment["documents"]} == {
+        str(ids.payment.id),
+        str(notice.id),
+    }
+    assert all(
+        set(d) >= {"file_name", "chunk_count", "published_at"}
+        for d in payment["documents"]
+    )
+    assert admin.client.get(f"{ADMIN}/summary").json()["duplicate_groups"] == 2
+
+
+def test_a_library_without_duplicates_reports_none(admin):
+    assert admin.client.get(f"{ADMIN}/duplicates").json() == {"groups": []}
+    assert admin.client.get(f"{ADMIN}/summary").json()["duplicate_groups"] == 0

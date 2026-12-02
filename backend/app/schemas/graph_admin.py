@@ -84,6 +84,27 @@ class GraphSummary(BaseModel):
     unresolved: int = 0
     # 自动生成、置信度低于 70、还没人复核的关系：建议优先看
     needs_attention: int = 0
+    # 有几组同名的已发布制度（可能是同一份文件被导入了多次）
+    duplicate_groups: int = 0
+
+
+class DuplicateDocument(BaseModel):
+    document_id: UUID
+    title: str
+    file_name: str
+    chunk_count: int
+    document_number: str | None
+    published_at: UtcDateTime | None
+
+
+class DuplicateGroup(BaseModel):
+    # 规范化后相同的名称；组内每份文档登记的标题可能略有不同
+    title: str
+    documents: list[DuplicateDocument]
+
+
+class DuplicateGroups(BaseModel):
+    groups: list[DuplicateGroup]
 
 
 ReviewFilter = Literal["auto", "confirmed", "rejected"]

@@ -1,6 +1,7 @@
 """语义相近关系：互为近邻、达到阈值才连边，条文已写明的不重复，复核结论保留。"""
 
 import re
+from uuid import UUID
 
 from sqlalchemy import select
 
@@ -21,7 +22,7 @@ OPTIONS = SemanticOptions(neighbors=5, min_similarity=0.8)
 
 
 async def add_with_vectors(
-    env, store, title, vector, *, status="published", chunks=None
+    env, store, title, vector, *, status="published", chunks=None, document_id=None
 ):
     async with env.sessions() as session, session.begin():
         document, version = await add_document(
@@ -29,6 +30,7 @@ async def add_with_vectors(
             title,
             status=status,
             chunks=chunks or [f"第{n}条 {title}的内容" for n in range(1, 4)],
+            document_id=document_id,
         )
         chunk_ids = list(
             await session.scalars(
@@ -290,3 +292,67 @@ def test_fetching_from_a_collection_that_does_not_exist_yields_nothing():
     client = VectorClient({1: [1.0, 0.0]}, exists=False)
     assert milvus(client).fetch_vectors([1, 2]) == {}
     assert client.filters == []
+
+
+def test_two_neighbours_with_the_same_normalised_title_yield_one_relation(tmp_path):
+    """真实库里“关于印发《乙办法》的通知”与“乙办法”规范化后是同一个名字。
+
+    它们同时是甲的近邻时只能保留一行（来源版本与对方名称在库里是唯一的），
+    留下相似度更高的那个，而不是写入失败。
+    """
+
+    async def scenario(env):
+        store = MemoryVectorStore()
+        a, _ = await add_with_vectors(
+            env, store, "甲办法", [1.0, 0.0, 0.0, 0.0], document_id=UUID(int=1)
+        )
+        notice, _ = await add_with_vectors(
+            env,
+            store,
+            "国家金融监督管理总局关于印发《乙办法》的通知",
+            [0.99, 0.14, 0.0, 0.0],
+        )
+        await add_with_vectors(env, store, "乙办法", [0.95, 0.31, 0.0, 0.0])
+
+        result = await build_semantic_relations(env.sessions, store, OPTIONS)
+        rows = await semantic_rows(env)
+
+        assert result.pairs >= 2
+        pairs_with_a = [
+            row
+            for row in rows
+            if a.id in (row.source_document_id, row.target_document_id)
+        ]
+        assert len(pairs_with_a) == 1
+        other = (
+            pairs_with_a[0].target_document_id
+            if pairs_with_a[0].source_document_id == a.id
+            else pairs_with_a[0].source_document_id
+        )
+        assert other == notice.id  # 与甲更相近的那一个
+
+    run_with_database(tmp_path, scenario)
+
+
+def test_identical_titles_are_duplicates_and_are_not_reported_as_related(tmp_path):
+    async def scenario(env):
+        store = MemoryVectorStore()
+        first, _ = await add_with_vectors(env, store, "甲办法", [1.0, 0.0, 0.0, 0.0])
+        second, _ = await add_with_vectors(env, store, "甲办法", [1.0, 0.0, 0.0, 0.0])
+        other, _ = await add_with_vectors(env, store, "乙办法", [0.9, 0.3, 0.0, 0.0])
+
+        result = await build_semantic_relations(env.sessions, store, OPTIONS)
+        rows = await semantic_rows(env)
+
+        # 两份“甲办法”互为近邻，但那是同一份文件的两份拷贝，不连边；
+        # 它们各自与乙办法相近仍然成立
+        assert (result.duplicates, result.written) == (1, 2)
+        linked = {
+            frozenset((row.source_document_id, row.target_document_id)) for row in rows
+        }
+        assert linked == {
+            frozenset((first.id, other.id)),
+            frozenset((second.id, other.id)),
+        }
+
+    run_with_database(tmp_path, scenario)

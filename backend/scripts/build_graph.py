@@ -50,7 +50,8 @@ async def run(args: argparse.Namespace) -> int:
             )
             print(
                 f"\nsemantic: {semantic.documents} documents, {semantic.pairs} similar "
-                f"pairs ({semantic.already_related} already related by the text), "
+                f"pairs ({semantic.already_related} already related by the text, "
+                f"{semantic.duplicates} identical titles skipped as duplicates), "
                 f"{semantic.written} relations written"
             )
         if args.llm:

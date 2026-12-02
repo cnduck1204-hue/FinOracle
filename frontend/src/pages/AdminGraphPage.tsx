@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react'
 import { LoaderCircle, Network, Plus, RotateCw, Search } from 'lucide-react'
-import { useSearchParams } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import { useAuth } from '../auth/AuthProvider'
 import { Dialog } from '../components/Dialog'
 import { RelationGlyph } from '../components/GraphExplorer'
@@ -374,6 +374,59 @@ function RelationRow({
   )
 }
 
+function DuplicateGroups({ count }: { count: number }) {
+  const { client } = useAuth()
+  const [open, setOpen] = useState(false)
+  const groups = useResource(
+    () => (open ? client.getGraphDuplicates() : Promise.resolve(null)),
+    [client, open],
+  )
+  if (count === 0) return null
+  return (
+    <details
+      className="kg-duplicates"
+      onToggle={(event) => setOpen((event.currentTarget as HTMLDetailsElement).open)}
+    >
+      <summary>同名制度 {count} 组：可能是同一份文件被导入了多次</summary>
+      <p className="chat-source-meta">
+        同名的制度会让引用方无法确定指的是哪一份，关系因此连不上；检索结果和制度库里也会各出现一次。
+        这里只列出，不会替你删除，请在版本管理里决定保留哪一份。
+      </p>
+      {open && groups.loading && <p className="chat-source-meta">正在读取…</p>}
+      {Boolean(groups.error) && (
+        <Notice kind="error" error={groups.error}>
+          {errorMessage(groups.error)}
+        </Notice>
+      )}
+      {groups.data && (
+        <ul className="kg-duplicate-list">
+          {groups.data.map((group) => (
+            <li key={group.documents[0].document_id}>
+              <strong>{group.title}</strong>
+              <ul>
+                {group.documents.map((document) => (
+                  <li key={document.document_id}>
+                    <span>
+                      {document.file_name} · {document.chunk_count} 条切片
+                      {document.document_number ? ` · ${document.document_number}` : ''}
+                    </span>
+                    <Link
+                      className="text-button"
+                      to={`/admin/documents/${document.document_id}/versions`}
+                    >
+                      版本管理
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            </li>
+          ))}
+        </ul>
+      )}
+    </details>
+  )
+}
+
 export function AdminGraphPage() {
   const { client } = useAuth()
   const [params, setParams] = useSearchParams()
@@ -504,6 +557,8 @@ export function AdminGraphPage() {
           </button>
         ))}
       </div>
+
+      <DuplicateGroups count={counts?.duplicate_groups ?? 0} />
 
       <form
         className="admin-filter-form"

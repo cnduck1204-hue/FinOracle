@@ -12,6 +12,7 @@ from app.models.user import User
 from app.schemas.graph_admin import (
     AdminRelation,
     AdminRelationPage,
+    DuplicateGroups,
     GraphSummary,
     RelationCreate,
     RelationReview,
@@ -27,6 +28,20 @@ async def graph_summary(
 ) -> GraphSummary:
     response.headers["Cache-Control"] = "no-store"
     return await graph_admin.summary(session)
+
+
+@router.get(
+    "/duplicates",
+    response_model=DuplicateGroups,
+    summary="同名的已发布制度",
+    description="规范化后名称相同的已发布制度，多半是同一份文件被导入了多次。"
+    "它们会让引用方无法确定指的是哪一份，也会让检索结果重复；只列出，由管理员决定保留哪一份。",
+)
+async def graph_duplicates(
+    response: Response, session: Annotated[AsyncSession, Depends(get_db)]
+) -> DuplicateGroups:
+    response.headers["Cache-Control"] = "no-store"
+    return await graph_admin.duplicates(session)
 
 
 @router.get(

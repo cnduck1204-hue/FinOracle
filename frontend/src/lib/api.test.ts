@@ -1045,3 +1045,28 @@ describe('chat stream tool events', () => {
     }
   })
 })
+
+describe('same-name documents client', () => {
+  it('lists the groups and rejects a response of the wrong shape', async () => {
+    const group = { title: '某办法', documents: [{ document_id: 'a' }, { document_id: 'b' }] }
+    for (const [body, ok] of [
+      [{ groups: [group] }, true],
+      [{ groups: 'nope' }, false],
+    ] as const) {
+      const client = new AuthClient({
+        storage: storage(),
+        fetcher: vi.fn(async (input: string | URL | Request) => {
+          if (String(input).endsWith('/auth/login')) return json(pair())
+          expect(String(input)).toBe('/api/v1/admin/graph/duplicates')
+          return json(body)
+        }),
+      })
+      await client.login('alice', 'Password123')
+      if (ok) expect(await client.getGraphDuplicates()).toEqual([group])
+      else
+        await expect(client.getGraphDuplicates()).rejects.toMatchObject({
+          code: 'INVALID_RESPONSE',
+        })
+    }
+  })
+})

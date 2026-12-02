@@ -355,7 +355,14 @@ class GraphRepository:
                 )
             )
         )
-        fresh = [relation for relation in relations if relation.target_key not in taken]
+        # 不同的制度规范化后可能同名（“关于印发《X》的通知”与“X”），而唯一约束是按名称的：
+        # 同一批里同名的只留靠前的那个，调用方把相似度高的排在前面
+        fresh: list[DocumentRelation] = []
+        for relation in relations:
+            if relation.target_key in taken:
+                continue
+            taken.add(relation.target_key)
+            fresh.append(relation)
         self.session.add_all(fresh)
         await self.session.flush()
         return len(fresh)
