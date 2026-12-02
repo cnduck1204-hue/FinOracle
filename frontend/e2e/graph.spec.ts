@@ -149,8 +149,21 @@ test('an administrator can add, reject, restore and delete a relation by hand', 
         },
       })
       if (response.status() === 201) {
-        created = await response.json()
-        break outer
+        const candidate = await response.json()
+        // 页面按对方名称搜索、每页 20 条：名称被很多关系提到时新关系可能在后面几页，换一对
+        const found = await request.get(`${backend}/admin/graph/relations`, {
+          headers: auth(),
+          params: { q: candidate.target_title, page_size: 1 },
+        })
+        if ((await found.json()).total <= 18) {
+          created = candidate
+          break outer
+        }
+        const removed = await request.delete(`${backend}/admin/graph/relations/${candidate.id}`, {
+          headers: auth(),
+        })
+        expect(removed.status()).toBe(204)
+        continue
       }
       expect([409, 422]).toContain(response.status())
     }

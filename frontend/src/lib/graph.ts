@@ -271,7 +271,7 @@ export interface ElementData {
 
 // 节点大小随连接数增长但有上下限，避免枢纽节点压住其他节点。
 export const nodeSize = (degree: number) =>
-  Math.round(Math.min(46, Math.max(18, 16 + 5 * Math.sqrt(degree))))
+  Math.round(Math.min(44, Math.max(15, 11 + 5.4 * Math.sqrt(degree))))
 
 // 提及越多线越粗，上限 3；废止始终足够醒目。
 export const edgeWidth = (edge: Pick<GraphEdge, 'mentions' | 'relation_type'>) =>
@@ -280,7 +280,72 @@ export const edgeWidth = (edge: Pick<GraphEdge, 'mentions' | 'relation_type'>) =
     Math.min(3, 1 + Math.log2(Math.max(1, edge.mentions))),
   )
 
+export interface LabelCandidate {
+  id: string
+  // 屏幕坐标与节点半径（像素）
+  x: number
+  y: number
+  radius: number
+  // 越大越重要；重要的先占位置
+  rank: number
+  text: string
+  // 一定显示（关注的制度、选中的节点）
+  must?: boolean
+}
+
+interface Box {
+  left: number
+  top: number
+  right: number
+  bottom: number
+}
+
+const overlaps = (a: Box, b: Box) =>
+  a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top
+
+/**
+ * 挑出能显示的标签：按重要程度依次放，与已放的标签相碰就不显示，所以密集处只剩枢纽的名字，
+ * 放大后空间够了才出现其余。这是 Gephi “标签避让”与 Obsidian 缩放显示标签的做法，
+ * 避免几十个名字叠成一片；limit 再限制总数。标签在节点下方，字号按屏幕像素算。
+ */
+export function pickLabels(
+  items: readonly LabelCandidate[],
+  { fontSize = 11, maxWidth = 112, gap = 4, limit = Infinity } = {},
+): Set<string> {
+  const ordered = [...items].sort(
+    (a, b) =>
+      Number(b.must ?? false) - Number(a.must ?? false) ||
+      b.rank - a.rank ||
+      a.id.localeCompare(b.id),
+  )
+  const placed: Box[] = []
+  const shown = new Set<string>()
+  for (const item of ordered) {
+    const length = [...item.text].length * fontSize * 1.06
+    const width = Math.min(maxWidth, length)
+    const lines = Math.min(2, Math.ceil(length / maxWidth))
+    // 四周留一点余量，名字之间不贴在一起
+    const box: Box = {
+      left: item.x - width / 2 - 4,
+      right: item.x + width / 2 + 4,
+      top: item.y + item.radius + gap,
+      bottom: item.y + item.radius + gap + lines * (fontSize + 3) + 2,
+    }
+    // 只避让别的标签；标签压在节点或线上没关系（文字带描边，仍然读得清）
+    if (item.must || (shown.size < limit && !placed.some((other) => overlaps(box, other)))) {
+      shown.add(item.id)
+      placed.push(box)
+    }
+  }
+  return shown
+}
+
+// 连了这么多条的节点是枢纽（多半是被众多制度引用的法律）；通向它们的普通引用线数量太多，
+// 画得很淡，悬停或选中时才清晰，否则一个枢纽就能把画面涂成一片。废止与修订不淡化。
+export const HUB_DEGREE = 12
+
 export function toElements(graph: GraphResponse): { nodes: ElementData[]; edges: ElementData[] } {
+  const degree = new Map(graph.nodes.map((node) => [node.id, node.degree]))
   return {
     nodes: graph.nodes.map((node) => ({
       data: {
@@ -289,7 +354,10 @@ export function toElements(graph: GraphResponse): { nodes: ElementData[]; edges:
         label: nodeCaption(node),
         validity: node.validity_status,
         focus: node.focus,
+        degree: node.degree,
         size: nodeSize(node.degree),
+        // 悬停时节点“鼓”一下
+        hoverSize: Math.round(nodeSize(node.degree) * 1.22),
       },
     })),
     edges: graph.edges.map((edge) => ({
@@ -301,6 +369,12 @@ export function toElements(graph: GraphResponse): { nodes: ElementData[]; edges:
         type: edge.relation_type,
         label: RELATION_LABELS[edge.relation_type],
         width: edgeWidth(edge),
+        // 高亮（悬停、选中）时比平时粗一点
+        boldWidth: edgeWidth(edge) + 1,
+        faded:
+          edge.relation_type !== 'repeals' &&
+          edge.relation_type !== 'amends' &&
+          Math.max(degree.get(edge.source) ?? 0, degree.get(edge.target) ?? 0) >= HUB_DEGREE,
       },
     })),
   }

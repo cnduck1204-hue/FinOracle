@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   EMPTY_GRAPH,
+  HUB_DEGREE,
   articleHead,
   citedDocumentIds,
   describeEdge,
@@ -10,6 +11,7 @@ import {
   missingDocuments,
   nodeCaption,
   nodeSize,
+  pickLabels,
   relationCounts,
   toElements,
   type GraphEdge,
@@ -174,9 +176,9 @@ describe('node captions', () => {
 
 describe('mark sizes', () => {
   it('bounds node size so a hub does not cover its neighbours', () => {
-    expect(nodeSize(0)).toBe(18)
+    expect(nodeSize(0)).toBe(15)
     expect(nodeSize(10)).toBeGreaterThan(nodeSize(1))
-    expect(nodeSize(10_000)).toBe(46)
+    expect(nodeSize(10_000)).toBe(44)
   })
 
   it('thickens an edge with mentions up to a cap and keeps repeals prominent', () => {
@@ -213,6 +215,24 @@ describe('graph elements', () => {
     })
   })
 
+  it('fades ordinary lines into hubs but never repeals or amendments', () => {
+    const view = graph(
+      [node('a', { degree: 3 }), node('b', { degree: 3 }), node('ext:law', { degree: HUB_DEGREE })],
+      [
+        edge(1, 'a', 'ext:law', 'cites'),
+        edge(2, 'a', 'ext:law', 'repeals'),
+        edge(3, 'a', 'ext:law', 'amends'),
+        edge(4, 'a', 'b', 'cites'),
+      ],
+    )
+    expect(toElements(view).edges.map((item) => item.data.faded)).toEqual([
+      true,
+      false,
+      false,
+      false,
+    ])
+  })
+
   it('describes an edge with its endpoints and relation name', () => {
     const view = graph([node('a'), node('b')], [edge(1, 'a', 'b', 'repeals')])
     const described = describeEdge(view, view.edges[0])
@@ -235,5 +255,44 @@ describe('counting citations per article', () => {
     expect(articleHead('')).toBeNull()
     expect(articleHead(null)).toBeNull()
     expect(articleHead(undefined)).toBeNull()
+  })
+})
+
+describe('choosing which labels to show', () => {
+  const at = (id: string, x: number, y: number, rank: number, extra: { must?: boolean } = {}) => ({
+    id,
+    x,
+    y,
+    radius: 10,
+    rank,
+    text: '国家金融监督管理总局',
+    ...extra,
+  })
+
+  it('puts the more important name first and drops one that would overlap it', () => {
+    const shown = pickLabels([at('small', 100, 100, 1), at('hub', 110, 100, 9)])
+    expect([...shown]).toEqual(['hub'])
+  })
+
+  it('shows both names once there is room for them', () => {
+    expect(pickLabels([at('a', 100, 100, 1), at('b', 400, 100, 9)])).toEqual(new Set(['a', 'b']))
+  })
+
+  it('always shows the names that must be shown, and they take their place first', () => {
+    const items = [
+      at('hub', 100, 100, 9),
+      at('chosen', 105, 100, 0, { must: true }),
+      at('also', 110, 100, 0, { must: true }),
+    ]
+    expect(pickLabels(items)).toEqual(new Set(['chosen', 'also']))
+  })
+
+  it('caps the number of names, keeping the most important', () => {
+    const items = [1, 2, 3, 4].map((rank) => at(`n${rank}`, rank * 300, 100, rank))
+    expect(pickLabels(items, { limit: 2 })).toEqual(new Set(['n4', 'n3']))
+  })
+
+  it('is deterministic for equal importance', () => {
+    expect([...pickLabels([at('b', 0, 0, 1), at('a', 5, 0, 1)])]).toEqual(['a'])
   })
 })
