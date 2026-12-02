@@ -111,7 +111,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--min-similarity",
         type=float,
-        default=0.80,
+        default=0.75,
         help="semantic: minimum cosine similarity between two documents",
     )
     parser.add_argument(

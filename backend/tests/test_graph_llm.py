@@ -251,6 +251,31 @@ def test_reviewed_and_manual_relations_are_never_asked_about(tmp_path):
     run_with_database(tmp_path, scenario)
 
 
+def test_an_amending_decision_is_not_asked_about_the_regulations_it_quotes(tmp_path):
+    async def scenario(env):
+        async with env.sessions() as session, session.begin():
+            _, version = await add_document(
+                session,
+                "国家金融监督管理总局关于修改部分规章的决定",
+                chunks=[
+                    "第六十八条 本办法自印发之日起施行。《乙管理办法》同时废止。",
+                ],
+            )
+            await build_version_relations(session, version.id)
+
+        judge = FakeJudge(classify=[verdict("repeals")])
+        result = await refine_relations(env.sessions, judge)
+        # 决定正文附有被修改规章的全文，“同时废止”不是决定本身的废止：不问模型，类型保持规则的判断
+        assert (result.asked, judge.classified) == (0, [])
+        found = await relations_of(env, version.id)
+        assert (found["乙管理办法"].relation_type, found["乙管理办法"].method) == (
+            "cites",
+            "rule",
+        )
+
+    run_with_database(tmp_path, scenario)
+
+
 def test_the_number_of_questions_is_capped_and_failures_are_counted(tmp_path):
     chunks = [
         f"第{n}条 本办法对《第{n}号管理办法》的内容进行调整。" for n in range(1, 5)

@@ -159,7 +159,7 @@ def _aliases(chunks: Sequence[ChunkText]) -> dict[str, _Alias]:
     return found
 
 
-def _quotes_other_regulations(title: str) -> bool:
+def quotes_other_regulations(title: str) -> bool:
     """“关于修改部分规章的决定”的正文附有被修改规章的全文，里面的“同时废止”不是本决定的废止。"""
     return title.endswith("决定") and ("修改" in title or "修订" in title)
 
@@ -292,7 +292,7 @@ def extract_relations(
         return listed
     numbers = frozenset(own_numbers)
     aliases = _aliases(chunks)
-    demote_repeals = _quotes_other_regulations(own_title)
+    demote_repeals = quotes_other_regulations(own_title)
     merged: dict[str, _Mention] = {}
     occurrences: dict[str, list[Occurrence]] = {}
     for chunk in chunks:

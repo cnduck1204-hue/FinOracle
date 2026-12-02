@@ -15,6 +15,7 @@ from uuid import UUID
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.graph import canonical_key
+from app.graph.extract import quotes_other_regulations
 from app.graph.llm import RelationJudge
 from app.graph.resolve import similar_keys
 from app.repositories.graph import GraphRepository
@@ -80,8 +81,11 @@ async def _classify(sessions, judge, limit, result, on_progress) -> None:
                 relation.target_title,
                 await graph.mention_excerpts(relation.id) or [relation.excerpt],
             )
-            for relation, source_title in await graph.cue_candidates(CUES, limit)
-        ]
+            for relation, source_title in await graph.cue_candidates(CUES, limit * 2)
+            # “关于修改部分规章的决定”附有被修改规章的全文，摘录里的“同时废止”不是决定本身的
+            # 废止；规则已有意把它们降为引用，模型只看摘录会改回去（真实库试跑里出现过）
+            if not quotes_other_regulations(source_title)
+        ][:limit]
 
     for number, (relation_id, current, source, target, excerpts) in enumerate(
         items, start=1

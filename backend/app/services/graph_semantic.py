@@ -34,8 +34,9 @@ logger = logging.getLogger(__name__)
 class SemanticOptions:
     # 每部制度最多保留几个近邻
     neighbors: int = 5
-    # 制度相似度（余弦）达到它才算相近
-    min_similarity: float = 0.80
+    # 制度相似度（余弦）达到它才算相近。130 部真实制度上校准：0.80 只连出 7 对，
+    # 0.75 连出 33 对，抽查九成是同主题的制度（各类监管评级办法、同一政策的联合通知等）
+    min_similarity: float = 0.75
     # 取质心时每部制度至多采样几个切片
     sample_chunks: int = 120
     # 每部制度的质心检索时取回多少个切片命中

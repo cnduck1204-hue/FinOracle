@@ -337,9 +337,17 @@ def test_two_neighbours_with_the_same_normalised_title_yield_one_relation(tmp_pa
 def test_identical_titles_are_duplicates_and_are_not_reported_as_related(tmp_path):
     async def scenario(env):
         store = MemoryVectorStore()
-        first, _ = await add_with_vectors(env, store, "甲办法", [1.0, 0.0, 0.0, 0.0])
-        second, _ = await add_with_vectors(env, store, "甲办法", [1.0, 0.0, 0.0, 0.0])
-        other, _ = await add_with_vectors(env, store, "乙办法", [0.9, 0.3, 0.0, 0.0])
+        # 关系的来源取 ID 较小的一方；固定 ID，让两份“甲办法”都在乙办法之前，结果才是确定的
+        # （乙办法若排在前面，两份同名的甲办法对它来说是同一个名称，只能留下一行）
+        first, _ = await add_with_vectors(
+            env, store, "甲办法", [1.0, 0.0, 0.0, 0.0], document_id=UUID(int=1)
+        )
+        second, _ = await add_with_vectors(
+            env, store, "甲办法", [1.0, 0.0, 0.0, 0.0], document_id=UUID(int=2)
+        )
+        other, _ = await add_with_vectors(
+            env, store, "乙办法", [0.9, 0.3, 0.0, 0.0], document_id=UUID(int=3)
+        )
 
         result = await build_semantic_relations(env.sessions, store, OPTIONS)
         rows = await semantic_rows(env)
