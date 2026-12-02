@@ -105,6 +105,8 @@ class ExtractedRelation:
     regulation_like: bool
     # 全部提及，按条文顺序，至多 MAX_OCCURRENCES 处；mentions 是不设上限的总次数
     occurrences: tuple[Occurrence, ...] = ()
+    # rule 为规则识别；llm 为模型通读条文补出或改正的（见 llm_extract）
+    method: str = "rule"
 
 
 @dataclass(slots=True)
@@ -221,7 +223,7 @@ def _mentions(
     return found
 
 
-def _is_repeal_notice(title: str) -> bool:
+def is_repeal_notice(title: str) -> bool:
     """“关于部分规范性文件废止和宣布失效的通知”一类，正文是被废止文件的清单。"""
     return bool(re.search("废止|失效", title)) and title.strip().endswith(
         ("通知", "公告", "决定")
@@ -286,7 +288,7 @@ def extract_relations(
     own_numbers 是本制度各版本登记的文号（已规范化），文号相同的引用也视为自引。
     """
     own_keys = frozenset({canonical_key(own_title)})
-    if _is_repeal_notice(own_title) and (
+    if is_repeal_notice(own_title) and (
         listed := _repeal_list_relations(chunks, own_keys)
     ):
         return listed

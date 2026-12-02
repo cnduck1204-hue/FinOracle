@@ -1,6 +1,7 @@
-"""用大模型复核规则识别出的关系：判断关系类型，或在几个候选制度里选出被引用的那一部。
+"""用大模型读条文、复核规则识别出的关系：通读条文列出引用，判断关系类型，或在几个候选制度里选出被引用的那一部。
 
-模型只做**选择题**，不能凭空产生结论：
+模型不能凭空产生结论。通读条文时每条引用必须附上逐字摘自原文的片段，由调用方核对（见 llm_extract）；
+判断类型和消歧是**选择题**：
 
 - 判断类型时只能在固定的几种关系里选，且只依据我们给出的原文摘录；
 - 消歧时只能在我们给出的候选里选一个序号，或者选“都不是”；
@@ -12,12 +13,15 @@
 
 import json
 import logging
+import time
+from collections.abc import Callable
 from typing import Literal, TypeVar
 
 import httpx
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from app.core.config import GraphLlmSettings
+from app.graph.llm_extract import LlmReference
 
 logger = logging.getLogger(__name__)
 
@@ -47,6 +51,27 @@ _TARGET_PROMPT = """你是金融监管制度的法规编辑。【来源制度】
 只输出 JSON：{"choice": 候选序号或null, "certainty": "high|medium|low", "reason": "一句话理由"}。"""
 
 
+_EXTRACT_PROMPT = """你是金融监管制度的法规编辑。下面是【来源制度】的若干段原文（带序号）。
+请找出每一段里提到的**其他**制度（法律、行政法规、部门规章、规范性文件、通知、指引等），并判断来源制度与它的关系。
+只依据原文，不要使用外部知识，不要猜测。
+
+关系类型：
+- repeals：原文明确写明对方这部制度（整部）被废止、失效或不再执行，如“《X》同时废止”“废止《X》”。只废止其中几条的不算，那是 amends。
+- amends：原文修改、调整、补充、取代对方的条款，或本制度是对方修订后的新版本。
+- based_on：原文说明本制度根据、依据对方制定。
+- cites：其余情形，如提及、适用、参照、衔接、转引。
+
+不要列出：来源制度自己；表格、报表、附件、模板、书籍、文章的名称；“有关规定”之类既没有书名号也没有文号的泛指。
+同一制度在多段出现时每段各列一次。字段要求：
+- chunk：段的序号；
+- title：原文里写的名称，去掉书名号；
+- number：原文里紧跟名称的文号，没有写 null；
+- quote：该段原文里连续的一小段（不超过 80 字），能看出这层关系，必须逐字摘自原文；
+- certainty：原文明确写出才是 high，需要少量推断是 medium，拿不准就不要列出。
+
+只输出 JSON：{"references":[{"chunk":0,"title":"","number":null,"relation_type":"","quote":"","certainty":""}]}；没有则输出 {"references":[]}。"""
+
+
 class RelationVerdict(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
@@ -63,9 +88,18 @@ class TargetVerdict(BaseModel):
     reason: str = Field(default="", max_length=500)
 
 
+# 这些状态码是密钥无效、余额不足、无权访问：再请求也不会成功，暂停一段时间不再请求
+_FATAL_STATUSES = frozenset({401, 402, 403})
+UNAVAILABLE_SECONDS = 600.0
+
+
 class RelationJudge:
     def __init__(
-        self, settings: GraphLlmSettings, *, client: httpx.AsyncClient | None = None
+        self,
+        settings: GraphLlmSettings,
+        *,
+        client: httpx.AsyncClient | None = None,
+        clock: Callable[[], float] = time.monotonic,
     ) -> None:
         if settings.deepseek_api_key is None:
             raise ValueError("未配置 DEEPSEEK_API_KEY，无法使用模型复核")
@@ -74,7 +108,17 @@ class RelationJudge:
             timeout=settings.graph_llm_timeout_seconds
         )
         self._owns_client = client is None
+        self._clock = clock
+        self._unavailable_until = 0.0
+        self._unavailable_reason: str | None = None
         self.calls = 0
+
+    @property
+    def unavailable(self) -> str | None:
+        """接口拒绝了请求（密钥无效、余额不足）时的原因；暂停期内不再发请求，期满后再试。"""
+        if self._clock() < self._unavailable_until:
+            return self._unavailable_reason
+        return None
 
     async def aclose(self) -> None:
         if self._owns_client:
@@ -121,6 +165,34 @@ class RelationJudge:
                 return None
         return verdict
 
+    async def extract_references(
+        self, *, source_title: str, segments: list[str]
+    ) -> list[LlmReference] | None:
+        """让模型读几段原文，列出其中引用的其他制度。
+
+        返回 None 表示没有可用的回答；空列表表示读过、没有引用。个别条目格式不对时只丢弃
+        该条。条目是否真的出自原文由调用方核对（见 llm_extract.verify）。
+        """
+        reply = await self._complete(
+            _EXTRACT_PROMPT,
+            {
+                "来源制度": source_title,
+                "原文": [
+                    {"序号": index, "文本": text} for index, text in enumerate(segments)
+                ],
+            },
+        )
+        items = reply.get("references") if reply is not None else None
+        if not isinstance(items, list):
+            return None
+        found: list[LlmReference] = []
+        for item in items:
+            try:
+                found.append(LlmReference.model_validate(item))
+            except ValidationError:
+                logger.warning("graph_llm_unusable_reference")
+        return found
+
     @staticmethod
     def _parse(model: type[_Verdict], reply: dict | None) -> _Verdict | None:
         if reply is None:
@@ -132,6 +204,8 @@ class RelationJudge:
             return None
 
     async def _complete(self, system: str, payload: dict) -> dict | None:
+        if self.unavailable is not None:
+            return None
         self.calls += 1
         try:
             response = await self._client.post(
@@ -155,6 +229,18 @@ class RelationJudge:
             response.raise_for_status()
             content = response.json()["choices"][0]["message"]["content"]
             reply = json.loads(content)
+        except httpx.HTTPStatusError as error:
+            status = error.response.status_code
+            if status in _FATAL_STATUSES:
+                self._unavailable_reason = f"HTTP {status}"
+                self._unavailable_until = self._clock() + UNAVAILABLE_SECONDS
+                logger.error(
+                    "graph_llm_unavailable: HTTP %d，请检查 DEEPSEEK_API_KEY 与账户余额",
+                    status,
+                )
+            else:
+                logger.warning("graph_llm_failed: HTTP %d", status)
+            return None
         except (httpx.HTTPError, KeyError, IndexError, TypeError, ValueError) as error:
             # 不记录请求与回答内容，也不记录密钥
             logger.warning("graph_llm_failed: %s", type(error).__name__)

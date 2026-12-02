@@ -34,7 +34,7 @@
 - `documents`：制度主表，记录标题、发文机构、分类、标签（JSON）与外部 ID。
 - `document_versions`：制度版本，记录文件元数据（文件名、类型、大小、SHA-256）、文号、生效/发布日期、时效状态（`unknown` / `effective` / `not_yet_effective` / `amended` / `repealed`）、解析结果摘要、向量化信息与发布状态。同一制度最多一个 `published` 版本，且不允许上传相同 SHA-256 的重复原件。
 - `document_chunks`：解析后的条文切片，记录序号、章/节/条号、标题、分段（`part` / `part_count`）、正文、PDF 页码范围与内容来源（`text` / `ocr`）。
-- `document_relations`：制度之间的引用、依据、修订与废止关系，属于来源版本，解析保存切片后由 `parse` 任务抽取，详见 [制度关系图](knowledge-graph.md)。
+- `document_relations`：制度之间的引用、依据、修订与废止关系，属于来源版本，解析保存切片后由 `parse` 任务抽取（配置了 `DEEPSEEK_API_KEY` 时，保存之前先让模型通读条文，补出规则没想到的引用；条文文本会发往 `CHAT_BASE_URL`，`GRAPH_LLM_ENABLED=false` 可关闭），详见 [制度关系图](knowledge-graph.md)。
 - `import_jobs`：后台任务表，记录任务类型（`parse` / `index` / `pipeline`）、状态（`queued` / `running` / `succeeded` / `failed` / `cancelled`）、阶段、进度、租约时间（`lease_expires_at`）、重试次数与错误码。
 
 ## 版本状态与任务流转

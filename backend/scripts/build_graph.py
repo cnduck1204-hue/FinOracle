@@ -4,6 +4,10 @@ Run after deploying the graph feature to fill in documents parsed earlier, after
 the extraction rules, or to refresh the semantic neighbours. Each version is rebuilt in its
 own transaction and the command can be repeated safely. Reviewed and manual relations are
 kept.
+
+When DEEPSEEK_API_KEY is configured the configured model also reads the text of every
+version (and double-checks unresolved references), on top of the rules; --no-llm turns
+that off. Text sent to the model goes to CHAT_BASE_URL.
 """
 
 import argparse
@@ -14,10 +18,22 @@ from uuid import UUID
 
 
 async def run(args: argparse.Namespace) -> int:
-    from app.core.config import DatabaseSettings
+    from app.core.config import DatabaseSettings, GraphLlmSettings
     from app.db.engine import create_engine, create_session_factory
     from app.services.graph_build import rebuild_relations
+    from app.services.graph_llm_extract import create_judge
     from app.services.graph_semantic import SemanticOptions, build_semantic_relations
+
+    llm_settings = GraphLlmSettings()
+    judge = None
+    if not (args.no_llm or args.semantic_only):
+        judge = create_judge(llm_settings)
+        if judge is None:
+            print(
+                "model review skipped: set DEEPSEEK_API_KEY (and GRAPH_LLM_ENABLED=true) "
+                "to let the model read the text",
+                file=sys.stderr,
+            )
 
     engine = create_engine(DatabaseSettings())
     sessions = create_session_factory(engine)
@@ -27,14 +43,39 @@ async def run(args: argparse.Namespace) -> int:
                 sessions,
                 only_published=args.published_only,
                 document_id=args.document,
+                judge=judge,
+                llm_settings=llm_settings,
                 on_progress=lambda number, total, version_id, count: print(
-                    f"[{number}/{total}] {version_id}: {count} relations"
+                    f"[{number}/{total}] {version_id}: "
+                    + (
+                        f"{count} relations"
+                        if count >= 0
+                        else "kept as is (model read incomplete)"
+                    )
                 ),
             )
             print(
                 f"rules: {result.relations} relations for {result.versions} versions; "
                 f"stored {dict(result.by_type)}, unresolved targets: {result.unresolved}"
             )
+            if judge is not None:
+                print(
+                    f"model read: {result.llm_asked} requests ({result.llm_failed} without "
+                    f"a usable answer), {result.llm_mentions} references checked against "
+                    f"the text"
+                )
+                if result.llm_kept:
+                    print(
+                        f"kept {result.llm_kept} versions unchanged because the model "
+                        f"did not read them completely; run again later"
+                        + (
+                            f" (model unavailable: {result.llm_unavailable} - check "
+                            f"DEEPSEEK_API_KEY and the account balance)"
+                            if result.llm_unavailable
+                            else ""
+                        ),
+                        file=sys.stderr,
+                    )
         if args.semantic or args.semantic_only:
             from app.rag.indexing import get_vector_store
 
@@ -54,33 +95,25 @@ async def run(args: argparse.Namespace) -> int:
                 f"{semantic.duplicates} identical titles skipped as duplicates), "
                 f"{semantic.written} relations written"
             )
-        if args.llm:
-            from app.core.config import GraphLlmSettings
-            from app.graph.llm import RelationJudge
+        if judge is not None and judge.unavailable is None:
             from app.services.graph_llm import refine_relations
 
-            try:
-                judge = RelationJudge(GraphLlmSettings())
-            except ValueError as error:
-                print(f"--llm: {error}", file=sys.stderr)
-                return 2
-            try:
-                refined = await refine_relations(
-                    sessions,
-                    judge,
-                    limit=args.llm_limit,
-                    on_progress=lambda task, number, total: print(
-                        f"\r[{number}/{total}] llm {task}", end="", flush=True
-                    ),
-                )
-            finally:
-                await judge.aclose()
+            refined = await refine_relations(
+                sessions,
+                judge,
+                limit=args.llm_limit,
+                on_progress=lambda task, number, total: print(
+                    f"\r[{number}/{total}] llm {task}", end="", flush=True
+                ),
+            )
             print(
                 f"\nllm: asked {refined.asked}, no usable answer {refined.no_answer}; "
                 f"reclassified {refined.reclassified}, agreed {refined.agreed}, "
                 f"doubtful {refined.doubtful}, relinked {refined.relinked}"
             )
     finally:
+        if judge is not None:
+            await judge.aclose()
         await engine.dispose()
     return 0
 
@@ -115,16 +148,16 @@ def main(argv: list[str] | None = None) -> int:
         help="semantic: minimum cosine similarity between two documents",
     )
     parser.add_argument(
-        "--llm",
+        "--no-llm",
         action="store_true",
-        help="ask the configured model to double-check rule results "
-        "(sends titles and short excerpts to CHAT_BASE_URL)",
+        help="rules only: do not let the model read the text or double-check results",
     )
     parser.add_argument(
         "--llm-limit",
         type=int,
         default=50,
-        help="llm: at most this many questions per task (classification, linking)",
+        help="llm: at most this many questions per follow-up task "
+        "(re-classification, linking unresolved references)",
     )
     return asyncio.run(run(parser.parse_args(argv)))
 

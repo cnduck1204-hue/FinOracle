@@ -258,7 +258,9 @@ def test_a_short_name_finds_a_document_registered_under_its_notice_title(tmp_pat
             registered, version = await add_document(
                 session,
                 "国家金融监督管理总局关于印发《乙管理办法》的通知",
-                chunks=["第一条 为规范管理，根据《中华人民共和国商业银行法》制定本办法。"],
+                chunks=[
+                    "第一条 为规范管理，根据《中华人民共和国商业银行法》制定本办法。"
+                ],
             )
             await build_version_relations(session, version.id)
 

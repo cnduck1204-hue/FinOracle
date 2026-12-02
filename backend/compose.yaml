@@ -263,6 +263,15 @@ services:
       VISUAL_SERVICE_URL: ${VISUAL_SERVICE_URL:-}
       VISUAL_MODEL: ${VISUAL_MODEL:-vidore/colSmol-500M}
       VISUAL_DIMENSION: "${VISUAL_DIMENSION:-128}"
+      # 解析入库时让大模型通读条文、补出规则没想到的制度关系；未设置密钥或
+      # GRAPH_LLM_ENABLED=false 时只用规则识别。条文文本会发往 CHAT_BASE_URL
+      DEEPSEEK_API_KEY: "${DEEPSEEK_API_KEY:-}"
+      CHAT_BASE_URL: ${CHAT_BASE_URL:-https://api.deepseek.com}
+      CHAT_MODEL: ${CHAT_MODEL:-deepseek-flash}
+      GRAPH_LLM_ENABLED: "${GRAPH_LLM_ENABLED:-true}"
+      GRAPH_LLM_CONCURRENCY: "${GRAPH_LLM_CONCURRENCY:-6}"
+      GRAPH_LLM_EXTRACT_SECONDS: "${GRAPH_LLM_EXTRACT_SECONDS:-180}"
+      GRAPH_LLM_TIMEOUT_SECONDS: "${GRAPH_LLM_TIMEOUT_SECONDS:-60}"
     # 停止时先完成当前任务；超时被终止的任务在租约到期后由其他 worker 重新执行
     stop_grace_period: 30s
     depends_on:

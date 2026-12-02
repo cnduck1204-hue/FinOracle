@@ -5,9 +5,10 @@
 """
 
 import asyncio
+import logging
 import signal
 
-from app.core.config import WorkerSettings
+from app.core.config import GraphLlmSettings, WorkerSettings
 from app.core.logging import configure_logging
 from app.db.engine import (
     WORKER_ISOLATION_LEVEL,
@@ -16,11 +17,14 @@ from app.db.engine import (
 )
 from app.rag.indexing import create_embedding, get_vector_store
 from app.rag.pipelines import create_pipelines
+from app.services.graph_llm_extract import create_judge
 from app.storage import get_storage
 from app.worker.index import IndexHandler
 from app.worker.parse import ParseHandler
 from app.worker.pipeline import PipelineHandler
 from app.worker.runtime import Worker
+
+logger = logging.getLogger(__name__)
 
 
 async def serve(settings: WorkerSettings) -> None:
@@ -29,6 +33,10 @@ async def serve(settings: WorkerSettings) -> None:
     store = get_vector_store()
     pipelines = create_pipelines(embedding, store)
     default = pipelines.default.ingest
+    graph_settings = GraphLlmSettings()
+    graph_judge = create_judge(graph_settings)
+    if graph_judge is None:
+        logger.info("graph_llm_disabled: 制度关系只用规则识别")
     worker = Worker(
         create_session_factory(engine),
         get_storage(),
@@ -36,6 +44,8 @@ async def serve(settings: WorkerSettings) -> None:
             ParseHandler(
                 default.parser,
                 auto_approve=settings.auto_approve_parsed,
+                graph_judge=graph_judge,
+                graph_settings=graph_settings,
             ),
             IndexHandler(default),
             PipelineHandler(pipelines),
@@ -54,6 +64,8 @@ async def serve(settings: WorkerSettings) -> None:
     try:
         await worker.run(stop)
     finally:
+        if graph_judge is not None:
+            await graph_judge.aclose()
         await embedding.aclose()
         await engine.dispose()
 

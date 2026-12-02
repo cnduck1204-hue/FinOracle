@@ -62,6 +62,7 @@ const STAGE_LABELS: Record<string, string> = {
   parsing: '解析文本',
   ocr: 'OCR 识别',
   chunking: '切分条文',
+  graph: '梳理制度关系',
   saving: '保存结果',
   embedding: '生成向量',
   indexing: '写入索引',

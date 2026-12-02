@@ -225,15 +225,25 @@ class ChatSettings(BaseSettings):
 
 
 class GraphLlmSettings(BaseSettings):
-    """制度关系复核用的大模型（OpenAI 兼容接口），与问答共用同一组地址、模型与密钥。
+    """制度关系用的大模型（OpenAI 兼容接口），与问答共用同一组地址、模型与密钥。
 
-    只在管理员运行重建脚本时调用，不在任何线上请求路径里。
+    文档解析入库时（worker）和管理员运行重建脚本时调用，不在任何线上请求路径里。配置了密钥
+    就默认开启，GRAPH_LLM_ENABLED=false 可关闭，此时只用规则识别。
     """
 
     chat_base_url: str = "https://api.deepseek.com"
     chat_model: str = Field(default="deepseek-flash", pattern=r"^[\w.:-]+$")
     deepseek_api_key: SecretStr | None = Field(default=None, repr=False)
     graph_llm_timeout_seconds: float = Field(default=60, gt=0)
+    graph_llm_enabled: bool = True
+    # 同时向模型发出的请求数
+    graph_llm_concurrency: int = Field(default=6, ge=1, le=32)
+    # 通读条文时单次请求的时间上限；超时的请求算没有得到回答，其余照常采用
+    graph_llm_extract_seconds: float = Field(default=180, gt=0)
+
+    @property
+    def usable(self) -> bool:
+        return self.graph_llm_enabled and self.deepseek_api_key is not None
 
     @field_validator("chat_base_url")
     @classmethod
