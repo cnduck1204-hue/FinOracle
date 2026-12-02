@@ -192,8 +192,9 @@ def test_unknown_ambiguous_and_out_of_scope_documents_are_reported(tmp_path):
     async def scenario(env):
         old, main, _ = await seed(env)
         async with env.sessions() as session, session.begin():
-            await add_document(session, "同名办法")
-            await add_document(session, "同名办法")
+            # 文号相同、名称不同的两部制度：要请模型指明是哪一部
+            await add_document(session, "甲办法", number="某发〔2020〕1号")
+            await add_document(session, "乙办法", number="某发〔2020〕1号")
 
         async def ask(document, scope=None):
             async with env.sessions() as session:
@@ -202,10 +203,47 @@ def test_unknown_ambiguous_and_out_of_scope_documents_are_reported(tmp_path):
                 )
 
         assert await ask("从未入库的办法") == {"error": "DOCUMENT_NOT_FOUND"}
-        assert (await ask("同名办法"))["error"] == "DOCUMENT_AMBIGUOUS"
+        assert (await ask("某发〔2020〕1号"))["error"] == "DOCUMENT_AMBIGUOUS"
         # 用户把问答限定在别的制度里时，不会查到范围之外的制度
         assert await ask(COMPLIANCE, [old.id]) == {"error": "DOCUMENT_NOT_FOUND"}
         assert (await ask(COMPLIANCE, [main.id]))["relations"]
+
+    run(tmp_path, scenario)
+
+
+def test_copies_of_one_document_are_queried_together(tmp_path):
+    """同一份文件被导入了两次（真实库里有 16 组）：关系按一部制度给出，不让模型在两份一样的制度里为难。"""
+
+    async def scenario(env):
+        old, main, citing = await seed(env)
+        async with env.sessions() as session, session.begin():
+            twin, twin_version = await add_document(
+                session,
+                COMPLIANCE,
+                chunks=[
+                    "第七十条 本办法自2024年起施行。《商业银行合规风险管理指引》（银监发〔2006〕76号）同时废止。",
+                ],
+            )
+            await build_version_relations(session, twin_version.id)
+
+        async def ask(document):
+            async with env.sessions() as session:
+                return await get_related_documents(
+                    tool({"document": document}), None, session, ChatContext()
+                )
+
+        result = await ask(COMPLIANCE)
+        assert "error" not in result
+        statements = [item["statement"] for item in result["relations"]]
+        # 两份各自识别出的“废止旧指引”只算一条
+        assert statements.count(f"《{COMPLIANCE}》废止《{OLD_GUIDE}》") == 1
+        assert f"《某监管办法》引用《{COMPLIANCE}》" in statements
+
+        # 从被废止的一方看，两份的废止也只算一条
+        incoming = await ask(OLD_GUIDE)
+        assert [item["statement"] for item in incoming["relations"]] == [
+            f"《{COMPLIANCE}》废止《{OLD_GUIDE}》"
+        ]
 
     run(tmp_path, scenario)
 

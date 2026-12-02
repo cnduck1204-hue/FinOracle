@@ -18,6 +18,7 @@ from app.agent.regulations import (
     DocumentLookupArguments,
     document_ambiguity,
 )
+from app.graph import canonical_key
 from app.repositories.documents import (
     DocumentChunkRepository,
     DocumentVersionRepository,
@@ -59,30 +60,34 @@ async def get_related_documents(
         )
         if not matches:
             return {"error": "DOCUMENT_NOT_FOUND"}
-        if len(matches) > 1:
+        # 名称规范化后相同的几部制度多半是同一份文件被导入了多次，关系对它们是一回事：
+        # 合在一起查，而不是让模型在两份一模一样的制度里为难；真正不同的制度才请模型指明
+        if len({canonical_key(match.title) for match in matches}) > 1:
             return document_ambiguity(matches)
+        subjects = set(dict.fromkeys(match.document_id for match in matches))
         subject = matches[0].document_id
 
         graph = GraphRepository(session)
-        relations = [
+        found = [
             relation
-            for relation in await graph.visible_touching([subject], [], types)
-            if relation.source_document_id != relation.target_document_id
+            for relation in await graph.visible_touching(subjects, [], types)
+            if not (
+                relation.source_document_id in subjects
+                and relation.target_document_id in subjects
+            )
             and (
                 args.direction == "both"
                 or (args.direction == "outgoing")
-                == (relation.source_document_id == subject)
+                == (relation.source_document_id in subjects)
             )
         ]
-        relations.sort(
+        found.sort(
             key=lambda item: (_PRIORITY[item.relation_type], -item.confidence, item.id)
         )
-        chosen = relations[:MAX_RELATIONS]
-
         published = await graph.published_documents(
             {
                 document_id
-                for relation in chosen
+                for relation in found
                 for document_id in (
                     relation.source_document_id,
                     relation.target_document_id,
@@ -90,6 +95,24 @@ async def get_related_documents(
                 if document_id is not None
             }
         )
+        # 同名的几份各自识别出同一条关系、或同名的几份各自做出同一条关系时，只留一条
+        # （排序在前的置信度最高）；对方按规范化名称区分，未收录的按条文里写下的名称
+        relations, seen = [], set()
+        for relation in found:
+            outgoing = relation.source_document_id in subjects
+            other_id = (
+                relation.target_document_id if outgoing else relation.source_document_id
+            )
+            other = published.get(other_id) if other_id is not None else None
+            identity = (
+                relation.relation_type,
+                outgoing,
+                canonical_key(other[0].title) if other else relation.target_key,
+            )
+            if identity not in seen:
+                seen.add(identity)
+                relations.append(relation)
+        chosen = relations[:MAX_RELATIONS]
         chunk_ids = [r.evidence_chunk_id for r in chosen if r.evidence_chunk_id]
         references = {
             chunk.id: reference_from_chunk(chunk, version, document)
@@ -106,11 +129,11 @@ async def get_related_documents(
         ],
         excerpt_limit=_EXCERPT_LIMIT,
     )
-    subject_title = published[subject][0].title if subject in published else None
+    subject_title = matches[0].title
 
     items = []
     for relation in chosen:
-        outgoing = relation.source_document_id == subject
+        outgoing = relation.source_document_id in subjects
         other_id = (
             relation.target_document_id if outgoing else relation.source_document_id
         )
