@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { once } from 'node:events'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, readdir, rm } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -32,7 +32,7 @@ const contract = {
       },
     },
   }],
-  max_model_calls: 3,
+  max_model_calls: 8,
 }
 
 test('dsh streams reply deltas, executes tools, and uses the saved conversation projection', async (t) => {
@@ -116,23 +116,25 @@ test('dsh streams reply deltas, executes tools, and uses the saved conversation 
   assert.ok(!requests[2].messages.some((message) => String(message.content).includes('尚未交付的模型候选')))
   assert.ok(!requests[2].messages.some((message) => String(message.content).includes(removedContext)))
   const calls = requests.length
-  const replay = await turn(second.url, secondTurn, '继续追问')
-  assert.equal(replay.at(-1).type, 'error')
-  assert.equal(requests.length, calls)
-
   const removed = await fetch(`${second.url}/review`, {
     method: 'POST', headers,
   })
   assert.equal(removed.status, 404)
   assert.equal(requests.length, calls)
 
-  const exhaustedId = randomUUID()
-  const exhausted = await openTurn(second.url, exhaustedId, '汇总已查到的条文')
-  const exhaustedEvents = await collectTurn(exhausted, second.url, exhaustedId, 0)
-  assert.equal(exhaustedEvents.at(-1).type, 'done')
-  assert.equal(requests[calls].tools.length, 1)
-  assert.equal(requests[calls + 1].tools?.length ?? 0, 0)
+  // Verify JSONL session persistence is disabled (no sessions directory written under DSH_HOME).
+  const homeEntries = await readdir(home)
+  assert.ok(!homeEntries.includes('sessions'), `unexpected sessions dir in ${homeEntries}`)
 
+  // Verify tools remain available to the native loop even when a tool returns a budget error.
+  const budgetId = randomUUID()
+  const budgetRes = await openTurn(second.url, budgetId, '汇总已查到的条文')
+  const budgetEvents = await collectTurn(budgetRes, second.url, budgetId, { error: 'TOOL_BUDGET_EXHAUSTED' })
+  assert.equal(budgetEvents.at(-1).type, 'done')
+  assert.equal(requests[calls].tools.length, 1)
+  assert.equal(requests[calls + 1].tools.length, 1)
+
+  // Verify same-session concurrency returns 409 and mid-tool cancellation releases the session.
   const cancelled = await openTurn(second.url, randomUUID(), '停止这一轮')
   const reader = cancelled.body.getReader()
   const decoder = new TextDecoder()
@@ -142,6 +144,8 @@ test('dsh streams reply deltas, executes tools, and uses the saved conversation 
     assert.ok(!part.done, wire)
     wire += decoder.decode(part.value, { stream: true })
   }
+  const concurrent = await openTurn(second.url, randomUUID(), '同会话并发请求')
+  assert.equal(concurrent.status, 409)
   await reader.cancel()
   const nextId = randomUUID()
   let next
@@ -199,7 +203,7 @@ async function openTurn(base, turnId, question, extra = {}) {
   })
 }
 
-async function collectTurn(response, base, turnId, remainingToolCalls = 3) {
+async function collectTurn(response, base, turnId, toolResult = { evidence: [{ id: 'e123' }] }) {
   assert.equal(response.status, 200)
   const events = []
   for await (const line of createInterface({ input: Readable.fromWeb(response.body) })) {
@@ -208,7 +212,7 @@ async function collectTurn(response, base, turnId, remainingToolCalls = 3) {
     if (item.type === 'tool') {
       const reply = await fetch(`${base}/turns/${turnId}/tools/${item.id}`, {
         method: 'POST', headers,
-        body: JSON.stringify({ evidence: [{ id: 'e123' }], remaining_tool_calls: remainingToolCalls }),
+        body: JSON.stringify(toolResult),
       })
       assert.equal(reply.status, 204)
     }

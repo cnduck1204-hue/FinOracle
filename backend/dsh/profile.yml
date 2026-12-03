@@ -22,6 +22,10 @@
   disabled: true
 - id: persistent-pwsh
   disabled: true
+- id: sessions
+  disabled: true
+- id: session-checkpoint-policy
+  disabled: true
 - id: agent-loop
   config:
     maxParallelToolCalls: 1

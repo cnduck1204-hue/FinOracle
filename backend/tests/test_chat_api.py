@@ -338,7 +338,12 @@ def test_rewrite_reuses_only_visible_evidence_from_an_approved_turn(
         if not results:
             if not rewriting:
                 return tool_frame()
-            assert payload["history"][0]["answer_excerpt"] == "可以进行专项检查。[1]"
+            if source_state == "published":
+                assert (
+                    payload["history"][0]["answer_excerpt"] == "可以进行专项检查。[1]"
+                )
+            else:
+                assert payload["history"] == []
             return tool_frame("reuse_answer_evidence", {"turn_id": previous_turn})
         if not rewriting:
             previous_marker = find_evidence(results, "第六条")["id"]
@@ -1315,18 +1320,27 @@ def test_chat_rejects_tool_protocol_in_model_text(search, mock_bridge, streamed)
     assert turn["state"] == "failed" and turn["result"] is None
 
 
-def test_bridge_receives_remaining_query_budget(search, mock_bridge):
+def test_tool_budget_exhaustion_and_duplicate_search_fallback(search, mock_bridge):
     async def frames(_client, _payload, results):
-        for index, article in enumerate(
-            ("第一条", "第二条", "第三条", "第四条", "第六条")
-        ):
+        yield tool_frame(
+            "get_article",
+            {"document": search.ids.securities.title, "article": "第一条"},
+            call_id="article-0",
+        )
+        yield tool_frame(
+            "get_article",
+            {"document": search.ids.securities.title, "article": "第一条"},
+            call_id="article-dup",
+        )
+        assert results["article-dup"]["error"] == "ALREADY_SEARCHED"
+        for index, article in enumerate(("第二条", "第三条", "第四条", "第六条"), 1):
             call_id = f"article-{index}"
             yield tool_frame(
                 "get_article",
                 {"document": search.ids.securities.title, "article": article},
                 call_id=call_id,
             )
-            assert results[call_id]["remaining_tool_calls"] == max(0, 3 - index)
+            assert "remaining_tool_calls" not in results[call_id]
         assert results["article-4"]["error"] == "TOOL_BUDGET_EXHAUSTED"
         yield {"type": "done", "text": "我只能概括本轮已经核到的条文。"}
 

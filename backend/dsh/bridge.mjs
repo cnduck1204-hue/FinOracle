@@ -3,7 +3,7 @@ import { createServer } from 'node:http'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 
 export const name = 'finoracle-bridge'
-export const inject = ['agents', 'agentLoop', 'sessions', 'sessionPersistence', 'systemPrompt', 'tools']
+export const inject = ['agents', 'agentLoop', 'systemPrompt', 'tools']
 
 const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/
 const MAX_BODY_BYTES = 256 * 1024
@@ -83,8 +83,6 @@ function configureAgent(ctx, contract, turn) {
           turn.pending.delete(id)
         }
       },
-    }, {
-      when: () => !turn.toolsExhausted && turn.attempts < contract.max_model_calls - 1,
     })
   }
 }
@@ -142,7 +140,7 @@ export function apply(ctx) {
     }
     const turn = {
       res, pending: new Map(), attempts: 0, maxModelCalls: data.contract.max_model_calls,
-      hasFinalMessage: false, interrupted: false, toolsExhausted: false, text: '', reason: null,
+      hasFinalMessage: false, interrupted: false, text: '', reason: null,
     }
     activeSessions.add(data.session_id)
     byTurn.set(data.turn_id, turn)
@@ -161,11 +159,7 @@ export function apply(ctx) {
     try {
       res.writeHead(200, { 'content-type': 'application/x-ndjson', 'cache-control': 'no-store' })
       res.flushHeaders()
-      if (await ctx.sessionPersistence.stat(data.turn_id)) {
-        writeFrame(res, { type: 'error', code: 'TURN_ALREADY_SUBMITTED' })
-        return
-      }
-      // Each runtime session sees the approved business history and this turn's tool results.
+      // Each ephemeral runtime session sees only the approved business history and this turn's tool results.
       handle = await ctx.agents.create({
         agentOptions: { ...modelRoute, maxTokens: 2048 },
         signal: cancellation.signal,
@@ -183,7 +177,6 @@ export function apply(ctx) {
       content.push({ type: 'text', text: data.question })
       agent.followup(userInput(data.turn_id, content))
       await agent.whenIdle()
-      await ctx.sessions.flush(agent.session)
       if (turn.reason === 'completed') writeFrame(res, { type: 'done', text: turn.text })
       else writeFrame(res, { type: 'error', code: 'TURN_INCOMPLETE' })
     } catch (error) {
@@ -221,7 +214,6 @@ export function apply(ctx) {
           res.writeHead(409).end()
           return
         }
-        if (result?.remaining_tool_calls === 0) turn.toolsExhausted = true
         finishTool(result)
         res.writeHead(204).end()
       }

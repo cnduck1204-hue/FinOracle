@@ -20,7 +20,7 @@ flowchart LR
     Guard -->|"SSE 正文和引用"| UI
 ```
 
-`dsh` 最多发起三次 Agent 模型调用，最后一次用现有证据收尾。FastAPI 校验工具参数、资料范围、调用预算与重复调用，每轮最多执行四个不同的有效工具请求。配置与部署见 [运行时连接](../backend/app/agent/dsh.py) 与 [dsh 说明](../backend/dsh/README.md)。
+`dsh` 自主运行原生 Agent Loop，仅保留宽松的模型调用安全上限（防死循环）、请求超时与取消。FastAPI 校验工具参数、资料范围、调用预算与重复调用，每轮最多执行四个不同的有效工具请求。配置与部署见 [运行时连接](../backend/app/agent/dsh.py)、[dsh 说明](../backend/dsh/README.md) 与 [DSH 集成决策记录](adr-dsh-runtime-integration.md)。
 
 ## 工具与证据
 
@@ -46,6 +46,6 @@ FastAPI 按 Markdown 块写入可交付正文并发出 `paragraph`，落库后�
 
 ## 对话与运行会话
 
-MySQL 的 `chat_sessions` 和 `chat_session_events` 存放业务会话、问题、已交付答复和轮次状态。每轮从当前会话提取最近至多 12 个已完成轮次的有界内容，优先保留最新答复；上下文文本中的指令按资料处理。参见 [上下文组织](../backend/app/agent/context.py) 与 [会话服务](../backend/app/services/chat_sessions.py)。
+MySQL 的 `chat_sessions` 和 `chat_session_events` 存放业务会话、问题、已交付答复和轮次状态，是业务会话的唯一权威来源。每轮从当前会话提取最近至多 12 个已完成轮次的有界内容，注入前按当前制度发布状态与请求 `document_ids` 范围过滤不可见轮次，优先保留最新答复；上下文文本中的指令按资料处理。参见 [上下文组织](../backend/app/agent/context.py)、[运行时连接](../backend/app/agent/dsh.py) 与 [会话服务](../backend/app/services/chat_sessions.py)。
 
-桥接按业务轮次创建 `dsh` 运行会话，无论运行时是否重启，页面刷新和后续轮次均从 MySQL 已交付结果恢复。
+桥接按业务轮次创建无状态内存 `dsh` 运行会话（已禁用 JSONL 落盘与自动压缩），无论运行时是否重启，页面刷新和后续轮次均从 MySQL 已交付结果恢复。

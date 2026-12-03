@@ -1,4 +1,5 @@
 from app.models.chat_session import ChatSession, ChatSessionEvent
+from app.models.crawler import CrawlItem, CrawlRun, CrawlSource
 from app.models.document import (
     Document,
     DocumentChunk,
@@ -13,6 +14,9 @@ from app.models.user import User
 __all__ = [
     "ChatSession",
     "ChatSessionEvent",
+    "CrawlItem",
+    "CrawlRun",
+    "CrawlSource",
     "Document",
     "DocumentChunk",
     "DocumentRelation",

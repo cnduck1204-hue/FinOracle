@@ -22,6 +22,13 @@ import type {
   ChatSessionUpdate,
   ChatStreamUpdate,
   ChatVersionReference,
+  CrawlRun,
+  CrawlRunDetail,
+  CrawlRunListQuery,
+  CrawlRunPage,
+  CrawlSource,
+  CrawlSourcePayload,
+  CrawlSourceUpdatePayload,
   DocumentChunk,
   DocumentListQuery,
   DocumentSummary,
@@ -1135,6 +1142,71 @@ export class AuthClient {
         target_folder_id: input.target_folder_id,
       }),
     })
+  }
+
+  async listCrawlSources(): Promise<CrawlSource[]> {
+    const result = await this.protectedRequest<unknown>('/admin/crawler/sources')
+    if (!Array.isArray(result))
+      throw new ApiError('采集源列表未能正确返回，请稍后重试。', 502, 'INVALID_RESPONSE')
+    return result as CrawlSource[]
+  }
+
+  async createCrawlSource(input: CrawlSourcePayload): Promise<CrawlSource> {
+    const result = await this.protectedRequest<unknown>('/admin/crawler/sources', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    })
+    return validateRecord(result, '采集源')
+  }
+
+  async updateCrawlSource(id: string, input: CrawlSourceUpdatePayload): Promise<CrawlSource> {
+    const result = await this.protectedRequest<unknown>(
+      `/admin/crawler/sources/${encodeURIComponent(id)}`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify(input),
+      },
+    )
+    return validateRecord(result, '采集源')
+  }
+
+  async deleteCrawlSource(id: string): Promise<void> {
+    await this.protectedRequest<void>(`/admin/crawler/sources/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    })
+  }
+
+  async triggerCrawlSource(id: string): Promise<CrawlRun> {
+    const result = await this.protectedRequest<unknown>(
+      `/admin/crawler/sources/${encodeURIComponent(id)}/run`,
+      { method: 'POST' },
+    )
+    return validateRecord(result, '同步任务')
+  }
+
+  async listCrawlRuns(query: CrawlRunListQuery = {}): Promise<CrawlRunPage> {
+    const params = pageParams(query)
+    if (query.source_id) params.set('source_id', query.source_id)
+    if (query.status) params.set('status', query.status)
+    const result = await this.protectedRequest<Partial<CrawlRunPage> | null>(
+      `/admin/crawler/runs?${params}`,
+    )
+    if (
+      !result ||
+      !Array.isArray(result.items) ||
+      !Number.isSafeInteger(result.total) ||
+      !Number.isSafeInteger(result.page) ||
+      !Number.isSafeInteger(result.page_size)
+    )
+      throw new ApiError('同步历史未能正确返回，请稍后重试。', 502, 'INVALID_RESPONSE')
+    return result as CrawlRunPage
+  }
+
+  async getCrawlRun(runId: string): Promise<CrawlRunDetail> {
+    const result = await this.protectedRequest<unknown>(
+      `/admin/crawler/runs/${encodeURIComponent(runId)}`,
+    )
+    return validateRecord(result, '同步详情')
   }
 
   async logout(): Promise<void> {

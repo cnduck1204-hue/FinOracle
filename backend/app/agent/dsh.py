@@ -1,10 +1,11 @@
 import asyncio
 import json
 import logging
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Sequence
 from contextlib import aclosing
 from typing import cast, get_args
 from urllib.parse import quote
+from uuid import UUID
 
 import httpx
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -22,6 +23,7 @@ from app.agent.tools import (
 from app.core.config import ChatSettings
 from app.core.exceptions import AppException
 from app.rag.pipelines import PipelineRegistry
+from app.repositories.documents import DocumentVersionRepository
 from app.schemas.chat import (
     ChatAnswerDelta,
     ChatModelStep,
@@ -31,12 +33,13 @@ from app.schemas.chat import (
     ChatResponse,
     ChatToolName,
     ChatToolStep,
+    ChatTurn,
 )
 from app.services.chat_sessions import StartedTurn
 
 logger = logging.getLogger(__name__)
 _ADMISSION_ATTEMPTS = 6
-MAX_MODEL_CALLS = 3
+MAX_MODEL_CALLS = 8
 PUBLIC_TOOLS = frozenset(get_args(ChatToolName))
 ChatUpdate = (
     ChatProgress
@@ -133,6 +136,43 @@ async def run_updates(
         raise chat_unavailable() from error
 
 
+async def _visible_history(
+    history: Sequence[ChatTurn],
+    document_ids: Sequence[UUID] | None,
+    session: AsyncSession,
+) -> list[ChatTurn]:
+    """Filter out historical turns citing unpublished or out-of-scope documents."""
+    if not history:
+        return []
+    allowed = set(document_ids) if document_ids else None
+    version_ids = {
+        citation.version.id
+        for item in history
+        if item.result is not None
+        for citation in item.result.citations
+    }
+    published_versions: set[tuple[UUID, UUID]] = set()
+    if version_ids:
+        async with session.begin():
+            records = await DocumentVersionRepository(session).published_with_document(
+                list(version_ids)
+            )
+        published_versions = {
+            (document.id, version.id) for version, document in records
+        }
+    visible: list[ChatTurn] = []
+    for item in history:
+        citations = item.result.citations if item.result is not None else []
+        if any(
+            (allowed is not None and citation.document.id not in allowed)
+            or (citation.document.id, citation.version.id) not in published_versions
+            for citation in citations
+        ):
+            continue
+        visible.append(item)
+    return visible
+
+
 async def _run_turn(
     client: httpx.AsyncClient,
     request: ChatRequest,
@@ -149,9 +189,10 @@ async def _run_turn(
     headers = {"Authorization": f"Bearer {secret.get_secret_value()}"}
     context = ChatContext()
     evidence = TurnEvidence()
-    history = history_hints(turn.history)
+    visible_turns = await _visible_history(turn.history, request.document_ids, session)
+    history = history_hints(visible_turns)
     history_ids = {hint["turn_id"] for hint in history}
-    approved = {item.id: item for item in turn.history if str(item.id) in history_ids}
+    approved = {item.id: item for item in visible_turns if str(item.id) in history_ids}
     tools = ChatTools(request, session, pipelines, approved)
 
     async with aclosing(
@@ -166,7 +207,6 @@ async def _run_turn(
                 "contract": {
                     "system_prompt": (
                         f"{SYSTEM_PROMPT}\n本轮最多查询 {MAX_TOOL_EXECUTIONS} 次。"
-                        "工具结果的 remaining_tool_calls 表示剩余查询次数。"
                     ),
                     "tools": TOOL_DEFINITIONS,
                     "max_model_calls": MAX_MODEL_CALLS,
@@ -198,10 +238,7 @@ async def _run_turn(
                 receipt = await client.post(
                     f"{base_url}/turns/{turn.id}/tools/{quote(step.id, safe='')}",
                     headers=headers,
-                    json={
-                        **evidence.record(result),
-                        "remaining_tool_calls": tools.remaining_calls,
-                    },
+                    json=evidence.record(result),
                 )
                 receipt.raise_for_status()
                 yield step.model_copy(

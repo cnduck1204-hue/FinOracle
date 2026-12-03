@@ -17,6 +17,7 @@ const adminLinks = [
   { path: '/admin/imports', label: '导入任务', number: '06' },
   { path: '/admin/users', label: '用户管理', number: '07' },
   { path: '/admin/graph', label: '关系复核', number: '08' },
+  { path: '/admin/crawler', label: '增量采集', number: '09' },
 ]
 
 const allLinks = [...primaryLinks, ...adminLinks]

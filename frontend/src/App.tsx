@@ -4,6 +4,7 @@ import { Link, Navigate, Outlet, Route, Routes, useLocation } from 'react-router
 import { useAuth } from './auth/AuthProvider'
 import { Brand } from './components/Brand'
 import { AccountPage } from './pages/AccountPage'
+import { AdminCrawlerPage } from './pages/AdminCrawlerPage'
 import { AdminDocumentVersionsPage } from './pages/AdminDocumentVersionsPage'
 import { AdminGraphPage } from './pages/AdminGraphPage'
 import { AdminImportDetailPage } from './pages/AdminImportDetailPage'
@@ -115,6 +116,7 @@ export function App() {
           <Route element={<RequireAdmin />}>
             <Route path="/admin/users" element={<AdminUsersPage />} />
             <Route path="/admin/graph" element={<AdminGraphPage />} />
+            <Route path="/admin/crawler" element={<AdminCrawlerPage />} />
             <Route
               path="/admin/documents"
               element={<Navigate to="/library?view=manage" replace />}

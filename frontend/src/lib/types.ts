@@ -524,3 +524,110 @@ export interface FavoriteUpdateInput {
   folder_id?: string | null
   url?: string
 }
+
+export type CrawlAdapter = 'generic' | 'szse'
+export type CrawlSourceStatus = 'idle' | 'queued' | 'running' | 'succeeded' | 'failed'
+export type CrawlTrigger = 'manual' | 'scheduled'
+export type CrawlRunStatus = 'queued' | 'running' | 'succeeded' | 'failed'
+export type CrawlItemStatus = 'created' | 'updated' | 'unchanged' | 'failed'
+
+export interface CrawlSource {
+  id: string
+  name: string
+  adapter: CrawlAdapter
+  enabled: boolean
+  allowed_hosts: string[]
+  seeds: string[]
+  link_pattern: string
+  max_depth: number
+  max_tasks: number
+  interval_seconds: number
+  timeout_seconds: number
+  max_bytes: number
+  respect_robots: boolean
+  user_agent: string
+  default_issuer: string | null
+  default_category: string | null
+  default_tags: string[] | null
+  schedule_interval_minutes: number | null
+  next_run_at: string | null
+  last_run_at: string | null
+  last_status: CrawlSourceStatus
+  created_at: string
+  updated_at: string
+}
+
+export interface CrawlSourcePayload {
+  name: string
+  adapter: CrawlAdapter
+  enabled: boolean
+  allowed_hosts: string[]
+  seeds: string[]
+  link_pattern: string
+  max_depth: number
+  max_tasks: number
+  interval_seconds: number
+  timeout_seconds: number
+  max_bytes?: number
+  respect_robots: boolean
+  user_agent?: string
+  default_issuer?: string | null
+  default_category?: string | null
+  default_tags?: string[] | null
+  schedule_interval_minutes?: number | null
+}
+
+export type CrawlSourceUpdatePayload = Partial<CrawlSourcePayload>
+
+export interface CrawlRun {
+  id: string
+  source_id: string
+  source_name: string
+  trigger: CrawlTrigger
+  status: CrawlRunStatus
+  discovered_count: number
+  created_count: number
+  updated_count: number
+  unchanged_count: number
+  failed_count: number
+  error_message: string | null
+  created_at: string
+  started_at: string | null
+  finished_at: string | null
+}
+
+export interface CrawlRunPage {
+  items: CrawlRun[]
+  total: number
+  page: number
+  page_size: number
+}
+
+export interface CrawlRunListQuery {
+  source_id?: string
+  status?: CrawlRunStatus
+  page?: number
+  page_size?: number
+}
+
+export interface CrawlItem {
+  id: number
+  source_id: string
+  last_run_id: string | null
+  download_url: string
+  source_page_url: string | null
+  title: string | null
+  last_sha256: string | null
+  last_status: CrawlItemStatus
+  last_error: string | null
+  document_id: string | null
+  latest_version_id: string | null
+  latest_job_id: string | null
+  first_seen_at: string
+  last_seen_at: string
+}
+
+export interface CrawlRunDetail extends CrawlRun {
+  items: CrawlItem[]
+  items_total: number
+}

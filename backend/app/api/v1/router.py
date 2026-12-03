@@ -3,6 +3,7 @@ from fastapi import APIRouter
 from app.api.v1.endpoints.admin import router as admin_router
 from app.api.v1.endpoints.auth import router as auth_router
 from app.api.v1.endpoints.chat import router as chat_router
+from app.api.v1.endpoints.crawler_admin import router as crawler_admin_router
 from app.api.v1.endpoints.documents import router as documents_router
 from app.api.v1.endpoints.favorites import router as favorites_router
 from app.api.v1.endpoints.graph import router as graph_router
@@ -38,6 +39,9 @@ api_router.include_router(favorites_router, prefix="/favorites", tags=["favorite
 
 api_router.include_router(admin_router, prefix="/admin", tags=["admin"])
 api_router.include_router(graph_admin_router, prefix="/admin/graph", tags=["graph"])
+api_router.include_router(
+    crawler_admin_router, prefix="/admin/crawler", tags=["crawler"]
+)
 
 api_router.include_router(
     documents_router, prefix="/admin/documents", tags=["documents"]

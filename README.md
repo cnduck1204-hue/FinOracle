@@ -20,7 +20,7 @@ docker compose --env-file backend/.env up --build -d --wait
 - API 文档：[http://127.0.0.1:8001/docs](http://127.0.0.1:8001/docs)
 - 健康检查：`GET /api/v1/health`（存活）· `GET /api/v1/ready`（MySQL 与 Redis 就绪）
 
-API 启动时自动执行数据库迁移；数据库、Redis、对象存储与 `dsh` 日志使用持久卷，普通重启保留数据。Compose 仅用于本地开发，不作为生产部署配置。
+API 启动时自动执行数据库迁移；数据库、Redis 与对象存储使用持久卷，普通重启保留数据，`dsh` 运行时保持无状态。Compose 仅用于本地开发，不作为生产部署配置。
 
 ## 项目结构
 
@@ -37,4 +37,4 @@ compose.yaml    前后端完整本地开发环境
 - [后端说明](backend/README.md)：配置项、本机调试、文档解析与测试命令
 - [前端说明](frontend/README.md)：前端功能、本地开发、认证约定与测试
 - [dsh 问答运行时](backend/dsh/README.md)：问答模型配置、本机调试与独立测试
-- [后端 API 说明](docs/api.md) · [文档入库架构](docs/document-ingestion.md) · [LLM 架构](docs/llm-architecture.md) · [前端风格](docs/frontend-style.md)
+- [后端 API 说明](docs/api.md) · [文档入库架构](docs/document-ingestion.md) · [LLM 架构](docs/llm-architecture.md) · [DSH 集成 ADR](docs/adr-dsh-runtime-integration.md) · [前端风格](docs/frontend-style.md)

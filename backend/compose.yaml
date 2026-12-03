@@ -222,11 +222,10 @@ services:
       CHAT_BASE_URL: ${CHAT_BASE_URL:-https://api.deepseek.com}
       CHAT_MODEL: ${CHAT_MODEL:-deepseek-flash}
       CHAT_DSH_CONTEXT_WINDOW: "${CHAT_DSH_CONTEXT_WINDOW:-32768}"
-    volumes:
-      - dsh_state:/var/lib/finoracle-dsh
     read_only: true
     tmpfs:
       - /tmp
+      - /var/lib/finoracle-dsh:uid=1000,gid=1000,exec
     restart: unless-stopped
 
   # 后台执行解析与向量化，仅接收任务所需的配置
@@ -312,7 +311,6 @@ services:
       retries: 10
       start_period: 30s
 volumes:
-  dsh_state:
   mysql_data:
   redis_data:
   minio_data:

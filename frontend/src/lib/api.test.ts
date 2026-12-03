@@ -1070,3 +1070,94 @@ describe('same-name documents client', () => {
     }
   })
 })
+
+describe('crawler admin client', () => {
+  it('manages crawl sources, triggers sync, and queries run history/detail', async () => {
+    const source = {
+      id: 'src-1',
+      name: '深交所行政法规',
+      adapter: 'szse',
+      enabled: true,
+      allowed_hosts: ['investor.szse.cn'],
+      seeds: ['https://investor.szse.cn/lawrules/rules/regu/index.html'],
+      link_pattern: '\\.pdf$',
+      max_depth: 1,
+      max_tasks: 20,
+      interval_seconds: 2,
+      timeout_seconds: 25,
+      max_bytes: 20971520,
+      respect_robots: true,
+      user_agent: 'FinOracleCrawler/1.0',
+      default_issuer: '深圳证券交易所',
+      default_category: '证券法规',
+      default_tags: ['深交所'],
+      schedule_interval_minutes: 1440,
+      next_run_at: null,
+      last_run_at: null,
+      last_status: 'idle',
+      created_at: '2026-12-03T00:00:00Z',
+      updated_at: '2026-12-03T00:00:00Z',
+    }
+    const run = {
+      id: 'run-1',
+      source_id: 'src-1',
+      source_name: '深交所行政法规',
+      trigger: 'manual',
+      status: 'queued',
+      discovered_count: 0,
+      created_count: 0,
+      updated_count: 0,
+      unchanged_count: 0,
+      failed_count: 0,
+      error_message: null,
+      created_at: '2026-12-03T00:00:00Z',
+      started_at: null,
+      finished_at: null,
+    }
+    const client = new AuthClient({
+      storage: storage(),
+      fetcher: vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+        const url = String(input)
+        if (url.endsWith('/auth/login')) return json(pair())
+        if (url === '/api/v1/admin/crawler/sources' && !init?.method) return json([source])
+        if (url === '/api/v1/admin/crawler/sources' && init?.method === 'POST')
+          return json(source, 201)
+        if (url === '/api/v1/admin/crawler/sources/src-1' && init?.method === 'PATCH')
+          return json({ ...source, enabled: false })
+        if (url === '/api/v1/admin/crawler/sources/src-1/run' && init?.method === 'POST')
+          return json(run, 202)
+        if (url.startsWith('/api/v1/admin/crawler/runs?'))
+          return json({ items: [run], total: 1, page: 1, page_size: 10 })
+        if (url === '/api/v1/admin/crawler/runs/run-1')
+          return json({ ...run, items: [], items_total: 0 })
+        if (url === '/api/v1/admin/crawler/sources/src-1' && init?.method === 'DELETE')
+          return new Response(null, { status: 204 })
+        throw new Error(`unexpected ${init?.method ?? 'GET'} ${url}`)
+      }),
+    })
+    await client.login('alice', 'Password123')
+    expect(await client.listCrawlSources()).toEqual([source])
+    expect(
+      await client.createCrawlSource({
+        name: source.name,
+        adapter: 'szse',
+        enabled: true,
+        allowed_hosts: source.allowed_hosts,
+        seeds: source.seeds,
+        link_pattern: source.link_pattern,
+        max_depth: 1,
+        max_tasks: 20,
+        interval_seconds: 2,
+        timeout_seconds: 25,
+        respect_robots: true,
+      }),
+    ).toEqual(source)
+    expect((await client.updateCrawlSource('src-1', { enabled: false })).enabled).toBe(false)
+    expect((await client.triggerCrawlSource('src-1')).id).toBe('run-1')
+    expect((await client.listCrawlRuns({ source_id: 'src-1', page: 1, page_size: 10 })).total).toBe(
+      1,
+    )
+    expect((await client.getCrawlRun('run-1')).items_total).toBe(0)
+    await expect(client.deleteCrawlSource('src-1')).resolves.toBeUndefined()
+  })
+})

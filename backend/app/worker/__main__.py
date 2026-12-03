@@ -19,6 +19,7 @@ from app.rag.indexing import create_embedding, get_vector_store
 from app.rag.pipelines import create_pipelines
 from app.services.graph_llm_extract import create_judge
 from app.storage import get_storage
+from app.worker.crawl import CrawlScheduler
 from app.worker.index import IndexHandler
 from app.worker.parse import ParseHandler
 from app.worker.pipeline import PipelineHandler
@@ -37,9 +38,11 @@ async def serve(settings: WorkerSettings) -> None:
     graph_judge = create_judge(graph_settings)
     if graph_judge is None:
         logger.info("graph_llm_disabled: 制度关系只用规则识别")
+    sessions = create_session_factory(engine)
+    storage = get_storage()
     worker = Worker(
-        create_session_factory(engine),
-        get_storage(),
+        sessions,
+        storage,
         [
             ParseHandler(
                 default.parser,
@@ -53,6 +56,12 @@ async def serve(settings: WorkerSettings) -> None:
         poll_seconds=settings.worker_poll_seconds,
         lease_seconds=settings.job_lease_seconds,
     )
+    crawl_scheduler = CrawlScheduler(
+        sessions,
+        storage,
+        poll_seconds=settings.worker_poll_seconds,
+        lease_seconds=settings.job_lease_seconds,
+    )
     stop = asyncio.Event()
     loop = asyncio.get_running_loop()
     for name in ("SIGTERM", "SIGINT"):
@@ -62,7 +71,10 @@ async def serve(settings: WorkerSettings) -> None:
             # Windows 事件循环不支持信号处理；本机调试时按 Ctrl+C 直接退出
             pass
     try:
-        await worker.run(stop)
+        await asyncio.gather(
+            worker.run(stop),
+            crawl_scheduler.run(stop),
+        )
     finally:
         if graph_judge is not None:
             await graph_judge.aclose()

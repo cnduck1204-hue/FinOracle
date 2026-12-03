@@ -15,15 +15,15 @@ docker compose --env-file backend/.env up --build -d --wait
 | `CHAT_MODEL`、`CHAT_BASE_URL` | 模型名称与提供方地址，默认 `deepseek-flash` 和 `https://api.deepseek.com`。 |
 | `DEEPSEEK_API_KEY` | 模型凭据，由 `dsh` 使用。留空时可以启动本地环境，问答会返回服务不可用。 |
 
-FastAPI 负责账户隔离、制度工具和引用校验。`dsh` 运行 Agent Loop，通过私有 HTTP 传送调用状态、工具请求、正文增量和完成文本。默认 Compose 只在容器网络内开放 `dsh`。运行记录保存在 `dsh_state` 卷，官方模型请求的会话日志上传已关闭。
+FastAPI 负责账户隔离、制度工具、历史可见性过滤和引用校验。`dsh` 作为无状态容器运行原生 Agent Loop，通过私有 HTTP/NDJSON 传送调用状态、工具请求、正文增量和完成文本。默认 Compose 只在容器网络内开放 `dsh`，已禁用本地 JSONL 会话落盘和官方会话日志上传，容器内 `/var/lib/finoracle-dsh` 使用 `tmpfs`。
 
-历史列表和已交付问答保存在 MySQL。每个轮次独立创建运行会话，用当前业务会话的已交付历史恢复上下文。历史制度引用要通过工具重新核对当前可见性，再签发本轮标记。浏览器断线或停止生成后可恢复已保存的正文。
+历史列表和已交付问答保存在 MySQL（唯一业务真相源）。每个轮次独立创建内存运行会话，用当前业务会话中仍处于已发布且在授权范围内的已交付历史恢复上下文。历史制度引用要通过工具重新核对当前可见性，再签发本轮标记。浏览器断线或停止生成后可恢复已保存的正文。
 
-升级已有环境也使用上述命令，一次重建 `api` 和 `dsh`，继续使用原来的数据库和 `dsh_state` 卷。
+升级已有环境也使用上述命令，一次重建 `api` 和 `dsh`，继续使用原来的数据库。
 
 ## 自定义
 
-FastAPI 每轮将提示词、工具 schema 和模型调用上限交给 `dsh`，并随工具结果返回 `remaining_tool_calls`。查询额度用完后，`dsh` 后续模型调用只使用已取得的依据。FastAPI 继续校验已经发出的查询。 [提示词](../app/agent/context.py) · [工具定义](../app/agent/tools.py)
+FastAPI 每轮将提示词、工具 schema 和宽松的模型调用安全上限交给 `dsh`，不干预正常 Agent Loop 决策；工具预算与重复查询兜底由 FastAPI Tool Gateway 统一控制。 [提示词](../app/agent/context.py) · [工具定义](../app/agent/tools.py) · [架构决策 ADR](../../docs/adr-dsh-runtime-integration.md)
 
 模型协议选项和插件范围由 Harness 配置管理。跨轮上下文长度由 FastAPI 的历史投影控制。 [profile.yml](profile.yml)
 

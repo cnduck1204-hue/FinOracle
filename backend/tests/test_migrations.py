@@ -106,3 +106,24 @@ def test_relation_migrations_add_review_state_and_per_mention_details(migration_
         r"REFERENCES document_relations \(id\) ON DELETE CASCADE",
         sql,
     )
+
+
+def test_crawler_migration_creates_tables_and_constraints(migration_probe):
+    sql = migration_probe["sql"]
+    assert {"crawl_sources", "crawl_runs", "crawl_items"} <= set(
+        migration_probe["tables"]
+    )
+    for table in ("crawl_sources", "crawl_runs", "crawl_items"):
+        assert re.search(rf"CREATE TABLE\s+`?{table}`?\s*\(", sql)
+    assert "CONSTRAINT uq_crawl_sources_name UNIQUE (name)" in sql
+    assert "CONSTRAINT uq_crawl_items_source_url UNIQUE (source_id, url_hash)" in sql
+    assert re.search(
+        r"CONSTRAINT fk_crawl_runs_source_id FOREIGN KEY\(source_id\) "
+        r"REFERENCES crawl_sources \(id\) ON DELETE CASCADE",
+        sql,
+    )
+    assert re.search(
+        r"CONSTRAINT fk_crawl_items_document_id FOREIGN KEY\(document_id\) "
+        r"REFERENCES documents \(id\) ON DELETE SET NULL",
+        sql,
+    )
