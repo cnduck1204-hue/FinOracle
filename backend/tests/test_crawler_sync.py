@@ -279,3 +279,192 @@ def test_scheduler_enqueues_due_source_and_executes():
                 assert runs[0].created_count == 1
 
     asyncio.run(scenario())
+
+
+def test_cross_source_title_dedup_and_readable_filename():
+    async def scenario():
+        async with _open_env() as (sessions, storage):
+            seed = "https://investor.szse.cn/lawrules/index.html"
+            pdf_aml = "https://investor.szse.cn/lawrules/P020250519327402777114.pdf"
+            pdf_trial = "https://investor.szse.cn/lawrules/P020240802338191843499.pdf"
+            html_body = (
+                f'<html><body>'
+                f'<a href="{pdf_aml}">中华人民共和国反洗钱法（2024年修订）</a>'
+                f'<a href="{pdf_trial}">商业银行资本管理办法（试行）</a>'
+                f'</body></html>'
+            ).encode()
+
+            manual_aml_id = uuid4()
+            manual_cap_id = uuid4()
+            source_id = uuid4()
+            async with sessions() as session, session.begin():
+                # 库内已存在手工导入的《反洗钱法》和《商业银行资本管理办法》
+                session.add(
+                    Document(
+                        id=manual_aml_id,
+                        title="中华人民共和国反洗钱法",
+                        issuer="全国人民代表大会常务委员会",
+                        category="通用监管",
+                    )
+                )
+                session.add(
+                    Document(
+                        id=manual_cap_id,
+                        title="商业银行资本管理办法",
+                        issuer="国家金融监督管理总局",
+                        category="银行业",
+                    )
+                )
+                session.add(
+                    CrawlSource(
+                        id=source_id,
+                        name="深交所法律",
+                        adapter="generic",
+                        enabled=True,
+                        allowed_hosts=["investor.szse.cn"],
+                        seeds=[seed],
+                        link_pattern=r"\.pdf($|\?)",
+                        max_depth=1,
+                        max_tasks=10,
+                        interval_seconds=0,
+                    )
+                )
+
+            run_id = uuid4()
+            async with sessions() as session, session.begin():
+                session.add(CrawlRun(id=run_id, source_id=source_id, trigger="manual"))
+
+            await execute_crawl_run(
+                run_id,
+                sessions,
+                storage,
+                fetcher_factory=lambda _cfg: _ScriptedFetcher(
+                    {
+                        seed: FetchResult(
+                            body=html_body,
+                            final_url=seed,
+                            headers={"Content-Type": "text/html; charset=utf-8"},
+                            encoding="utf-8",
+                        ),
+                        pdf_aml: FetchResult(
+                            body=PDF_V1,
+                            final_url=pdf_aml,
+                            headers={"Content-Type": "application/pdf"},
+                            encoding="utf-8",
+                        ),
+                        pdf_trial: FetchResult(
+                            body=PDF_V2,
+                            final_url=pdf_trial,
+                            headers={"Content-Type": "application/pdf"},
+                            encoding="utf-8",
+                        ),
+                    }
+                ),
+            )
+
+            async with sessions() as session:
+                run = await session.get(CrawlRun, run_id)
+                assert run is not None
+                # 《反洗钱法（2024年修订）》应挂到已有制度（updated），《（试行）》应新建（created）
+                assert (run.created_count, run.updated_count, run.unchanged_count) == (
+                    1,
+                    1,
+                    0,
+                )
+                docs = list((await session.scalars(select(Document))).all())
+                assert len(docs) == 3
+                aml_versions = list(
+                    (
+                        await session.scalars(
+                            select(DocumentVersion).where(
+                                DocumentVersion.document_id == manual_aml_id
+                            )
+                        )
+                    ).all()
+                )
+                assert len(aml_versions) == 1
+                assert (
+                    aml_versions[0].file_name == "中华人民共和国反洗钱法（2024年修订）.pdf"
+                )
+
+    asyncio.run(scenario())
+
+
+def test_deleted_crawl_item_not_recreated_when_content_unchanged():
+    async def scenario():
+        async with _open_env() as (sessions, storage):
+            seed = "https://investor.szse.cn/lawrules/index.html"
+            pdf_url = "https://investor.szse.cn/lawrules/P020240912341798038754.pdf"
+            html_body = f'<a href="{pdf_url}">公平竞争相关法律法规政策</a>'.encode()
+
+            source_id = uuid4()
+            async with sessions() as session, session.begin():
+                session.add(
+                    CrawlSource(
+                        id=source_id,
+                        name="深交所法律",
+                        adapter="generic",
+                        enabled=True,
+                        allowed_hosts=["investor.szse.cn"],
+                        seeds=[seed],
+                        link_pattern=r"\.pdf($|\?)",
+                        max_depth=1,
+                        max_tasks=10,
+                        interval_seconds=0,
+                    )
+                )
+
+            def make_fetcher():
+                return lambda _cfg: _ScriptedFetcher(
+                    {
+                        seed: FetchResult(
+                            body=html_body,
+                            final_url=seed,
+                            headers={"Content-Type": "text/html"},
+                            encoding="utf-8",
+                        ),
+                        pdf_url: FetchResult(
+                            body=PDF_V1,
+                            final_url=pdf_url,
+                            headers={"Content-Type": "application/pdf"},
+                            encoding="utf-8",
+                        ),
+                    }
+                )
+
+            run1_id = uuid4()
+            async with sessions() as session, session.begin():
+                session.add(CrawlRun(id=run1_id, source_id=source_id, trigger="manual"))
+            await execute_crawl_run(
+                run1_id, sessions, storage, fetcher_factory=make_fetcher()
+            )
+
+            # 模拟管理员删除该制度（crawl_item.document_id 置空，但 last_sha256 保留）
+            async with sessions() as session, session.begin():
+                item = await session.scalar(select(CrawlItem))
+                assert item is not None
+                item.document_id = None
+                item.latest_version_id = None
+                for v in (await session.scalars(select(DocumentVersion))).all():
+                    await session.delete(v)
+                for d in (await session.scalars(select(Document))).all():
+                    await session.delete(d)
+
+            run2_id = uuid4()
+            async with sessions() as session, session.begin():
+                session.add(CrawlRun(id=run2_id, source_id=source_id, trigger="manual"))
+            await execute_crawl_run(
+                run2_id, sessions, storage, fetcher_factory=make_fetcher()
+            )
+
+            async with sessions() as session:
+                run2 = await session.get(CrawlRun, run2_id)
+                assert run2 is not None
+                assert (
+                    run2.created_count,
+                    run2.updated_count,
+                    run2.unchanged_count,
+                ) == (0, 0, 1)
+                assert len(list((await session.scalars(select(Document))).all())) == 0
+
+    asyncio.run(scenario())

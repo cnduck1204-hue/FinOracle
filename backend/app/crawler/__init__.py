@@ -1,6 +1,15 @@
 """FinOracle 内置金融制度增量采集引擎。"""
 
-from app.crawler.adapters import extract_html_links, extract_links, extract_szse_links
+from app.crawler.adapters import (
+    extract_csrc_channel_id,
+    extract_csrc_search_payload,
+    extract_gov_cn_article_markdown,
+    extract_gov_cn_search_payload,
+    extract_html_links,
+    extract_links,
+    extract_nfra_rules_payload,
+    extract_szse_links,
+)
 from app.crawler.engine import (
     CrawledDocument,
     CrawlFailure,
@@ -28,8 +37,13 @@ __all__ = [
     "FetcherProtocol",
     "check_url",
     "crawl_source",
+    "extract_csrc_channel_id",
+    "extract_csrc_search_payload",
+    "extract_gov_cn_article_markdown",
+    "extract_gov_cn_search_payload",
     "extract_html_links",
     "extract_links",
+    "extract_nfra_rules_payload",
     "extract_szse_links",
     "normalize_url",
     "url_digest",

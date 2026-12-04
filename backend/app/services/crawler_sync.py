@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import re
 import tempfile
 from collections.abc import Callable
 from datetime import datetime
@@ -25,6 +26,7 @@ from app.crawler import (
     url_digest,
 )
 from app.db.base import utc_now
+from app.graph.normalize import canonical_key, is_generic
 from app.models.crawler import CrawlItem, CrawlSource
 from app.models.document import Document, DocumentVersion
 from app.models.import_job import ImportJob
@@ -46,6 +48,16 @@ FetcherFactory = Callable[[CrawlConfig], FetcherProtocol]
 Clock = Callable[[], datetime]
 _ERROR_LIMIT = 1000
 _TITLE_LIMIT = 255
+_FILE_STEM_LIMIT = 180
+# 仅剥离末尾的年份/修订版次括注，保留“（试行）”等区分不同制度的标记
+_REVISION_SUFFIX = re.compile(
+    r"\s*[（(]\s*\d{4}\s*年?(?:第[一二三四五六七八九十\d]+次)?(?:修订|修正|颁布|发布|通过|施行|版)\s*[）)]\s*$"
+)
+
+
+def _dedup_title_key(title: str) -> str:
+    stripped = _REVISION_SUFFIX.sub("", title.strip())
+    return canonical_key(stripped)
 
 
 def _config_from_source(source: CrawlSource) -> CrawlConfig:
@@ -54,6 +66,8 @@ def _config_from_source(source: CrawlSource) -> CrawlConfig:
         allowed_hosts=tuple(source.allowed_hosts or ()),
         seeds=tuple(source.seeds or ()),
         link_pattern=source.link_pattern,
+        title_include_pattern=source.title_include_pattern,
+        title_exclude_pattern=source.title_exclude_pattern,
         max_depth=source.max_depth,
         max_tasks=source.max_tasks,
         interval_seconds=source.interval_seconds,
@@ -64,14 +78,25 @@ def _config_from_source(source: CrawlSource) -> CrawlConfig:
     )
 
 
-def _derive_file_name(download_url: str, title: str | None) -> str:
+def _derive_file_name(
+    download_url: str,
+    title: str | None,
+    *,
+    file_type: str = "pdf",
+) -> str:
+    """优先使用清理后的制度标题作为可读文件名，避免站点随机编号（如 P02026...pdf）。"""
+    ext = (file_type or "pdf").lower().lstrip(".")
+    suffix = f".{ext}"
+    cleaned_title = (title or "").strip()
+    if cleaned_title:
+        base = cleaned_title[:_FILE_STEM_LIMIT]
+        if not base.lower().endswith(suffix):
+            base = f"{base}{suffix}"
+        return clean_file_name(base)
     path_name = unquote(urlsplit(download_url).path.rsplit("/", 1)[-1]).strip()
-    if path_name.lower().endswith(".pdf"):
+    if path_name.lower().endswith(suffix):
         return clean_file_name(path_name)
-    base = (title or "regulation").strip()
-    if not base.lower().endswith(".pdf"):
-        base = f"{base}.pdf"
-    return clean_file_name(base)
+    return clean_file_name(f"regulation{suffix}")
 
 
 def _derive_title(download_url: str, title: str | None) -> str:
@@ -82,11 +107,21 @@ def _derive_title(download_url: str, title: str | None) -> str:
     return (stem or "未命名金融制度")[:_TITLE_LIMIT]
 
 
-def _upload_pdf(storage: ObjectStorage, key: str, content: bytes) -> None:
+def _upload_document(
+    storage: ObjectStorage,
+    key: str,
+    content: bytes,
+    *,
+    file_type: str = "pdf",
+) -> None:
+    ext = (file_type or "pdf").lower().lstrip(".")
+    content_type = (
+        "text/markdown; charset=utf-8" if ext == "md" else "application/pdf"
+    )
     with tempfile.TemporaryDirectory(prefix="finoracle-crawl-") as workdir:
-        path = Path(workdir) / "document.pdf"
+        path = Path(workdir) / f"document.{ext}"
         path.write_bytes(content)
-        storage.put_file(key, path, content_type="application/pdf")
+        storage.put_file(key, path, content_type=content_type)
 
 
 def _delete_quietly(storage: ObjectStorage, key: str) -> None:
@@ -227,17 +262,20 @@ async def _sync_single_document(
     clock: Clock,
 ) -> str:
     url_hash = url_digest(doc.download_url)
+    file_type = (doc.file_type or "pdf").lower().lstrip(".")
     title = _derive_title(doc.download_url, doc.title)
-    file_name = _derive_file_name(doc.download_url, doc.title)
+    file_name = _derive_file_name(doc.download_url, doc.title, file_type=file_type)
     now = clock()
 
-    # 1. 先检查是否已记录且未变更
+    # 1. 先检查是否已记录且未变更（含已被管理员删除的同内容条目，以及跨来源规范化同名制度）
     existing_doc_id: UUID | None = None
     async with sessions() as session, session.begin():
         items = CrawlItemRepository(session)
+        docs_repo = DocumentRepository(session)
+        versions_repo = DocumentVersionRepository(session)
         item = await items.get_by_source_url(source_id, url_hash)
         if item is not None and item.document_id is not None:
-            existing_doc = await DocumentRepository(session).get(item.document_id)
+            existing_doc = await docs_repo.get(item.document_id)
             if existing_doc is not None:
                 existing_doc_id = existing_doc.id
                 if item.last_sha256 == doc.sha256:
@@ -248,7 +286,7 @@ async def _sync_single_document(
                     item.title = title
                     item.last_seen_at = now
                     return "unchanged"
-                existing_ver = await DocumentVersionRepository(session).get_by_sha256(
+                existing_ver = await versions_repo.get_by_sha256(
                     existing_doc.id, doc.sha256
                 )
                 if existing_ver is not None:
@@ -259,14 +297,60 @@ async def _sync_single_document(
                     item.latest_version_id = existing_ver.id
                     item.last_seen_at = now
                     return "unchanged"
+        elif item is not None and item.document_id is None and item.last_sha256 == doc.sha256:
+            # 管理员已手动删除该采集文档且远端文件未变更，避免定时任务反复重新入库
+            item.last_run_id = run_id
+            item.last_status = "unchanged"
+            item.last_error = None
+            item.source_page_url = doc.source_page_url
+            item.title = title
+            item.last_seen_at = now
+            return "unchanged"
 
-    # 2. 上传新/变更的原件 PDF 到对象存储
+        # 跨来源规范化标题查重：若库内已有同名制度（如手工导入的《反洗钱法》），
+        # 挂到已有制度下作为新草稿版本或直接标记未变更，不再创建重复 Document。
+        if existing_doc_id is None:
+            key = _dedup_title_key(title)
+            if key and not is_generic(key):
+                for candidate_id, candidate_title in await docs_repo.list_id_titles():
+                    if _dedup_title_key(candidate_title) == key:
+                        existing_doc_id = candidate_id
+                        existing_ver = await versions_repo.get_by_sha256(
+                            candidate_id, doc.sha256
+                        )
+                        if existing_ver is not None:
+                            is_new = item is None
+                            if item is None:
+                                item = CrawlItem(
+                                    source_id=source_id,
+                                    url_hash=url_hash,
+                                    download_url=doc.download_url,
+                                    first_seen_at=now,
+                                )
+                            item.last_run_id = run_id
+                            item.download_url = doc.download_url
+                            item.source_page_url = doc.source_page_url
+                            item.title = title
+                            item.last_sha256 = doc.sha256
+                            item.last_status = "unchanged"
+                            item.last_error = None
+                            item.document_id = candidate_id
+                            item.latest_version_id = existing_ver.id
+                            item.last_seen_at = now
+                            if is_new:
+                                await items.add(item)
+                            return "unchanged"
+                        break
+
+    # 2. 上传新/变更的原件文件到对象存储
     document_id = existing_doc_id or uuid4()
     version_id = uuid4()
-    key = original_key(document_id, version_id, "pdf")
+    key = original_key(document_id, version_id, file_type)
     uploaded = False
     try:
-        await run_sync_to_completion(_upload_pdf, storage, key, doc.content_bytes)
+        await run_sync_to_completion(
+            _upload_document, storage, key, doc.content_bytes, file_type=file_type
+        )
         uploaded = True
 
         async with sessions() as session, session.begin():
@@ -303,7 +387,7 @@ async def _sync_single_document(
                 id=version_id,
                 document_id=document_id,
                 file_name=file_name,
-                file_type="pdf",
+                file_type=file_type,
                 size_bytes=len(doc.content_bytes),
                 sha256=doc.sha256,
                 object_key=key,

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ipaddress
+import json
 import socket
 import time
 from collections.abc import Callable, Sequence
@@ -22,6 +23,8 @@ class CrawlConfig:
     allowed_hosts: tuple[str, ...]
     seeds: tuple[str, ...]
     link_pattern: str = r"\.pdf($|\?)"
+    title_include_pattern: str | None = None
+    title_exclude_pattern: str | None = None
     max_depth: int = 2
     max_tasks: int = 100
     interval_seconds: float = 1.0
@@ -210,16 +213,7 @@ class Fetcher:
                 raise ValueError(f"robots.txt 禁止访问: {normalized}")
         return normalized
 
-    def get(self, url: str, *, robots: bool = True) -> FetchResult:
-        normalized = self.allowed(url, robots=robots)
-        self.throttle()
-        req = Request(
-            normalized,
-            headers={
-                "User-Agent": self.config.user_agent,
-                "Accept-Encoding": "identity",
-            },
-        )
+    def _open(self, req: Request, *, robots: bool = True) -> FetchResult:
         req._check_robots = robots  # type: ignore[attr-defined]
         with self._opener.open(req, timeout=self.config.timeout_seconds) as response:
             status = getattr(response, "status", 200)
@@ -239,3 +233,37 @@ class Fetcher:
                 headers=dict(response.headers),
                 encoding=encoding,
             )
+
+    def get(self, url: str, *, robots: bool = True) -> FetchResult:
+        normalized = self.allowed(url, robots=robots)
+        self.throttle()
+        req = Request(
+            normalized,
+            headers={
+                "User-Agent": self.config.user_agent,
+                "Accept-Encoding": "identity",
+            },
+        )
+        return self._open(req, robots=robots)
+
+    def post_json(
+        self,
+        url: str,
+        payload: dict[str, object],
+        *,
+        robots: bool = True,
+    ) -> FetchResult:
+        normalized = self.allowed(url, robots=robots)
+        self.throttle()
+        encoded = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        req = Request(
+            normalized,
+            data=encoded,
+            method="POST",
+            headers={
+                "User-Agent": self.config.user_agent,
+                "Accept-Encoding": "identity",
+                "Content-Type": "application/json; charset=utf-8",
+            },
+        )
+        return self._open(req, robots=robots)

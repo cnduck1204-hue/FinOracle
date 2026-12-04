@@ -525,7 +525,7 @@ export interface FavoriteUpdateInput {
   url?: string
 }
 
-export type CrawlAdapter = 'generic' | 'szse'
+export type CrawlAdapter = 'generic' | 'szse' | 'nfra' | 'csrc' | 'gov_cn'
 export type CrawlSourceStatus = 'idle' | 'queued' | 'running' | 'succeeded' | 'failed'
 export type CrawlTrigger = 'manual' | 'scheduled'
 export type CrawlRunStatus = 'queued' | 'running' | 'succeeded' | 'failed'
@@ -539,6 +539,8 @@ export interface CrawlSource {
   allowed_hosts: string[]
   seeds: string[]
   link_pattern: string
+  title_include_pattern: string | null
+  title_exclude_pattern: string | null
   max_depth: number
   max_tasks: number
   interval_seconds: number
@@ -564,6 +566,8 @@ export interface CrawlSourcePayload {
   allowed_hosts: string[]
   seeds: string[]
   link_pattern: string
+  title_include_pattern?: string | null
+  title_exclude_pattern?: string | null
   max_depth: number
   max_tasks: number
   interval_seconds: number

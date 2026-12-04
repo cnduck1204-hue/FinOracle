@@ -33,6 +33,15 @@ class DocumentRepository:
             Document, document_id, populate_existing=True, with_for_update=for_update
         )
 
+    async def list_id_titles(self) -> list[tuple[UUID, str]]:
+        """返回全部制度的 (id, title)，用于跨来源规范化标题查重。"""
+        rows = (
+            await self.session.execute(
+                select(Document.id, Document.title).order_by(Document.created_at.asc())
+            )
+        ).all()
+        return [(row[0], row[1]) for row in rows]
+
     async def list_page(
         self,
         *,
@@ -232,13 +241,20 @@ class DocumentVersionRepository:
         )
         return list(versions)
 
-    async def list_for_document(self, document_id: UUID) -> list[DocumentVersion]:
-        """按创建时间从新到旧，时间相同时按 ID 稳定排序。"""
-        versions = await self.session.scalars(
-            select(DocumentVersion)
-            .where(DocumentVersion.document_id == document_id)
-            .order_by(DocumentVersion.created_at.desc(), DocumentVersion.id)
+    async def list_for_document(
+        self, document_id: UUID, *, for_update: bool = False
+    ) -> list[DocumentVersion]:
+        """按创建时间从新到旧，时间相同时按 ID 稳定排序；加锁时按 ID 排序避免死锁。"""
+        statement = select(DocumentVersion).where(
+            DocumentVersion.document_id == document_id
         )
+        if for_update:
+            statement = statement.order_by(DocumentVersion.id).with_for_update()
+        else:
+            statement = statement.order_by(
+                DocumentVersion.created_at.desc(), DocumentVersion.id
+            )
+        versions = await self.session.scalars(statement)
         return list(versions)
 
 

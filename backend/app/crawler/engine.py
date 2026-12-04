@@ -6,9 +6,17 @@ import hashlib
 import re
 from collections import deque
 from dataclasses import dataclass, field
-from urllib.parse import urljoin, urlsplit
+from urllib.parse import parse_qsl, urlencode, urljoin, urlsplit
 
-from app.crawler.adapters import extract_links
+from app.crawler.adapters import (
+    extract_csrc_channel_id,
+    extract_csrc_policy_channel_ids,
+    extract_csrc_search_payload,
+    extract_gov_cn_article_markdown,
+    extract_gov_cn_search_payload,
+    extract_links,
+    extract_nfra_rules_payload,
+)
 from app.crawler.fetch import (
     CrawlConfig,
     Fetcher,
@@ -26,6 +34,7 @@ class CrawledDocument:
     title: str | None
     content_bytes: bytes
     sha256: str
+    file_type: str = "pdf"
 
 
 @dataclass(frozen=True)
@@ -54,6 +63,261 @@ def _clean_title(title: str | None) -> str | None:
     return collapsed[:255] if collapsed else None
 
 
+def _title_matches(
+    title: str | None,
+    include_re: re.Pattern[str] | None,
+    exclude_re: re.Pattern[str] | None,
+) -> bool:
+    cleaned = _clean_title(title) or ""
+    if include_re is not None and (not cleaned or not include_re.search(cleaned)):
+        return False
+    if exclude_re is not None and cleaned and exclude_re.search(cleaned):
+        return False
+    return True
+
+
+_NFRA_RULES_SEARCH_PATH = "/cbircweb/solr/solrRulesSearch"
+_NFRA_PAGE_SIZE = 15
+_NFRA_MAX_PAGES = 200
+_CSRC_PAGE_SIZE = 20
+_CSRC_MAX_PAGES = 30
+_CSRC_POLICY_CHANNELS_PATH = "/getChannelList?channelCode=c106255"
+_GOV_CN_SEARCH_PATH = "/search-gov/data"
+_GOV_CN_PAGE_SIZE = 20
+_GOV_CN_MAX_PAGES = 50
+
+
+def _discover_nfra_rules(
+    *,
+    base_url: str,
+    depth: int,
+    config: CrawlConfig,
+    pattern: re.Pattern[str],
+    title_include_re: re.Pattern[str] | None,
+    title_exclude_re: re.Pattern[str] | None,
+    fetcher: FetcherProtocol,
+    resolver: HostResolver | None,
+    seen: set[str],
+    queue: deque[tuple[str, str | None, str | None, int]],
+    outcome: CrawlOutcome,
+) -> None:
+    """分页调用国家金融监管总局规章库检索接口，并将匹配的 PDF 下载地址加入队列。"""
+    post_json = getattr(fetcher, "post_json", None)
+    if not callable(post_json):
+        raise ValueError("当前抓取器不支持 NFRA 适配器所需的 POST JSON 请求")
+
+    parsed = urlsplit(base_url)
+    origin = f"{parsed.scheme}://{parsed.netloc}"
+    api_url = f"{origin}{_NFRA_RULES_SEARCH_PATH}"
+
+    for page_no in range(1, _NFRA_MAX_PAGES + 1):
+        if len(seen) >= config.max_tasks:
+            break
+        result = post_json(
+            api_url,
+            {
+                "keyWords": "",
+                "pageSize": str(_NFRA_PAGE_SIZE),
+                "pageNo": str(page_no),
+                "serchType": "",
+            },
+        )
+        text = result.body.decode(result.encoding, errors="replace")
+        items, total = extract_nfra_rules_payload(text, origin)
+        if not items:
+            break
+        hit_limit = False
+        for pdf_url, link_title, detail_url in items:
+            try:
+                target = check_url(
+                    pdf_url,
+                    config.allowed_hosts,
+                    allow_private_ips=config.allow_private_ips,
+                    resolver=resolver,
+                )
+            except ValueError:
+                continue
+            if not pattern.search(target):
+                continue
+            if not _title_matches(link_title, title_include_re, title_exclude_re):
+                continue
+            if target in seen:
+                continue
+            if len(seen) >= config.max_tasks:
+                outcome.skipped_task_limit += 1
+                hit_limit = True
+                continue
+            seen.add(target)
+            queue.append((target, detail_url or base_url, link_title, depth + 1))
+        if hit_limit or (total > 0 and page_no * _NFRA_PAGE_SIZE >= total):
+            break
+
+
+def _discover_csrc_channel(
+    *,
+    base_url: str,
+    html_text: str,
+    depth: int,
+    config: CrawlConfig,
+    pattern: re.Pattern[str],
+    title_include_re: re.Pattern[str] | None,
+    title_exclude_re: re.Pattern[str] | None,
+    fetcher: FetcherProtocol,
+    resolver: HostResolver | None,
+    seen: set[str],
+    queue: deque[tuple[str, str | None, str | None, int]],
+    outcome: CrawlOutcome,
+) -> None:
+    """提取证监会政策栏目 channelId 并分页调用 `/searchList/{channelId}` 发现 PDF 原件。"""
+    parsed = urlsplit(base_url)
+    origin = f"{parsed.scheme}://{parsed.netloc}"
+
+    channel_ids: list[str] = []
+    if "zfxxgk_zdgk" in parsed.path.lower():
+        menu_res = fetcher.get(f"{origin}{_CSRC_POLICY_CHANNELS_PATH}")
+        menu_text = menu_res.body.decode(menu_res.encoding, errors="replace")
+        channel_ids = extract_csrc_policy_channel_ids(menu_text)
+    if not channel_ids:
+        single_id = extract_csrc_channel_id(html_text)
+        if single_id:
+            channel_ids = [single_id]
+    if not channel_ids:
+        return
+
+    for channel_id in channel_ids:
+        for page_no in range(1, _CSRC_MAX_PAGES + 1):
+            if len(seen) >= config.max_tasks:
+                break
+            api_url = (
+                f"{origin}/searchList/{channel_id}"
+                f"?_isAgg=true&_isJson=true&_pageSize={_CSRC_PAGE_SIZE}"
+                f"&_template=index&_rangeTimeGte=&_channelName=&page={page_no}"
+            )
+            result = fetcher.get(api_url)
+            text = result.body.decode(result.encoding, errors="replace")
+            items, total = extract_csrc_search_payload(text, origin)
+            hit_limit = False
+            for pdf_url, link_title, detail_url in items:
+                try:
+                    target = check_url(
+                        pdf_url,
+                        config.allowed_hosts,
+                        allow_private_ips=config.allow_private_ips,
+                        resolver=resolver,
+                    )
+                except ValueError:
+                    continue
+                if not pattern.search(target):
+                    continue
+                if not _title_matches(link_title, title_include_re, title_exclude_re):
+                    continue
+                if target in seen:
+                    continue
+                if len(seen) >= config.max_tasks:
+                    outcome.skipped_task_limit += 1
+                    hit_limit = True
+                    continue
+                seen.add(target)
+                queue.append((target, detail_url or base_url, link_title, depth + 1))
+            if hit_limit or (total > 0 and page_no * _CSRC_PAGE_SIZE >= total):
+                break
+
+
+def _discover_gov_cn_policies(
+    *,
+    base_url: str,
+    depth: int,
+    config: CrawlConfig,
+    pattern: re.Pattern[str],
+    title_include_re: re.Pattern[str] | None,
+    title_exclude_re: re.Pattern[str] | None,
+    fetcher: FetcherProtocol,
+    resolver: HostResolver | None,
+    seen: set[str],
+    queue: deque[tuple[str, str | None, str | None, int]],
+    outcome: CrawlOutcome,
+) -> None:
+    """分页调用国务院政策文件库 `/search-gov/data` 检索接口，按种子查询条件发现政策正文页。"""
+    parsed = urlsplit(base_url)
+    origin = f"{parsed.scheme}://{parsed.netloc}"
+    seed_params = dict(parse_qsl(parsed.query, keep_blank_values=True))
+    has_subject = bool(seed_params.get("childtype") or seed_params.get("subchildtype"))
+    base_params: dict[str, str] = {
+        "t": seed_params.get("t")
+        or ("zhengcelibrary_gw_bm" if has_subject else "zhengcelibrary"),
+        "q": seed_params.get("q", ""),
+        "sort": seed_params.get("sort") or "pubtime",
+        "sortType": seed_params.get("sortType") or "1",
+        "n": str(_GOV_CN_PAGE_SIZE),
+    }
+    for key in (
+        "childtype",
+        "subchildtype",
+        "pcodeJiguan",
+        "bmfl",
+        "pubtimeyear",
+        "tsbq",
+        "orpro",
+        "timetype",
+        "mintime",
+        "maxtime",
+    ):
+        if seed_params.get(key):
+            base_params[key] = seed_params[key]
+
+    # 多分类种子（如 1080 + 1081）时按剩余深度 0 种子均分本次配额，避免第一个分类占满 max_tasks
+    remaining_depth0 = sum(1 for _u, _s, _t, d in queue if d == 0)
+    remaining_budget = max(0, config.max_tasks - len(seen))
+    per_seed_quota = (
+        max(1, remaining_budget // (remaining_depth0 + 1))
+        if remaining_depth0 > 0 and remaining_budget > 0
+        else remaining_budget
+    )
+    enqueued_for_seed = 0
+
+    for page_no in range(1, _GOV_CN_MAX_PAGES + 1):
+        if len(seen) >= config.max_tasks or enqueued_for_seed >= per_seed_quota:
+            break
+        params = {**base_params, "p": str(page_no)}
+        api_url = f"{origin}{_GOV_CN_SEARCH_PATH}?{urlencode(params)}"
+        result = fetcher.get(api_url)
+        text = result.body.decode(result.encoding, errors="replace")
+        items, max_bucket_total = extract_gov_cn_search_payload(text, origin)
+        if not items:
+            break
+        hit_limit = False
+        for doc_url, link_title, detail_url in items:
+            try:
+                target = check_url(
+                    doc_url,
+                    config.allowed_hosts,
+                    allow_private_ips=config.allow_private_ips,
+                    resolver=resolver,
+                )
+            except ValueError:
+                continue
+            if not pattern.search(target):
+                continue
+            if not _title_matches(link_title, title_include_re, title_exclude_re):
+                continue
+            if target in seen:
+                continue
+            if len(seen) >= config.max_tasks:
+                outcome.skipped_task_limit += 1
+                hit_limit = True
+                continue
+            if enqueued_for_seed >= per_seed_quota:
+                hit_limit = True
+                break
+            seen.add(target)
+            queue.append((target, detail_url or base_url, link_title, depth + 1))
+            enqueued_for_seed += 1
+        if hit_limit or (
+            max_bucket_total > 0 and page_no * _GOV_CN_PAGE_SIZE >= max_bucket_total
+        ):
+            break
+
+
 def crawl_source(
     config: CrawlConfig,
     *,
@@ -62,6 +326,16 @@ def crawl_source(
 ) -> CrawlOutcome:
     """按广度优先策略遍历采集源，产出所有合法 PDF 原件与单条失败记录。"""
     pattern = re.compile(config.link_pattern)
+    title_include_re = (
+        re.compile(config.title_include_pattern)
+        if config.title_include_pattern
+        else None
+    )
+    title_exclude_re = (
+        re.compile(config.title_exclude_pattern)
+        if config.title_exclude_pattern
+        else None
+    )
     active_fetcher: FetcherProtocol = fetcher or Fetcher(config, resolver=resolver)
     outcome = CrawlOutcome()
 
@@ -115,14 +389,76 @@ def crawl_source(
             elif urlsplit(url).path.lower().endswith(".pdf"):
                 raise ValueError("PDF 链接未返回 PDF 原件")
             elif "html" in content_type:
+                base_url = result.final_url or url
+                text = body.decode(result.encoding, errors="replace")
+                is_gov_cn_library = (
+                    config.adapter == "gov_cn"
+                    and "policydocumentlibrary" in urlsplit(base_url).path.lower()
+                )
+                if config.adapter == "gov_cn" and not is_gov_cn_library:
+                    md_text = extract_gov_cn_article_markdown(text, title=title)
+                    if md_text:
+                        md_bytes = md_text.encode("utf-8")
+                        final_url = normalize_url(base_url)
+                        outcome.documents.append(
+                            CrawledDocument(
+                                download_url=final_url,
+                                source_page_url=source_page_url or final_url,
+                                title=_clean_title(title),
+                                content_bytes=md_bytes,
+                                sha256=hashlib.sha256(md_bytes).hexdigest(),
+                                file_type="md",
+                            )
+                        )
                 if depth < config.max_depth:
-                    text = body.decode(result.encoding, errors="replace")
+                    if config.adapter == "nfra":
+                        _discover_nfra_rules(
+                            base_url=base_url,
+                            depth=depth,
+                            config=config,
+                            pattern=pattern,
+                            title_include_re=title_include_re,
+                            title_exclude_re=title_exclude_re,
+                            fetcher=active_fetcher,
+                            resolver=resolver,
+                            seen=seen,
+                            queue=queue,
+                            outcome=outcome,
+                        )
+                    elif config.adapter == "csrc":
+                        _discover_csrc_channel(
+                            base_url=base_url,
+                            html_text=text,
+                            depth=depth,
+                            config=config,
+                            pattern=pattern,
+                            title_include_re=title_include_re,
+                            title_exclude_re=title_exclude_re,
+                            fetcher=active_fetcher,
+                            resolver=resolver,
+                            seen=seen,
+                            queue=queue,
+                            outcome=outcome,
+                        )
+                    elif is_gov_cn_library:
+                        _discover_gov_cn_policies(
+                            base_url=base_url,
+                            depth=depth,
+                            config=config,
+                            pattern=pattern,
+                            title_include_re=title_include_re,
+                            title_exclude_re=title_exclude_re,
+                            fetcher=active_fetcher,
+                            resolver=resolver,
+                            seen=seen,
+                            queue=queue,
+                            outcome=outcome,
+                        )
                     links = extract_links(config.adapter, text)
-                    base_url = result.final_url or url
                     for href, link_title in links:
                         try:
                             target = check_url(
-                                urljoin(base_url, href),
+                                urljoin(base_url, href.strip()),
                                 config.allowed_hosts,
                                 allow_private_ips=config.allow_private_ips,
                                 resolver=resolver,
@@ -130,6 +466,8 @@ def crawl_source(
                         except ValueError:
                             continue
                         if not pattern.search(target):
+                            continue
+                        if not _title_matches(link_title, title_include_re, title_exclude_re):
                             continue
                         if target in seen:
                             continue

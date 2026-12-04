@@ -26,6 +26,8 @@ class CrawlSourceCreate(BaseModel):
     allowed_hosts: list[str] = Field(min_length=1, max_length=32)
     seeds: list[str] = Field(min_length=1, max_length=50)
     link_pattern: str = Field(default=DEFAULT_LINK_PATTERN, min_length=1, max_length=512)
+    title_include_pattern: str | None = Field(default=None, max_length=512)
+    title_exclude_pattern: str | None = Field(default=None, max_length=512)
     max_depth: int = Field(default=2, ge=0, le=5)
     max_tasks: int = Field(default=100, ge=1, le=2000)
     interval_seconds: float = Field(default=1.0, ge=0.0, le=60.0)
@@ -46,6 +48,8 @@ class CrawlSourceUpdate(BaseModel):
     allowed_hosts: list[str] | None = Field(default=None, min_length=1, max_length=32)
     seeds: list[str] | None = Field(default=None, min_length=1, max_length=50)
     link_pattern: str | None = Field(default=None, min_length=1, max_length=512)
+    title_include_pattern: str | None = Field(default=None, max_length=512)
+    title_exclude_pattern: str | None = Field(default=None, max_length=512)
     max_depth: int | None = Field(default=None, ge=0, le=5)
     max_tasks: int | None = Field(default=None, ge=1, le=2000)
     interval_seconds: float | None = Field(default=None, ge=0.0, le=60.0)
@@ -69,6 +73,8 @@ class CrawlSourceResponse(BaseModel):
     allowed_hosts: list[str]
     seeds: list[str]
     link_pattern: str
+    title_include_pattern: str | None = None
+    title_exclude_pattern: str | None = None
     max_depth: int
     max_tasks: int
     interval_seconds: float

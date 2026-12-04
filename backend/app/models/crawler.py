@@ -23,7 +23,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base, utc_now
 
-CrawlAdapter = Literal["generic", "szse"]
+CrawlAdapter = Literal["generic", "szse", "nfra", "csrc", "gov_cn"]
 CrawlSourceStatus = Literal["idle", "queued", "running", "succeeded", "failed"]
 CrawlTrigger = Literal["manual", "scheduled"]
 CrawlRunStatus = Literal["queued", "running", "succeeded", "failed"]
@@ -72,6 +72,8 @@ class CrawlSource(Base):
     link_pattern: Mapped[str] = mapped_column(
         String(512), default=DEFAULT_LINK_PATTERN, server_default=DEFAULT_LINK_PATTERN
     )
+    title_include_pattern: Mapped[str | None] = mapped_column(String(512), default=None)
+    title_exclude_pattern: Mapped[str | None] = mapped_column(String(512), default=None)
     max_depth: Mapped[int] = mapped_column(Integer, default=2, server_default="2")
     max_tasks: Mapped[int] = mapped_column(Integer, default=100, server_default="100")
     interval_seconds: Mapped[float] = mapped_column(

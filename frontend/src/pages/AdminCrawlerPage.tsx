@@ -35,6 +35,9 @@ const RUNS_PAGE_SIZE = 10
 
 const ADAPTER_LABELS: Record<CrawlAdapter, string> = {
   szse: '深交所 (SZSE)',
+  nfra: '国家金融监管总局 (NFRA)',
+  csrc: '中国证监会 (CSRC)',
+  gov_cn: '国务院政策文件库 (GOV.CN)',
   generic: '通用 HTML / PDF',
 }
 
@@ -82,6 +85,8 @@ interface SourceFormState {
   allowed_hosts: string
   seeds: string
   link_pattern: string
+  title_include_pattern: string
+  title_exclude_pattern: string
   max_depth: number
   max_tasks: number
   interval_seconds: number
@@ -102,6 +107,8 @@ function emptyForm(): SourceFormState {
     allowed_hosts: '',
     seeds: '',
     link_pattern: String.raw`\.pdf($|\?)`,
+    title_include_pattern: '',
+    title_exclude_pattern: '',
     max_depth: 1,
     max_tasks: 20,
     interval_seconds: 2,
@@ -123,6 +130,8 @@ function szsePresetForm(): SourceFormState {
     allowed_hosts: 'investor.szse.cn',
     seeds: 'https://investor.szse.cn/lawrules/rules/regu/index.html',
     link_pattern: String.raw`^https://investor\.szse\.cn/lawrules/rules/.*\.pdf(?:\?|$)`,
+    title_include_pattern: '',
+    title_exclude_pattern: '',
     max_depth: 1,
     max_tasks: 20,
     interval_seconds: 2,
@@ -133,6 +142,78 @@ function szsePresetForm(): SourceFormState {
     default_issuer: '深圳证券交易所',
     default_category: '证券法规',
     default_tags: '深交所,行政法规',
+  }
+}
+
+function nfraPresetForm(): SourceFormState {
+  return {
+    name: '国家金融监督管理总局规章库（NFRA）',
+    adapter: 'nfra',
+    enabled: true,
+    allowed_hosts: 'www.nfra.gov.cn',
+    seeds: 'https://www.nfra.gov.cn/cn/view/pages/zhengwuxinxi/guizhang.html',
+    link_pattern: String.raw`^https://www\.nfra\.gov\.cn/cbircweb/download/downloadguizPdf\?docId=`,
+    title_include_pattern: '',
+    title_exclude_pattern: '',
+    max_depth: 1,
+    max_tasks: 20,
+    interval_seconds: 2,
+    timeout_seconds: 25,
+    respect_robots: true,
+    schedule_preset: '1440',
+    custom_minutes: '1440',
+    default_issuer: '国家金融监督管理总局',
+    default_category: '部门规章',
+    default_tags: '国家金融监管总局,部门规章',
+  }
+}
+
+function csrcPresetForm(): SourceFormState {
+  return {
+    name: '中国证监会政策规章（CSRC）',
+    adapter: 'csrc',
+    enabled: true,
+    allowed_hosts: 'www.csrc.gov.cn',
+    seeds: 'https://www.csrc.gov.cn/csrc/c106256/fg.shtml',
+    link_pattern: String.raw`^https://www\.csrc\.gov\.cn/csrc/.*\.pdf(?:\?|$)`,
+    title_include_pattern: '',
+    title_exclude_pattern: '',
+    max_depth: 1,
+    max_tasks: 20,
+    interval_seconds: 2,
+    timeout_seconds: 25,
+    respect_robots: true,
+    schedule_preset: '1440',
+    custom_minutes: '1440',
+    default_issuer: '中国证券监督管理委员会',
+    default_category: '证券法规',
+    default_tags: '中国证监会,部门规章',
+  }
+}
+
+function govCnPresetForm(): SourceFormState {
+  return {
+    name: '国务院政策文件库（经济/国资/财金审计）',
+    adapter: 'gov_cn',
+    enabled: true,
+    allowed_hosts: 'sousuo.www.gov.cn\nwww.gov.cn',
+    seeds: [
+      'https://sousuo.www.gov.cn/zcwjk/policyDocumentLibrary?q=&t=zhengcelibrary_gw_bm&childtype=1080',
+      'https://sousuo.www.gov.cn/zcwjk/policyDocumentLibrary?q=&t=zhengcelibrary_gw_bm&childtype=1081',
+    ].join('\n'),
+    link_pattern: String.raw`^https://www\.gov\.cn/zhengce/.*(?:\.htm|\.pdf)(?:\?|$)`,
+    title_include_pattern: String.raw`(?:条例|办法|规定|规则|细则|准则|指引|指南|规范|章程)`,
+    title_exclude_pattern: String.raw`(?:(?<!》)的通知$|批复|复函|名单|抽样调查|普查|人事|任免|领导小组|快报|备案情况表|答记者问|工作要点|年度报告|公告|通告)`,
+    max_depth: 1,
+    max_tasks: 22,
+    interval_seconds: 2,
+    timeout_seconds: 25,
+    respect_robots: true,
+    schedule_preset: '1440',
+    custom_minutes: '1440',
+    default_issuer: '国务院及各部委',
+    default_category: '宏观经济与财金政策',
+    default_tags: '国务院政策库,国民经济管理,国有资产监管,财政金融审计',
   }
 }
 
@@ -148,6 +229,8 @@ function formFromSource(source: CrawlSource): SourceFormState {
     allowed_hosts: source.allowed_hosts.join('\n'),
     seeds: source.seeds.join('\n'),
     link_pattern: source.link_pattern,
+    title_include_pattern: source.title_include_pattern ?? '',
+    title_exclude_pattern: source.title_exclude_pattern ?? '',
     max_depth: source.max_depth,
     max_tasks: source.max_tasks,
     interval_seconds: source.interval_seconds,
@@ -272,6 +355,8 @@ export function AdminCrawlerPage() {
       allowed_hosts,
       seeds,
       link_pattern: form.link_pattern.trim(),
+      title_include_pattern: form.title_include_pattern.trim() || null,
+      title_exclude_pattern: form.title_exclude_pattern.trim() || null,
       max_depth: Number(form.max_depth),
       max_tasks: Number(form.max_tasks),
       interval_seconds: Number(form.interval_seconds),
@@ -493,7 +578,7 @@ export function AdminCrawlerPage() {
                         <div style={{ display: 'flex', gap: '0.35rem', flexWrap: 'wrap' }}>
                           <button
                             type="button"
-                            className="btn btn-primary btn-sm"
+                            className="btn btn-ink btn-sm"
                             disabled={busy || active}
                             onClick={() => triggerSync(source)}
                           >
@@ -552,9 +637,10 @@ export function AdminCrawlerPage() {
           <h2 id="crawl-runs-heading" style={{ margin: 0, fontSize: '1.05rem' }}>
             同步历史
           </h2>
-          <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+          <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
             <Select
               id="run-source-filter"
+              inline
               value={runSourceFilter}
               options={[
                 { value: '', label: '全部采集源' },
@@ -567,6 +653,7 @@ export function AdminCrawlerPage() {
             />
             <Select
               id="run-status-filter"
+              inline
               value={runStatusFilter}
               options={[
                 { value: '', label: '全部状态' },
@@ -624,15 +711,15 @@ export function AdminCrawlerPage() {
                           </div>
                         )}
                       </td>
-                      <td style={{ fontVariantNumeric: 'tabular-nums' }}>
+                      <td style={{ fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
                         {run.discovered_count} /{' '}
-                        <strong style={{ color: 'var(--color-success, #2e7d32)' }}>
+                        <span style={{ fontWeight: 600, color: 'var(--color-success, #2e7d32)' }}>
                           +{run.created_count}
-                        </strong>{' '}
+                        </span>{' '}
                         /{' '}
-                        <strong style={{ color: 'var(--color-accent, #1565c0)' }}>
+                        <span style={{ fontWeight: 600, color: 'var(--color-accent, #1565c0)' }}>
                           ~{run.updated_count}
-                        </strong>{' '}
+                        </span>{' '}
                         / {run.unchanged_count} /{' '}
                         <span
                           style={{
@@ -685,7 +772,7 @@ export function AdminCrawlerPage() {
         >
           <form onSubmit={submitSource} style={{ display: 'grid', gap: '0.85rem' }}>
             {!editingSource && (
-              <div>
+              <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
                 <button
                   type="button"
                   className="btn btn-sm"
@@ -693,6 +780,30 @@ export function AdminCrawlerPage() {
                 >
                   <Sparkles size={13} aria-hidden="true" />
                   填充深交所行政法规（SZSE 预置）
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={() => setForm(nfraPresetForm())}
+                >
+                  <Sparkles size={13} aria-hidden="true" />
+                  填充金融监管总局规章库（NFRA 预置）
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={() => setForm(csrcPresetForm())}
+                >
+                  <Sparkles size={13} aria-hidden="true" />
+                  填充证监会政策规章（CSRC 预置）
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={() => setForm(govCnPresetForm())}
+                >
+                  <Sparkles size={13} aria-hidden="true" />
+                  填充国务院政策库：经济/国资/财金（GOV.CN 预置）
                 </button>
               </div>
             )}
@@ -717,6 +828,9 @@ export function AdminCrawlerPage() {
                   value={form.adapter}
                   options={[
                     { value: 'szse', label: '深交所 (SZSE)' },
+                    { value: 'nfra', label: '国家金融监管总局 (NFRA)' },
+                    { value: 'csrc', label: '中国证监会 (CSRC)' },
+                    { value: 'gov_cn', label: '国务院政策文件库 (GOV.CN)' },
                     { value: 'generic', label: '通用 HTML / PDF' },
                   ]}
                   onChange={(next) => setForm({ ...form, adapter: next as CrawlAdapter })}
@@ -755,6 +869,27 @@ export function AdminCrawlerPage() {
                 onChange={(e) => setForm({ ...form, link_pattern: e.target.value })}
               />
             </label>
+
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
+              <label style={{ display: 'grid', gap: '0.25rem' }}>
+                <span>标题白名单正则（可选，留空不限）</span>
+                <input
+                  type="text"
+                  value={form.title_include_pattern}
+                  onChange={(e) => setForm({ ...form, title_include_pattern: e.target.value })}
+                  placeholder="例如：(?:条例|办法|规定|规则|细则)"
+                />
+              </label>
+              <label style={{ display: 'grid', gap: '0.25rem' }}>
+                <span>标题黑名单正则（可选，命中则排除）</span>
+                <input
+                  type="text"
+                  value={form.title_exclude_pattern}
+                  onChange={(e) => setForm({ ...form, title_exclude_pattern: e.target.value })}
+                  placeholder="例如：(?:通知|批复|复函|名单|抽样调查)"
+                />
+              </label>
+            </div>
 
             <div
               style={{

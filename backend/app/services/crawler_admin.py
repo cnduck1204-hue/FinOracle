@@ -107,6 +107,17 @@ def _validate_link_pattern(pattern: str) -> str:
     return pattern
 
 
+def _validate_optional_pattern(value: str | None, label: str) -> str | None:
+    cleaned = _clean_optional_text(value)
+    if cleaned is None:
+        return None
+    try:
+        re.compile(cleaned)
+    except re.error as exc:
+        raise _invalid_config(f"{label}正则表达式无效: {exc}") from exc
+    return cleaned
+
+
 def _clean_tags(tags: list[str] | None) -> list[str] | None:
     if tags is None:
         return None
@@ -163,6 +174,12 @@ async def create_source(
     hosts = _clean_hosts(payload.allowed_hosts)
     seeds = _clean_seeds(payload.seeds, hosts)
     pattern = _validate_link_pattern(payload.link_pattern)
+    title_include = _validate_optional_pattern(
+        payload.title_include_pattern, "标题白名单"
+    )
+    title_exclude = _validate_optional_pattern(
+        payload.title_exclude_pattern, "标题黑名单"
+    )
     now = utc_now()
     next_run_at = (
         now + timedelta(minutes=payload.schedule_interval_minutes)
@@ -181,6 +198,8 @@ async def create_source(
             allowed_hosts=hosts,
             seeds=seeds,
             link_pattern=pattern,
+            title_include_pattern=title_include,
+            title_exclude_pattern=title_exclude,
             max_depth=payload.max_depth,
             max_tasks=payload.max_tasks,
             interval_seconds=payload.interval_seconds,
@@ -237,6 +256,14 @@ async def update_source(
                     setattr(source, field_name, value)
         if "link_pattern" in fields and payload.link_pattern is not None:
             source.link_pattern = _validate_link_pattern(payload.link_pattern)
+        if "title_include_pattern" in fields:
+            source.title_include_pattern = _validate_optional_pattern(
+                payload.title_include_pattern, "标题白名单"
+            )
+        if "title_exclude_pattern" in fields:
+            source.title_exclude_pattern = _validate_optional_pattern(
+                payload.title_exclude_pattern, "标题黑名单"
+            )
         if "user_agent" in fields and payload.user_agent is not None:
             source.user_agent = payload.user_agent.strip()
         if "default_issuer" in fields:
