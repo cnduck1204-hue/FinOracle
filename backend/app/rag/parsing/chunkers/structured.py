@@ -19,10 +19,13 @@ from app.rag.parsing.text_utils import chinese_number, compact
 LabelKey = tuple[int, int]
 _NO_LABEL: LabelKey = (0, 0)
 
-# 章、节标题：编号后至多 40 个不含句读的字符
+# 编、章、节标题：编号后至多 40 个不含句读的字符
 _HEADING_TAIL = r"(\s*[^。；;：:，,]{0,40})"
+_PART = re.compile(rf"第\s*({_NUM})\s*编{_HEADING_TAIL}")
 _CHAPTER = re.compile(rf"第\s*({_NUM})\s*章{_HEADING_TAIL}")
 _SECTION = re.compile(rf"第\s*({_NUM})\s*节{_HEADING_TAIL}")
+_TOC_HEADER = re.compile(r"^目\s*录$")
+_HAS_CONTENT = re.compile(r"[\u4e00-\u9fffA-Za-z0-9]")
 _ARTICLE = re.compile(rf"(第\s*({_NUM})\s*条(?:\s*之\s*({_NUM}))?)(.*)", re.DOTALL)
 # 通知类文件的“一、二、”一级序号
 _ITEM = re.compile(r"([一二三四五六七八九十百]+)、(.*)", re.DOTALL)
@@ -43,13 +46,52 @@ class StructuredChunker(ChunkerProvider):
         current: list[Line] = []
         meta = {"chapter": "", "section": "", "article": ""}
         last_chapter, last_label = 0, _NO_LABEL
+        in_toc = False
+        toc_chapters = 0
+        last_toc_chapter = 0
+        seen_toc_part = False
 
         def flush() -> None:
-            if current:
-                append_chunks(chunks, group_lines(current, self.max_chars), **meta)
+            if not current:
+                return
+            if not any(_HAS_CONTENT.search(line.text) for line in current):
                 current.clear()
+                return
+            append_chunks(chunks, group_lines(current, self.max_chars), **meta)
+            current.clear()
 
         for line in to_lines(blocks):
+            if last_label == _NO_LABEL and not in_toc and _TOC_HEADER.fullmatch(line.text):
+                flush()
+                in_toc = True
+                toc_chapters = 0
+                last_toc_chapter = 0
+                seen_toc_part = False
+                continue
+
+            if in_toc:
+                if self._next_label(line.text, last_label):
+                    in_toc = False
+                elif part := _match_heading(_PART, line.text):
+                    if seen_toc_part and chinese_number(part.group(1)) == 1:
+                        in_toc = False
+                    else:
+                        seen_toc_part = True
+                        continue
+                elif chapter := _match_heading(_CHAPTER, line.text):
+                    number = chinese_number(chapter.group(1))
+                    if toc_chapters > 0 and number <= last_toc_chapter:
+                        in_toc = False
+                    else:
+                        toc_chapters += 1
+                        last_toc_chapter = number
+                        continue
+                else:
+                    continue
+
+            if _match_heading(_PART, line.text):
+                flush()
+                continue
             chapter = _match_heading(_CHAPTER, line.text)
             if chapter:
                 flush()

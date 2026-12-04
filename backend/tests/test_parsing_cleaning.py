@@ -68,3 +68,23 @@ def test_merge_drops_adjacent_duplicate_blocks_without_pages():
     merged, removed = merge_blocks(blocks, [])
     assert [b.text for b in merged] == ["同一段"]
     assert removed == 2
+
+
+def test_merge_unwraps_pdf_chinese_hard_line_breaks_preserving_paragraphs():
+    pdf_block = block(
+        "第一条 为了防止和纠正违法的或者不当的行政行为，保护公民、法人和其\n"
+        "他组织的合法权益，监督和保障行政机关依法行使职权，制定本法。\n"
+        "前款所称行政行为，包括法律、法规、规章授权的组织的行政行为。\n"
+        "国务院办公厅\n"
+        "2026年6月3日",
+        page=1,
+        order=0,
+    )
+    merged, _ = merge_blocks([pdf_block], [])
+    assert merged[0].text == (
+        "第一条 为了防止和纠正违法的或者不当的行政行为，保护公民、法人和其他组织的合法权益，"
+        "监督和保障行政机关依法行使职权，制定本法。\n"
+        "前款所称行政行为，包括法律、法规、规章授权的组织的行政行为。\n"
+        "国务院办公厅\n"
+        "2026年6月3日"
+    )

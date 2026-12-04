@@ -176,3 +176,38 @@ def test_registered_structured_chunkers_match_their_names():
     for name, chunker in STRUCTURED_CHUNKERS.items():
         assert issubclass(chunker, StructuredChunker)
         assert chunker.name == name
+
+
+def test_article_chunker_skips_toc_parts_and_punctuation_only_fragments():
+    blocks = [
+        block(
+            "中华人民共和国民事诉讼法\n"
+            "（2023年修正）\n"
+            "目录\n"
+            "第一编 总则\n"
+            "第一章 任务\n"
+            "第二编 审判程序\n"
+            "第十五章 特别程序\n"
+            "第五节 认定公民无民事行为能力、限制民事行为\n"
+            "能力案件\n"
+            "第三编 执行程序",
+            page=1,
+            order=0,
+        ),
+        block(
+            "第一编 总则\n"
+            "第一章 任务\n"
+            "第一条 本法以宪法为根据。\n"
+            "第九章 公司债券\n"
+            "，\n。\n"
+            "第二条 民事诉讼任务。",
+            page=2,
+            order=1,
+        ),
+    ]
+    chunks = ArticleChunker().split(blocks)
+    assert [(c.chapter, c.article, c.content) for c in chunks] == [
+        ("", "", "中华人民共和国民事诉讼法\n（2023年修正）"),
+        ("第一章 任务", "第一条", "第一条 本法以宪法为根据。"),
+        ("第九章 公司债券", "第二条", "第二条 民事诉讼任务。"),
+    ]

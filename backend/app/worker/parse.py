@@ -14,9 +14,11 @@ from app.graph.llm import RelationJudge
 from app.graph.llm_extract import LlmMention
 from app.models.import_job import ImportJob
 from app.rag.models import ParsedUnits, SourceFile
+from app.rag.parsing.metadata import extract_document_metadata
 from app.rag.pipelines.base import UnitParser
 from app.repositories.documents import (
     DocumentChunkRepository,
+    DocumentRepository,
     DocumentVersionRepository,
 )
 from app.repositories.graph import GraphRepository
@@ -138,6 +140,23 @@ class ParseHandler:
             version.parse_warnings = parsed.warnings
             version.parser_version = parsed.parser_version
             version.pdf_object_key = parsed.pdf_object_key
+            # 从解析出的条文首尾自动回填缺失的文号、日期与制定机关（不覆写人工已填值，也不自动改动时效状态）
+            extracted = extract_document_metadata(parsed.chunks)
+            if version.document_number is None and extracted.document_number is not None:
+                version.document_number = extracted.document_number
+            if version.published_date is None and extracted.published_date is not None:
+                version.published_date = extracted.published_date
+            if version.effective_date is None and extracted.effective_date is not None:
+                version.effective_date = extracted.effective_date
+            if extracted.issuer is not None:
+                document = await DocumentRepository(session).get(
+                    version.document_id, for_update=True
+                )
+                if document is not None and (
+                    document.issuer is None
+                    or (document.external_id or "").startswith("crawl:")
+                ):
+                    document.issuer = extracted.issuer
             if self.auto_approve and parsed.status == "completed":
                 version.status = "indexing"
                 await ImportJobRepository(session).add(

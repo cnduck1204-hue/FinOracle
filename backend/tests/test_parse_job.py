@@ -279,3 +279,38 @@ def test_old_parse_attempt_cannot_overwrite_objects_after_takeover(
         assert (await load(env, DocumentVersion, ids.version_id)).status == "parsed"
 
     run_with_database(tmp_path, scenario)
+
+
+def test_parse_job_backfills_metadata_and_fixes_crawled_issuer(tmp_path):
+    from datetime import date
+
+    from app.models import Document
+
+    content = (
+        "国务院办公厅关于加强监管防范风险促进私募投资基金高质量发展的指导意见\n"
+        "国办函〔2026〕54 号\n\n"
+        "第一条 为做好私募投资基金加强监管工作，制定本意见。\n\n"
+        "第二条 本意见自2026年6月3日起施行。\n"
+        "国务院办公厅\n"
+        "2026年6月3日\n"
+    ).encode()
+
+    async def scenario(env):
+        ids = await seed(env, content=content)
+        async with env.sessions() as session, session.begin():
+            doc = await session.get(Document, ids.document_id)
+            assert doc is not None
+            doc.external_id = "crawl:5bedf54b:f882e5fb7b903897"
+            doc.issuer = "深圳证券交易所"
+
+        assert await make_worker(env).run_once()
+
+        version = await load(env, DocumentVersion, ids.version_id)
+        doc = await load(env, Document, ids.document_id)
+        assert version.document_number == "国办函〔2026〕54号"
+        assert version.published_date == date(2026, 6, 3)
+        assert version.effective_date == date(2026, 6, 3)
+        assert version.validity_status == "unknown"
+        assert doc.issuer == "国务院办公厅"
+
+    run_with_database(tmp_path, scenario)

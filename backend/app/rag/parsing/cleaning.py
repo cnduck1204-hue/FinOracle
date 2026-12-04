@@ -38,6 +38,18 @@ _MAX_FURNITURE_LAYERS = 2
 # 至少 3 页且在过半页面首尾出现的同一行（忽略数字差异）视为页眉页脚
 _MIN_PAGES_FOR_REPEATS = 3
 _REPEAT_RATIO = 0.5
+# PDF 排版折行合并：达到该长度且未以句末标点结尾的中文行，与下一行正文拼接
+_MIN_WRAP_LINE_CHARS = 18
+_TERMINAL_END = frozenset("。！？；：.!?;:")
+_WRAP_PREV_END = re.compile(r"[\u4e00-\u9fff0-9，、（）《》〈〉“”]$")
+_WRAP_NEXT_START = re.compile(r"^[\u4e00-\u9fff0-9（《〈“]")
+_STRUCTURAL_LINE = re.compile(
+    rf"^(?:第\s*{CHINESE_NUMERAL}\s*[编章节条]|"
+    rf"[一二三四五六七八九十百]+、|"
+    rf"[（(]\s*[一二三四五六七八九十百0-9]+\s*[）)]|"
+    rf"\d+\s*[.、]|"
+    rf"目\s*录$|附\s*则$|附\s*件)"
+)
 
 Position = tuple[int, int]
 
@@ -72,6 +84,7 @@ def merge_blocks(
 
     cleaned, furniture = _strip_page_furniture(cleaned)
     removed += furniture
+    cleaned = _unwrap_pdf_lines(cleaned)
 
     merged: list[TextBlock] = []
     for block in cleaned:
@@ -174,3 +187,35 @@ def _line_count(text: str) -> int:
 def _is_compat(char: str) -> bool:
     code = ord(char)
     return any(start <= code <= end for start, end in _COMPAT_RANGES)
+
+
+def _unwrap_pdf_lines(blocks: list[TextBlock]) -> list[TextBlock]:
+    """合并 PDF 段落块中因版面宽度折断的中文硬换行，保留真实分段与标题/序号行。"""
+    result: list[TextBlock] = []
+    for block in blocks:
+        if block.page is None or block.kind != "paragraph" or "\n" not in block.text:
+            result.append(block)
+            continue
+        lines = block.text.split("\n")
+        unwrapped: list[str] = [lines[0]]
+        for curr in lines[1:]:
+            prev = unwrapped[-1]
+            if _should_join_wrapped_line(prev, curr):
+                unwrapped[-1] = prev + curr
+            else:
+                unwrapped.append(curr)
+        result.append(block.model_copy(update={"text": "\n".join(unwrapped)}))
+    return result
+
+
+def _should_join_wrapped_line(prev: str, curr: str) -> bool:
+    if len(prev) < _MIN_WRAP_LINE_CHARS or prev[-1] in _TERMINAL_END:
+        return False
+    if _STRUCTURAL_LINE.match(curr):
+        return False
+    if _STRUCTURAL_LINE.match(prev) and len(prev) <= 45 and not re.match(
+        rf"^第\s*{CHINESE_NUMERAL}\s*条|^[一二三四五六七八九十百]+、|^[（(]",
+        prev,
+    ):
+        return False
+    return bool(_WRAP_PREV_END.search(prev) and _WRAP_NEXT_START.search(curr))
