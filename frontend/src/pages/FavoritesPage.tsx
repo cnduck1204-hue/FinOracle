@@ -943,26 +943,6 @@ export function FavoritesPage() {
                   ? '可以尝试更换关键词，或在左侧切换目录浏览。'
                   : '你可以在智能问答或全文检索中点击「收藏」，也可以点击右上角添加外部链接或新建文件夹。'}
               </p>
-              {!searchQuery && (
-                <div className="fav-empty-actions">
-                  <button
-                    type="button"
-                    className="btn btn-sm"
-                    onClick={() => setAddTarget({ kind: 'link', defaultFolderId: activeFolderId })}
-                  >
-                    <Link2 size={14} aria-hidden="true" />
-                    添加链接
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn-sm btn-primary"
-                    onClick={() => openCreateFolderDialog(activeFolderId)}
-                  >
-                    <FolderPlus size={14} aria-hidden="true" />
-                    新建文件夹
-                  </button>
-                </div>
-              )}
             </div>
           ) : (
             <ol className={`fav-rows${loading ? ' is-loading' : ''}`} aria-label="收藏内容列表">

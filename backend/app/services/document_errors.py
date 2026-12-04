@@ -67,10 +67,12 @@ def version_state_conflict(message: str) -> AppException:
     return AppException(code="VERSION_STATE_CONFLICT", message=message, status_code=409)
 
 
-def import_in_progress() -> AppException:
+def import_in_progress(
+    message: str = "该版本正在处理，请等待当前任务结束",
+) -> AppException:
     return AppException(
         code="IMPORT_IN_PROGRESS",
-        message="该版本正在处理，请等待当前任务结束",
+        message=message,
         status_code=409,
     )
 

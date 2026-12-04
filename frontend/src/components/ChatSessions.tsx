@@ -202,7 +202,8 @@ function SessionRow({
             : `${bounds.bottom}px ${innerWidth - bounds.right}px auto auto`
         }}
         onToggle={(event) => {
-          if (event.newState === 'open') event.currentTarget.querySelector('button')?.focus()
+          if (event.newState === 'open')
+            event.currentTarget.querySelector('button')?.focus({ preventScroll: true })
         }}
       >
         {(

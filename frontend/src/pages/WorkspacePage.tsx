@@ -856,12 +856,15 @@ function Workspace({
     </div>
   )
 
+  const showToolbar = showHistory || (showChat && Boolean(sessionSummary?.title))
+
   return (
     <AppLayout
       workspace={{
         onNewSession: () => selectSession(null),
         sessionControlsDisabled,
-        toolbar: inWorkspace ? { title: toolbarTitle, actions: toolbarActions } : undefined,
+        isWorkspace: inWorkspace,
+        toolbar: showToolbar ? { title: toolbarTitle, actions: toolbarActions } : undefined,
         sessions: (closeMenu) => (
           <SidebarChatSessions
             client={client}
@@ -907,37 +910,20 @@ function Workspace({
           >
             {!hasConversation ? (
               <div className="workspace-thread workspace-welcome">
-                <div className="workspace-welcome-artwork" aria-hidden="true">
-                  <div className="workspace-welcome-grid" />
-                  <span className="artwork-cross artwork-cross-tl">+</span>
-                  <span className="artwork-cross artwork-cross-br">+</span>
-                  <div className="artwork-frame" />
-                  <div className="artwork-signal" />
-                  <span className="artwork-ruler">01 — POLICY WORKSPACE</span>
-                </div>
                 <header className="workspace-welcome-head">
-                  <div className="workspace-welcome-kicker-row">
-                    <span className="page-kicker">Policy Workspace</span>
-                    <span className="workspace-welcome-tag" aria-hidden="true">
-                      SYS // VERIFIED CITATIONS
-                    </span>
-                  </div>
                   <h1>
                     查制度，<span className="highlight-word">核出处</span>
                   </h1>
                   <p>从业务场景或条款出发，定位适用制度并核对原文。</p>
                 </header>
                 <div className="starter-list">
-                  {starters.map((starter, index) => (
+                  {starters.map((starter) => (
                     <button
                       className="starter-card"
                       key={starter.title}
                       disabled={asking}
                       onClick={() => chooseStarter(starter.question)}
                     >
-                      <span className="starter-index" aria-hidden="true">
-                        {String(index + 1).padStart(2, '0')}
-                      </span>
                       <span className="starter-copy">
                         <strong>{starter.title}</strong>
                         <small>{starter.description}</small>

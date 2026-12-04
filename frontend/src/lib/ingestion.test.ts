@@ -7,6 +7,7 @@ import {
   VALIDITY_LABELS,
   articlePath,
   buildImportForm,
+  deleteDocumentImpact,
   metadataForm,
   metadataPatch,
   pageLabel,
@@ -369,5 +370,20 @@ describe('ingestion client', () => {
       code: 'FILE_NOT_AVAILABLE',
       status: 404,
     })
+  })
+
+  it('deletes a document via the admin endpoint and describes deletion impact', async () => {
+    const seen: string[] = []
+    const client = await signedIn((url, init) => {
+      seen.push(`${init.method ?? 'GET'} ${url.pathname}`)
+      return new Response(null, { status: 204 })
+    })
+    await client.deleteDocument('doc/1')
+    expect(seen).toEqual(['DELETE /api/v1/admin/documents/doc%2F1'])
+
+    expect(deleteDocumentImpact({ hasPublished: true, versionCount: 3 })).toContain('已发布版本')
+    expect(deleteDocumentImpact({ hasPublished: true, versionCount: 3 })).toContain('3 个版本')
+    expect(deleteDocumentImpact({ hasPublished: false, versionCount: 2 })).toContain('2 个版本')
+    expect(deleteDocumentImpact({ hasPublished: false, versionCount: 0 })).toContain('制度记录')
   })
 })

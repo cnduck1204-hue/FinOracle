@@ -71,7 +71,7 @@
 | `GET /admin/imports` / `GET /admin/imports/{job_id}` | 分页查询或查看导入任务进度与错误 |
 | `POST /admin/imports/{job_id}/retry` | 重试 `failed` 状态的导入任务 |
 | `GET /admin/documents` | 分页查询制度列表（支持 `q`、`published`、`category`、`tag`） |
-| `GET` / `PATCH /admin/documents/{document_id}` | 查看或更新制度元信息（标题、机构、分类、标签） |
+| `GET` / `PATCH` / `DELETE /admin/documents/{document_id}` | 查看、更新制度元信息，或删除整份制度及其全部版本（无进行中任务时可用，204） |
 | `GET /admin/documents/{document_id}/versions` | 查看制度的全部版本（从新到旧） |
 | `GET` / `PATCH` / `DELETE /admin/versions/{version_id}` | 查询版本、更新元信息或删除未发布/非归档草稿版本 |
 | `GET /admin/versions/{version_id}/chunks` | 分页读取版本切片 |

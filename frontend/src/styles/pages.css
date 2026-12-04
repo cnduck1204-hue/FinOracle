@@ -1,17 +1,6 @@
 /* Authentication dialog */
 .dialog-kicker {
-  display: inline-block;
-  margin-bottom: 6px;
-  font-size: 11px;
-  font-family: var(--font-display);
-  font-weight: 600;
-  letter-spacing: 0.16em;
-  text-transform: uppercase;
-  color: var(--ink-subtle);
-}
-
-.dialog-kicker::before {
-  content: '// ' / '';
+  display: none;
 }
 
 .auth-tabs {
@@ -45,9 +34,10 @@
 }
 
 .auth-tab[aria-pressed='true'] {
-  background: var(--surface-deep);
-  color: var(--signal);
+  background: var(--surface);
+  color: var(--ink);
   font-weight: 600;
+  box-shadow: inset 0 -2px 0 var(--signal);
 }
 
 .auth-form {
@@ -107,145 +97,43 @@ dialog.admin-confirm .auth-footnote {
 }
 
 .workspace-thread {
-  padding-block: clamp(22px, 5vh, 48px) 18px;
+  padding-block: 32px 18px;
 }
 
 .workspace-welcome {
-  position: relative;
-  min-height: 100%;
   display: flex;
   flex-direction: column;
+  padding-block: 0 20px;
+}
+
+/* Empty session: centre the welcome and the composer as one group */
+.workspace-shell:has(.workspace-welcome) {
   justify-content: center;
-  padding-block: clamp(28px, 6vh, 64px) 24px;
-  isolation: isolate;
 }
 
-.workspace-welcome-artwork {
-  position: absolute;
-  inset: 12px -12px 12px -12px;
-  z-index: -1;
-  pointer-events: none;
-  overflow: hidden;
-}
-
-.workspace-welcome-grid {
-  position: absolute;
-  inset: 0;
-  background-image:
-    linear-gradient(to right, var(--line) 1px, transparent 1px),
-    linear-gradient(to bottom, var(--line) 1px, transparent 1px);
-  background-size: 36px 36px;
-  opacity: 0.55;
-  mask-image: radial-gradient(ellipse 68% 68% at 72% 36%, black 15%, transparent 72%);
-  -webkit-mask-image: radial-gradient(ellipse 68% 68% at 72% 36%, black 15%, transparent 72%);
-}
-
-.artwork-cross {
-  position: absolute;
-  font-family: var(--font-mono);
-  font-size: 13px;
-  line-height: 1;
-  color: var(--line-strong);
-  user-select: none;
-}
-
-.artwork-cross-tl {
-  top: 12px;
-  left: 16px;
-}
-
-.artwork-cross-br {
-  bottom: 12px;
-  right: 16px;
-}
-
-.artwork-frame {
-  position: absolute;
-  top: 28px;
-  right: 48px;
-  width: 96px;
-  height: 96px;
-  border: 1px solid var(--line-strong);
-  transform: rotate(8deg);
-  opacity: 0.72;
-}
-
-.artwork-signal {
-  position: absolute;
-  top: 44px;
-  right: 68px;
-  width: 60px;
-  height: 60px;
-  background: var(--signal);
-  box-shadow: inset 0 0 0 1px var(--signal-border);
-  clip-path: polygon(0 0, 100% 0, 100% calc(100% - 12px), calc(100% - 12px) 100%, 0 100%);
-  transform: rotate(-5deg);
-  animation:
-    chapter-arrive 520ms var(--ease-out) both,
-    chapter-drift 8s ease-in-out 520ms infinite;
-}
-
-.artwork-ruler {
-  position: absolute;
-  top: 24px;
-  right: 14px;
-  writing-mode: vertical-rl;
-  font-family: var(--font-display);
-  font-size: 10px;
-  font-weight: 500;
-  letter-spacing: 0.16em;
-  color: var(--ink-subtle);
-  opacity: 0.65;
-  user-select: none;
-}
-
-.workspace-body:has(.workspace-welcome) {
-  background: transparent;
+.workspace-shell:has(.workspace-welcome) > .workspace-body {
+  flex: 0 1 auto;
 }
 
 .workspace-welcome-head {
-  padding-bottom: 20px;
-  margin-bottom: 24px;
-  border-bottom: 2px solid var(--ink);
-}
-
-.workspace-welcome-kicker-row {
-  display: flex;
-  align-items: center;
-  justify-content: flex-start;
-  gap: 12px;
-  flex-wrap: wrap;
-  margin-bottom: 10px;
-}
-
-.workspace-welcome-kicker-row .page-kicker {
-  margin-bottom: 0;
-}
-
-.workspace-welcome-tag {
-  font-family: var(--font-mono);
-  font-size: 10.5px;
-  font-weight: 500;
-  letter-spacing: 0.1em;
-  color: var(--ink-subtle);
-  padding: 2px 8px;
-  border: 1px solid var(--border);
-  background: var(--surface);
+  padding-bottom: 16px;
+  margin-bottom: 8px;
+  border-bottom: 1px solid var(--ink);
 }
 
 .workspace-welcome h1 {
-  margin: 0 0 10px;
-  font-size: clamp(32px, 4vw, 48px);
+  margin: 0 0 6px;
+  font-family: var(--font-serif);
+  font-size: 40px;
   font-weight: 700;
   line-height: 1.25;
-  font-feature-settings: 'palt';
-  letter-spacing: -0.03em;
+  letter-spacing: 0;
 }
 
 .workspace-welcome p {
   margin: 0;
-  font-size: 14.5px;
-  line-height: 1.65;
+  font-size: 14px;
+  line-height: 1.7;
   color: var(--ink-secondary);
   max-width: 560px;
 }
@@ -261,8 +149,8 @@ dialog.admin-confirm .auth-footnote {
 
 .workspace-session-title {
   font-size: 15px;
-  font-weight: 650;
-  color: var(--ink-on-dark);
+  font-weight: 600;
+  color: var(--ink);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -278,12 +166,12 @@ dialog.admin-confirm .auth-footnote {
 }
 
 .workspace-header-actions .icon-button {
-  color: var(--ink-on-dark-muted);
+  color: var(--ink-muted);
 }
 
 .workspace-header-actions .icon-button:hover:not(:disabled) {
-  background: var(--surface-deep-2);
-  color: var(--ink-on-dark);
+  background: var(--surface-hover);
+  color: var(--ink);
 }
 
 /* Sidebar sessions */
@@ -341,9 +229,8 @@ dialog.admin-confirm .auth-footnote {
 }
 
 .sidebar-sessions-list .chat-session-row[data-selected] {
-  border-left: 3px solid var(--ink);
+  border-left: 2px solid var(--signal);
   background: var(--surface);
-  box-shadow: var(--shadow-sm);
   font-weight: 600;
 }
 
@@ -443,7 +330,7 @@ dialog.admin-confirm .auth-footnote {
 
 .chat-directory-header h1 {
   margin: 0;
-  font-size: clamp(24px, 3vw, 32px);
+  font-size: 28px;
   line-height: 1.25;
   font-weight: 700;
   letter-spacing: -0.025em;
@@ -560,7 +447,7 @@ dialog.admin-confirm .auth-footnote {
 
 .chat-directory-time {
   flex-shrink: 0;
-  font-size: 12.5px;
+  font-size: 13px;
   color: var(--ink-muted);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
@@ -605,13 +492,11 @@ dialog.admin-confirm .auth-footnote {
   align-self: flex-end;
   max-width: min(680px, 86%);
   margin: 0;
-  padding: 13px 18px;
-  border: 1px solid var(--border);
-  border-right: 3px solid var(--ink);
+  padding: 12px 16px;
   border-radius: var(--radius);
   background: var(--surface-muted);
   color: var(--ink);
-  font-size: 14.5px;
+  font-size: 15px;
   line-height: 1.65;
   white-space: pre-wrap;
   word-break: break-word;
@@ -648,7 +533,6 @@ dialog.admin-confirm .auth-footnote {
   color: var(--warn-ink);
   background: var(--warn-bg);
   border: 1px solid var(--warn-border);
-  border-left: 3px solid var(--ink);
   border-radius: var(--radius);
   padding: 9px 14px;
   align-self: flex-start;
@@ -660,7 +544,6 @@ dialog.admin-confirm .auth-footnote {
   margin: 0;
   padding: 10px 14px;
   border: 1px solid var(--border);
-  border-left: 3px solid var(--ink);
   border-radius: var(--radius);
   background: var(--surface-subtle);
   display: flex;
@@ -674,7 +557,7 @@ dialog.admin-confirm .auth-footnote {
   flex-wrap: wrap;
   align-items: baseline;
   gap: 5px 10px;
-  font-size: 12.5px;
+  font-size: 13px;
   color: var(--ink-secondary);
 }
 
@@ -710,7 +593,7 @@ dialog.admin-confirm .auth-footnote {
 }
 
 .chat-step-state {
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 500;
   padding: 1px 6px;
   border: 1px solid var(--border);
@@ -777,14 +660,15 @@ dialog.admin-confirm .auth-footnote {
   width: 22px;
   height: 22px;
   border-radius: var(--radius);
-  background: var(--surface-deep);
-  color: var(--signal);
+  border: 0;
+  background: var(--ink);
+  color: var(--surface);
   display: inline-flex;
   align-items: center;
   justify-content: center;
   font-family: var(--font-display);
   font-size: 12px;
-  font-weight: 760;
+  font-weight: 700;
 }
 
 .chat-answer-head h3 {
@@ -795,9 +679,10 @@ dialog.admin-confirm .auth-footnote {
 }
 
 .chat-answer-body {
+  max-width: 42em;
   overflow-x: auto;
-  font-size: 14.5px;
-  line-height: 1.8;
+  font-size: 15px;
+  line-height: 1.85;
   color: var(--ink);
 }
 
@@ -842,9 +727,10 @@ dialog.admin-confirm .auth-footnote {
 .chat-answer-body blockquote {
   margin: 12px 0;
   padding: 10px 14px;
-  border-left: 3px solid var(--accent);
-  border-radius: 0 var(--radius) var(--radius) 0;
-  background: var(--surface-subtle);
+  border-left: 2px solid var(--border-strong);
+  border-radius: 0;
+  background: transparent;
+  font-family: var(--font-serif);
   color: var(--ink-secondary);
 }
 
@@ -873,9 +759,9 @@ dialog.admin-confirm .auth-footnote {
 .chat-answer-body table {
   width: 100%;
   border-collapse: collapse;
-  border-top: 2px solid var(--ink);
+  border-top: 1px solid var(--ink);
   margin: 14px 0;
-  font-size: 13.5px;
+  font-size: 14px;
   font-variant-numeric: tabular-nums;
 }
 
@@ -910,17 +796,19 @@ dialog.admin-confirm .auth-footnote {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 24px;
-  height: 20px;
-  padding: 0 5px;
+  min-width: 22px;
+  height: 18px;
+  padding: 0 4px;
   margin: 0 2px;
-  border: 1px solid var(--active-border);
-  border-radius: var(--radius);
-  background: var(--active-bg);
-  color: var(--accent);
-  font-family: var(--font-mono);
-  font-size: 11px;
+  border: 0;
+  border-bottom: 1px solid var(--ink);
+  border-radius: 0;
+  background: var(--highlight);
+  color: var(--ink);
+  font-family: var(--font-numeric);
+  font-size: 12px;
   font-weight: 600;
+  font-variant-numeric: tabular-nums;
   line-height: 1;
   vertical-align: 1px;
   transition:
@@ -931,9 +819,8 @@ dialog.admin-confirm .auth-footnote {
 
 .chat-citation:hover,
 .chat-citation[aria-expanded='true'] {
-  background: var(--signal);
-  color: var(--signal-ink);
-  border-color: var(--ink);
+  background: var(--highlight-strong);
+  color: var(--ink);
 }
 
 /* Streaming caret */
@@ -952,24 +839,12 @@ dialog.admin-confirm .auth-footnote {
 .chat-source {
   position: sticky;
   top: 16px;
-  padding: 20px 20px 18px;
-  border: 1px solid var(--border-strong);
-  border-top: 3px solid var(--ink);
+  padding: 20px 22px 18px;
+  border: 1px solid var(--border);
   background: var(--surface);
-  box-shadow: var(--shadow-md);
   display: flex;
   flex-direction: column;
   gap: 10px;
-}
-
-.chat-source::before {
-  content: '';
-  position: absolute;
-  top: -3px;
-  left: 0;
-  width: 48px;
-  height: 4px;
-  background: var(--signal);
 }
 
 .chat-source-header {
@@ -983,16 +858,16 @@ dialog.admin-confirm .auth-footnote {
 
 .chat-source-header h3 {
   margin: 0;
-  font-size: 13px;
+  font-size: 12px;
   font-weight: 600;
-  color: var(--accent);
-  font-family: var(--font-mono);
+  color: var(--ink-muted);
+  font-family: var(--font-numeric);
 }
 
 .chat-source h4 {
   margin: 0;
-  font-family: var(--font-sans);
-  font-size: 16px;
+  font-family: var(--font-serif);
+  font-size: 20px;
   font-weight: 700;
   line-height: 1.4;
   color: var(--ink);
@@ -1000,19 +875,19 @@ dialog.admin-confirm .auth-footnote {
 
 .chat-source-meta {
   margin: 0;
-  font-size: 12.5px;
+  font-size: 13px;
   color: var(--ink-muted);
 }
 
 .chat-source blockquote {
   margin: 4px 0;
-  padding: 14px 16px;
-  border-radius: var(--radius);
-  border: 1px solid var(--border-subtle);
-  border-left: 3px solid var(--ink);
-  background: var(--surface-subtle);
-  font-size: 13.5px;
-  line-height: 1.8;
+  padding: 2px 0 2px 16px;
+  border: 0;
+  border-left: 2px solid var(--signal);
+  background: transparent;
+  font-family: var(--font-serif);
+  font-size: 15px;
+  line-height: 1.9;
   color: var(--ink);
   white-space: pre-wrap;
   max-height: 360px;
@@ -1023,9 +898,11 @@ dialog.admin-confirm .auth-footnote {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 500;
-  color: var(--accent);
+  color: var(--ink);
+  text-decoration: underline;
+  text-underline-offset: 3px;
   align-self: flex-start;
 }
 
@@ -1041,9 +918,7 @@ dialog.admin-confirm .auth-footnote {
 
 .composer {
   border: 1px solid var(--border-strong);
-  border-top: 2px solid var(--ink);
   background: var(--surface);
-  box-shadow: var(--shadow-md);
   overflow: hidden;
   transition:
     border-color var(--t-fast),
@@ -1052,10 +927,6 @@ dialog.admin-confirm .auth-footnote {
 
 .composer:focus-within {
   border-color: var(--ink);
-  border-top-color: var(--signal);
-  box-shadow:
-    var(--shadow-md),
-    0 0 0 2px var(--accent-ring);
 }
 
 .composer-top {
@@ -1067,14 +938,14 @@ dialog.admin-confirm .auth-footnote {
 }
 
 .composer-top label {
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 600;
   color: var(--ink-muted);
 }
 
 .composer-top span {
   font-family: var(--font-mono);
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--ink-subtle);
 }
 
@@ -1086,7 +957,7 @@ dialog.admin-confirm .auth-footnote {
   padding: 10px 18px 12px;
   border: 0;
   background: transparent;
-  font-size: 14.5px;
+  font-size: 15px;
   line-height: 1.65;
   color: var(--ink);
   resize: none;
@@ -1119,7 +990,7 @@ dialog.admin-confirm .auth-footnote {
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
-  font-size: 12.5px;
+  font-size: 13px;
   color: var(--ink-muted);
 }
 
@@ -1143,7 +1014,7 @@ dialog.admin-confirm .auth-footnote {
 }
 
 .composer-scope label {
-  font-size: 12.5px;
+  font-size: 13px;
   color: var(--ink-muted);
 }
 
@@ -1174,53 +1045,27 @@ dialog.admin-confirm .auth-footnote {
   font-family: var(--font-mono);
 }
 
-/* Suggested Prompts */
+/* Suggested Prompts — plain text rows */
 .starter-list {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 14px;
+  column-gap: 24px;
 }
 
 .starter-card {
-  position: relative;
   display: flex;
   align-items: center;
-  gap: 14px;
-  min-height: 82px;
-  padding: 16px 18px;
-  border: 1px solid var(--border);
-  border-left: 3px solid var(--ink);
-  background: var(--surface);
+  gap: 12px;
+  padding: 12px 0;
+  border: 0;
+  border-bottom: 1px solid var(--border);
+  background: transparent;
   text-align: left;
 }
 
 .starter-card:hover:not(:disabled) {
-  background: var(--surface);
-  border-left-color: var(--signal);
-}
-
-.starter-index {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 38px;
-  height: 38px;
-  border: 1px solid var(--border);
-  background: var(--surface-subtle);
-  color: var(--ink-secondary);
-  font: 700 17px / 1 var(--font-display);
-  font-variant-numeric: tabular-nums;
-  flex-shrink: 0;
-  transition:
-    background var(--t-fast),
-    border-color var(--t-fast),
-    color var(--t-fast);
-}
-
-.starter-card:hover:not(:disabled) .starter-index {
-  background: var(--surface-deep);
-  border-color: var(--surface-deep);
-  color: var(--signal);
+  background: transparent;
+  border-bottom-color: var(--ink);
 }
 
 .starter-copy {
@@ -1230,29 +1075,25 @@ dialog.admin-confirm .auth-footnote {
 
 .starter-copy strong {
   display: block;
-  font-size: 14.5px;
-  font-weight: 700;
+  font-size: 14px;
+  font-weight: 600;
   color: var(--ink);
-  margin-bottom: 3px;
+  margin-bottom: 2px;
 }
 
 .starter-copy small {
   display: block;
-  font-size: 12.5px;
+  font-size: 13px;
   color: var(--ink-muted);
   line-height: 1.5;
 }
 
 .starter-arrow {
   color: var(--ink-subtle);
-  transition:
-    color var(--t-fast),
-    transform var(--t-fast);
 }
 
 .starter-card:hover:not(:disabled) .starter-arrow {
   color: var(--ink);
-  transform: translate(2px, -2px);
 }
 
 /* ==========================================================================
@@ -1292,7 +1133,7 @@ dialog.admin-confirm .auth-footnote {
 }
 
 .search-summary small {
-  font-size: 12.5px;
+  font-size: 13px;
   color: var(--ink-muted);
 }
 
@@ -1352,7 +1193,7 @@ dialog.admin-confirm .auth-footnote {
 .search-result-title h3 {
   margin: 0 0 3px;
   font-family: var(--font-sans);
-  font-size: 16.5px;
+  font-size: 16px;
   font-weight: 700;
   line-height: 1.35;
   color: var(--ink);
@@ -1360,7 +1201,7 @@ dialog.admin-confirm .auth-footnote {
 
 .search-result-title p {
   margin: 0;
-  font-size: 12.5px;
+  font-size: 13px;
   color: var(--accent);
   font-weight: 500;
 }
@@ -1399,7 +1240,7 @@ dialog.admin-confirm .auth-footnote {
   margin: 0;
   padding-top: 10px;
   border-top: 1px solid var(--border-subtle);
-  font-size: 12.5px;
+  font-size: 13px;
 }
 
 .search-citation > div {
@@ -1431,7 +1272,7 @@ dialog.admin-confirm .auth-footnote {
 
 .search-channels {
   font-family: var(--font-mono);
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--ink-subtle);
 }
 
@@ -1448,7 +1289,6 @@ dialog.admin-confirm .auth-footnote {
 .profile-section {
   padding: 24px 26px;
   border: 1px solid var(--border);
-  border-top: 3px solid var(--ink);
   border-radius: var(--radius);
   background: var(--surface);
 }
@@ -1508,7 +1348,7 @@ dialog.admin-confirm .auth-footnote {
   align-items: center;
   gap: 8px;
   font-family: var(--font-mono);
-  font-size: 12.5px !important;
+  font-size: 13px !important;
   color: var(--ink-secondary) !important;
 }
 
@@ -1519,7 +1359,7 @@ dialog.admin-confirm .auth-footnote {
   margin: 16px 0 0;
   padding-top: 14px;
   border-top: 1px solid var(--border-subtle);
-  font-size: 12.5px;
+  font-size: 13px;
   color: var(--ink-muted);
 }
 
@@ -1527,27 +1367,16 @@ dialog.admin-confirm .auth-footnote {
 .session-panel {
   position: relative;
   padding: 26px;
+  border: 1px solid var(--border-strong);
   border-radius: var(--radius);
-  background:
-    repeating-linear-gradient(135deg, transparent 0 11px, rgb(255 255 255 / 2.8%) 11px 12px),
-    var(--surface-deep);
-  color: var(--ink-on-dark);
-  box-shadow: var(--shadow-md);
-  clip-path: polygon(0 0, 100% 0, 100% calc(100% - 14px), calc(100% - 14px) 100%, 0 100%);
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: var(--shadow-sm);
   display: flex;
   flex-direction: column;
   gap: 16px;
 }
 
-.session-panel::before {
-  content: '';
-  position: absolute;
-  top: 0;
-  left: 0;
-  width: 56px;
-  height: 4px;
-  background: var(--signal);
-}
 
 .session-badge {
   display: inline-flex;
@@ -1556,31 +1385,32 @@ dialog.admin-confirm .auth-footnote {
   align-self: flex-start;
   padding: 4px 10px;
   border-radius: var(--radius);
-  border: 1px solid var(--border-dark);
-  color: var(--signal);
-  font-size: 11.5px;
-  font-weight: 500;
+  border: 1px solid var(--border-strong);
+  background: var(--surface-subtle);
+  color: var(--ink-secondary);
+  font-size: 12px;
+  font-weight: 600;
 }
 
 .session-panel h2 {
   font-family: var(--font-sans);
-  font-size: 21px;
+  font-size: 20px;
   margin: 0;
-  color: #ffffff;
+  color: var(--ink);
 }
 
 .session-panel > p {
   margin: 0;
   font-size: 13px;
   line-height: 1.65;
-  color: var(--ink-on-dark-muted);
+  color: var(--ink-muted);
 }
 
 .session-panel dl {
   margin: 0;
   padding: 14px 0;
-  border-top: 1px solid var(--border-dark);
-  border-bottom: 1px solid var(--border-dark);
+  border-top: 1px solid var(--border-subtle);
+  border-bottom: 1px solid var(--border-subtle);
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -1595,14 +1425,14 @@ dialog.admin-confirm .auth-footnote {
 }
 
 .session-panel dt {
-  color: var(--ink-on-dark-subtle);
+  color: var(--ink-subtle);
 }
 
 .session-panel dd {
   margin: 0;
-  color: var(--ink-on-dark);
+  color: var(--ink);
   font-family: var(--font-mono);
-  font-size: 12.5px;
+  font-size: 13px;
   display: inline-flex;
   align-items: center;
   gap: 5px;
@@ -1611,14 +1441,14 @@ dialog.admin-confirm .auth-footnote {
 .session-logout-btn {
   width: 100%;
   min-height: 40px;
-  background: rgba(255, 255, 255, 0.12);
-  border-color: rgba(255, 255, 255, 0.22);
-  color: #ffffff;
+  background: var(--surface-subtle);
+  border-color: var(--border-strong);
+  color: var(--ink);
 }
 
 .session-logout-btn:hover:not(:disabled) {
-  background: rgba(255, 255, 255, 0.2);
-  border-color: rgba(255, 255, 255, 0.35);
+  background: var(--surface-hover);
+  border-color: var(--border-hover);
 }
 
 .account-side-stack {
@@ -1631,7 +1461,6 @@ dialog.admin-confirm .auth-footnote {
   margin-top: 0;
   padding: 16px 18px;
   border: 1px solid var(--border);
-  border-left: 3px solid var(--border-strong);
   border-radius: var(--radius);
   background: var(--surface);
   box-shadow: var(--shadow-sm);
@@ -1647,14 +1476,14 @@ dialog.admin-confirm .auth-footnote {
 
 .account-footnote h3 {
   margin: 0 0 2px;
-  font-size: 13.5px;
+  font-size: 14px;
   font-weight: 600;
   color: var(--ink);
 }
 
 .account-footnote p {
   margin: 0;
-  font-size: 12.5px;
+  font-size: 13px;
   color: var(--ink-muted);
 }
 
@@ -1696,7 +1525,7 @@ dialog.admin-confirm .auth-footnote {
 
 .admin-filters .input-wrap input {
   height: 38px;
-  font-size: 13.5px;
+  font-size: 14px;
 }
 
 .admin-filter-actions {
@@ -1708,7 +1537,6 @@ dialog.admin-confirm .auth-footnote {
 
 .admin-list {
   border: 1px solid var(--border);
-  border-top: 3px solid var(--ink);
   background: var(--surface);
   overflow: hidden;
   margin-top: 16px;
@@ -1726,7 +1554,7 @@ dialog.admin-confirm .auth-footnote {
 
 .admin-section-heading h2 {
   margin: 0;
-  font-size: 14.5px;
+  font-size: 15px;
   font-weight: 600;
   display: inline-flex;
   align-items: center;
@@ -1738,7 +1566,6 @@ dialog.admin-confirm .auth-footnote {
   margin-top: 20px;
   padding: 22px 24px;
   border: 1px solid var(--border);
-  border-top: 3px solid var(--ink);
   border-radius: var(--radius);
   background: var(--surface);
 }
@@ -1771,7 +1598,7 @@ dialog.admin-confirm .auth-footnote {
 
 .admin-detail-id {
   font-family: var(--font-mono);
-  font-size: 12.5px !important;
+  font-size: 13px !important;
 }
 
 .admin-retry {
@@ -1808,7 +1635,7 @@ dialog.admin-confirm .auth-footnote {
 
 .version-card-head h3 {
   margin: 0 0 3px;
-  font-size: 15.5px;
+  font-size: 16px;
   font-weight: 600;
 }
 
@@ -1821,7 +1648,7 @@ dialog.admin-confirm .auth-footnote {
 }
 
 .version-card-head small {
-  font-size: 12.5px;
+  font-size: 13px;
   color: var(--ink-muted);
   font-family: var(--font-mono);
 }
@@ -1847,7 +1674,7 @@ dialog.admin-confirm .auth-footnote {
 
 .version-facts dt,
 .review-facts dt {
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--ink-subtle);
   margin-bottom: 2px;
 }
@@ -1867,7 +1694,7 @@ dialog.admin-confirm .auth-footnote {
   align-items: center;
   flex-wrap: wrap;
   gap: 10px;
-  font-size: 12.5px;
+  font-size: 13px;
 }
 
 .job-progress {
@@ -1876,7 +1703,7 @@ dialog.admin-confirm .auth-footnote {
   flex-wrap: wrap;
   min-width: 0;
   gap: 8px;
-  font-size: 12.5px;
+  font-size: 13px;
   font-variant-numeric: tabular-nums;
   color: var(--ink-muted);
 }
@@ -2130,7 +1957,6 @@ dialog.admin-confirm .auth-footnote {
 .ingest-section {
   padding: 22px 24px;
   border: 1px solid var(--border);
-  border-top: 3px solid var(--ink);
   border-radius: var(--radius);
   background: var(--surface);
   display: flex;
@@ -2140,7 +1966,7 @@ dialog.admin-confirm .auth-footnote {
 
 .ingest-section h2 {
   margin: 0;
-  font-size: 15.5px;
+  font-size: 16px;
   font-weight: 600;
   display: flex;
   align-items: center;
@@ -2196,12 +2022,12 @@ dialog.admin-confirm .auth-footnote {
 }
 
 .drop-zone strong {
-  font-size: 14.5px;
+  font-size: 15px;
   color: var(--ink);
 }
 
 .drop-zone small {
-  font-size: 12.5px;
+  font-size: 13px;
   color: var(--ink-muted);
 }
 
@@ -2224,7 +2050,7 @@ dialog.admin-confirm .auth-footnote {
   border-radius: var(--radius);
   background: var(--surface-subtle);
   border: 1px solid var(--border-subtle);
-  font-size: 13.5px;
+  font-size: 14px;
 }
 
 .ingest-target strong {
@@ -2290,7 +2116,7 @@ dialog.admin-confirm .auth-footnote {
   align-items: center;
   justify-content: center;
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: 12px;
   flex-shrink: 0;
 }
 
@@ -2357,7 +2183,6 @@ dialog.admin-confirm .auth-footnote {
   padding: 12px 14px;
   margin-bottom: 12px;
   border: 1px solid var(--warn-border);
-  border-left: 3px solid var(--ink);
   border-radius: var(--radius);
   background: var(--warn-bg);
   color: var(--warn-ink);
@@ -2367,7 +2192,6 @@ dialog.admin-confirm .auth-footnote {
 .review-card {
   margin: 16px 0 20px;
   border: 1px solid var(--border);
-  border-top: 3px solid var(--ink);
   border-radius: var(--radius);
   background: var(--surface);
   overflow: hidden;
@@ -2431,7 +2255,7 @@ dialog.admin-confirm .auth-footnote {
 
 .chunk-card p {
   margin: 0;
-  font-size: 13.5px;
+  font-size: 14px;
   line-height: 1.75;
   color: var(--ink);
   white-space: pre-wrap;
@@ -2564,12 +2388,6 @@ dialog.admin-confirm .auth-footnote {
     grid-template-columns: minmax(0, 1fr);
   }
 
-  .artwork-frame,
-  .artwork-signal,
-  .artwork-ruler {
-    display: none;
-  }
-
   .search-composer .composer-bottom {
     flex-direction: column;
     align-items: stretch;
@@ -2596,7 +2414,6 @@ dialog.admin-confirm .auth-footnote {
   grid-template-columns: 268px minmax(0, 1fr);
   gap: 0;
   border: 1px solid var(--border);
-  border-top: 3px solid var(--ink);
   background: var(--surface);
   min-height: 540px;
 }
@@ -2694,7 +2511,7 @@ dialog.admin-confirm .auth-footnote {
   justify-content: space-between;
   gap: 8px;
   padding: 4px 4px 4px 10px;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
   letter-spacing: 0.1em;
   text-transform: uppercase;
@@ -2825,7 +2642,7 @@ dialog.admin-confirm .auth-footnote {
 .fav-tree-count {
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
-  font-size: 11px;
+  font-size: 12px;
   color: var(--ink-subtle);
   flex-shrink: 0;
 }
@@ -2875,7 +2692,7 @@ dialog.admin-confirm .auth-footnote {
 
 .fav-toolbar-title h2 {
   margin: 0;
-  font-size: 18px;
+  font-size: 20px;
   font-weight: 700;
   line-height: 1.25;
   color: var(--ink);
@@ -2884,7 +2701,7 @@ dialog.admin-confirm .auth-footnote {
 .fav-summary-count {
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
-  font-size: 11.5px;
+  font-size: 12px;
   padding: 2px 7px;
   border: 1px solid var(--border);
   background: var(--surface-subtle);
@@ -2939,7 +2756,7 @@ dialog.admin-confirm .auth-footnote {
   display: inline-flex;
   align-items: center;
   gap: 7px;
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 500;
   color: var(--ink-secondary);
   cursor: pointer;
@@ -2954,7 +2771,6 @@ dialog.admin-confirm .auth-footnote {
   flex-wrap: wrap;
   padding: 10px 14px;
   border: 1px solid var(--active-border);
-  border-left: 3px solid var(--ink);
   background: var(--notice-bg);
 }
 
@@ -3056,9 +2872,9 @@ dialog.admin-confirm .auth-footnote {
 }
 
 .fav-row-icon-folder {
-  background: var(--surface-deep);
-  border-color: var(--surface-deep);
-  color: var(--signal);
+  background: var(--surface-muted);
+  border-color: var(--border-strong);
+  color: var(--ink);
 }
 
 .fav-row-icon-qa {
@@ -3099,7 +2915,7 @@ dialog.admin-confirm .auth-footnote {
   border: 1px solid var(--border);
   background: var(--surface-muted);
   color: var(--ink-muted);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 500;
   line-height: 1.4;
   white-space: nowrap;
@@ -3114,7 +2930,7 @@ dialog.admin-confirm .auth-footnote {
   border: 1px solid var(--active-border);
   background: var(--active-bg);
   color: var(--active-ink);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 500;
   line-height: 1.4;
   white-space: nowrap;
@@ -3154,7 +2970,7 @@ dialog.admin-confirm .auth-footnote {
   margin-left: auto;
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--ink-subtle);
   white-space: nowrap;
   flex-shrink: 0;
@@ -3314,13 +3130,13 @@ dialog.admin-confirm .auth-footnote {
   align-items: center;
   flex-wrap: wrap;
   gap: 8px;
-  font-size: 12.5px;
+  font-size: 13px;
   color: var(--ink-muted);
 }
 
 .fav-preview-label {
   display: inline-block;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
   letter-spacing: 0.08em;
   text-transform: uppercase;
@@ -3332,10 +3148,11 @@ dialog.admin-confirm .auth-footnote {
   margin: 0;
   padding: 14px 16px;
   border: 1px solid var(--border);
-  border-left: 3px solid var(--ink);
+  border-left: 2px solid var(--border-strong);
+  font-family: var(--font-serif);
   background: var(--surface-subtle);
   white-space: pre-wrap;
-  font-size: 13.5px;
+  font-size: 14px;
   line-height: 1.75;
   max-height: 320px;
   overflow: auto;
@@ -3353,7 +3170,7 @@ dialog.admin-confirm .auth-footnote {
 .fav-preview-question p,
 .fav-preview-note p {
   margin: 0;
-  font-size: 13.5px;
+  font-size: 14px;
   line-height: 1.6;
 }
 
@@ -3380,7 +3197,7 @@ dialog.admin-confirm .auth-footnote {
   align-items: center;
   flex-wrap: wrap;
   gap: 8px;
-  font-size: 12.5px;
+  font-size: 13px;
   padding: 6px 10px;
   border: 1px solid var(--border);
   background: var(--surface);
@@ -3389,7 +3206,7 @@ dialog.admin-confirm .auth-footnote {
 .fav-preview-time {
   margin: 0;
   font-family: var(--font-mono);
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--ink-subtle);
   font-variant-numeric: tabular-nums;
 }
@@ -3416,9 +3233,10 @@ dialog.admin-confirm .auth-footnote {
 }
 
 .fav-action-btn.saved {
-  border-color: var(--ink);
-  background: var(--surface-deep);
-  color: var(--signal);
+  border-color: var(--border-hover);
+  border-left: 2px solid var(--signal);
+  background: var(--surface-muted);
+  color: var(--ink);
 }
 
 .chat-answer-head {
@@ -3531,7 +3349,7 @@ dialog.admin-confirm .auth-footnote {
 .lib-total-badge {
   font-family: var(--font-display);
   font-variant-numeric: tabular-nums;
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 600;
   padding: 6px 12px;
   border: 1px solid var(--border-strong);
@@ -3571,7 +3389,7 @@ dialog.admin-confirm .auth-footnote {
   padding: 6px 12px;
   border: 0;
   background: transparent;
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 500;
   color: var(--ink-muted);
   transition:
@@ -3585,9 +3403,10 @@ dialog.admin-confirm .auth-footnote {
 }
 
 .lib-view-tab.active {
-  background: var(--surface-deep);
-  color: var(--signal);
+  background: var(--surface);
+  color: var(--ink);
   font-weight: 600;
+  box-shadow: inset 0 -2px 0 var(--signal);
 }
 
 .lib-manage-statuses {
@@ -3604,7 +3423,6 @@ dialog.admin-confirm .auth-footnote {
   gap: 12px;
   padding: 16px 18px;
   border: 1px solid var(--border);
-  border-top: 3px solid var(--ink);
   background: var(--surface);
   margin-bottom: 18px;
 }
@@ -3613,11 +3431,30 @@ dialog.admin-confirm .auth-footnote {
   display: flex;
   align-items: center;
   gap: 10px;
-  flex-wrap: wrap;
 }
 
 .lib-search-input {
   flex: 1 1 260px;
+}
+
+.lib-search-row > .ui-select {
+  flex: 0 0 168px;
+  width: 168px;
+}
+
+.lib-toggle {
+  white-space: nowrap;
+}
+
+@media (max-width: 680px) {
+  .lib-search-row {
+    flex-wrap: wrap;
+  }
+
+  .lib-search-row > .ui-select {
+    flex: 1 1 100%;
+    width: 100%;
+  }
 }
 
 .lib-toggle {
@@ -3640,17 +3477,21 @@ dialog.admin-confirm .auth-footnote {
 .lib-facet-row {
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  scrollbar-width: thin;
   gap: 6px;
   padding-top: 10px;
   border-top: 1px solid var(--border-subtle);
 }
 
 .lib-facet-label {
+  flex-shrink: 0;
+  white-space: nowrap;
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 600;
   letter-spacing: 0.06em;
   color: var(--ink-subtle);
@@ -3660,12 +3501,14 @@ dialog.admin-confirm .auth-footnote {
 .lib-chip {
   display: inline-flex;
   align-items: center;
+  flex-shrink: 0;
   gap: 5px;
   padding: 4px 10px;
   border: 1px solid var(--border);
   background: var(--surface-subtle);
   color: var(--ink-secondary);
   font-size: 12px;
+  white-space: nowrap;
   transition:
     border-color var(--t-fast),
     background var(--t-fast),
@@ -3675,7 +3518,7 @@ dialog.admin-confirm .auth-footnote {
 .lib-chip small {
   font-family: var(--font-display);
   font-variant-numeric: tabular-nums;
-  font-size: 11px;
+  font-size: 12px;
   color: var(--ink-subtle);
 }
 
@@ -3685,14 +3528,14 @@ dialog.admin-confirm .auth-footnote {
 }
 
 .lib-chip.active {
-  border-color: var(--ink);
-  background: var(--surface-deep);
-  color: var(--signal);
+  border-color: var(--border-hover);
+  background: var(--surface-muted);
+  color: var(--ink);
   font-weight: 600;
 }
 
 .lib-chip.active small {
-  color: var(--ink-on-dark-muted);
+  color: var(--ink-muted);
 }
 
 .lib-cards {
@@ -3727,7 +3570,8 @@ dialog.admin-confirm .auth-footnote {
 
 .lib-card-title h2 {
   margin: 0 0 5px;
-  font-size: 16px;
+  font-family: var(--font-serif);
+  font-size: 20px;
   font-weight: 700;
   line-height: 1.35;
 }
@@ -3737,17 +3581,17 @@ dialog.admin-confirm .auth-footnote {
   align-items: center;
   flex-wrap: wrap;
   gap: 8px;
-  font-size: 12.5px;
+  font-size: 13px;
   color: var(--ink-muted);
 }
 
 .lib-cat-pill {
   display: inline-block;
   padding: 1px 7px;
-  border: 1px solid var(--ink);
-  background: var(--surface-deep);
-  color: var(--ink-on-dark);
-  font-size: 11px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface-muted);
+  color: var(--ink-secondary);
+  font-size: 12px;
   font-weight: 600;
 }
 
@@ -3770,7 +3614,7 @@ dialog.admin-confirm .auth-footnote {
   border: 1px solid var(--border);
   background: var(--surface-subtle);
   color: var(--ink-muted);
-  font-size: 11.5px;
+  font-size: 12px;
 }
 
 button.lib-tag-pill:hover,
@@ -3855,7 +3699,7 @@ button.lib-tag-pill.active {
 }
 
 .lib-clause-head strong {
-  font-size: 13.5px;
+  font-size: 14px;
   margin-right: 8px;
 }
 
@@ -3866,7 +3710,7 @@ button.lib-tag-pill.active {
 
 .lib-clause-content {
   margin: 0;
-  font-size: 13.5px;
+  font-size: 14px;
   line-height: 1.7;
   white-space: pre-wrap;
   color: var(--ink-secondary);
@@ -3880,7 +3724,6 @@ button.lib-tag-pill.active {
   padding: 10px 14px;
   margin-bottom: 14px;
   border: 1px solid var(--border-strong);
-  border-left: 3px solid var(--ink);
   background: var(--notice-bg);
   font-size: 13px;
 }
@@ -3903,7 +3746,7 @@ button.lib-tag-pill.active {
   border: 1px solid var(--border-strong);
   font-family: var(--font-display);
   font-variant-numeric: tabular-nums;
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 600;
   cursor: pointer;
 }
@@ -3930,9 +3773,8 @@ button.lib-tag-pill.active {
   margin: 0 0 12px;
   padding: 10px 12px;
   border: 1px solid var(--border);
-  border-left: 3px solid var(--ink);
   background: var(--surface-subtle);
-  font-size: 12.5px;
+  font-size: 13px;
 }
 
 .confidence-details strong {
@@ -3949,4 +3791,8 @@ button.lib-tag-pill.active {
   display: flex;
   flex-direction: column;
   gap: 3px;
+}
+
+.lib-facet-row > * {
+  flex-shrink: 0;
 }

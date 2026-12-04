@@ -919,3 +919,58 @@ def test_failed_indexing_can_be_retried(api):
     assert api.client.get(url).json()["status"] == "indexing"
     api.run_worker()
     assert api.client.get(url).json()["status"] == "ready"
+
+
+def test_delete_document_removes_published_archived_and_draft_versions(api):
+    # 创建两个版本：先发布 v1，再发布 v2（v1 自动归档），再追加一个草稿 v3
+    first = ready_version(api, title="测试删除制度")
+    document_id = first["document_id"]
+    assert api.client.post(f"{API}/versions/{first['version_id']}/publish").status_code == 200
+
+    second = ready_version(
+        api,
+        document_id=document_id,
+        title=None,
+        content=REGULATION + b"\n",
+    )
+    assert api.client.post(f"{API}/versions/{second['version_id']}/publish").status_code == 200
+
+    third = imported(
+        api,
+        document_id=document_id,
+        title=None,
+        content=REGULATION + b"\n\n",
+    )
+    api.run_worker()
+    assert api.client.get(f"{API}/versions/{third['version_id']}").json()["status"] == "ready"
+
+    # 删除整份制度
+    response = api.client.delete(f"{API}/documents/{document_id}")
+    assert response.status_code == 204
+
+    assert api.client.get(f"{API}/documents/{document_id}").status_code == 404
+    assert api.storage.objects == {}
+    assert api.vectors.records == {}
+    with api.db() as session:
+        assert session.scalars(select(Document)).all() == []
+        assert session.scalars(select(DocumentVersion)).all() == []
+        assert session.scalars(select(DocumentChunk)).all() == []
+        assert session.scalars(select(ImportJob)).all() == []
+
+
+def test_delete_document_rejects_active_job_and_handles_empty_or_missing(api):
+    assert api.client.delete(f"{API}/documents/{uuid4()}").status_code == 404
+
+    job = imported(api, title="处理中制度")
+    document_id = job["document_id"]
+    # 解析任务仍在 queued，禁止删除制度
+    conflict = api.client.delete(f"{API}/documents/{document_id}")
+    assert conflict.status_code == 409
+    assert conflict.json()["code"] == "IMPORT_IN_PROGRESS"
+
+    # 任务完成并删除唯一草稿版本后，空壳制度依然可以删除
+    api.run_worker()
+    assert api.client.delete(f"{API}/versions/{job['version_id']}").status_code == 204
+    assert api.client.get(f"{API}/documents/{document_id}/versions").json() == []
+    assert api.client.delete(f"{API}/documents/{document_id}").status_code == 204
+    assert api.client.get(f"{API}/documents/{document_id}").status_code == 404

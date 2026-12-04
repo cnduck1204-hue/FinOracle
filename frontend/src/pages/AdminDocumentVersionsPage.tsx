@@ -1,10 +1,11 @@
 import { useEffect, useState, type FormEvent } from 'react'
-import { ArrowLeft, Layers, LoaderCircle, Pencil, Plus, RotateCw } from 'lucide-react'
-import { Link, useParams } from 'react-router-dom'
+import { ArrowLeft, Layers, LoaderCircle, Pencil, Plus, RotateCw, Trash2 } from 'lucide-react'
+import { Link, useNavigate, useParams } from 'react-router-dom'
 import { useAuth } from '../auth/AuthProvider'
 import { Field } from '../components/IngestionForms'
 import { Dialog } from '../components/Dialog'
 import {
+  ConfirmDialog,
   JobProgress,
   JobStatusTag,
   LoadFailure,
@@ -19,6 +20,7 @@ import { errorMessage } from '../lib/api'
 import { formatDateTime } from '../lib/dates'
 import {
   PARSE_STATUS_LABELS,
+  deleteDocumentImpact,
   formatBytes,
   isJobActive,
   isVersionBusy,
@@ -104,10 +106,14 @@ function EditDocument({
 
 export function AdminDocumentVersionsPage() {
   const { client } = useAuth()
+  const navigate = useNavigate()
   const { documentId = '' } = useParams()
   const [notice, setNotice] = useState('')
   const [actionError, setActionError] = useState<unknown>(null)
   const [editing, setEditing] = useState(false)
+  const [deleting, setDeleting] = useState(false)
+  const [deleteBusy, setDeleteBusy] = useState(false)
+  const [deleteError, setDeleteError] = useState<unknown>(null)
   const { data, error, loading, reload } = useResource(
     async () => {
       const [document, versions] = await Promise.all([
@@ -127,6 +133,8 @@ export function AdminDocumentVersionsPage() {
   useEffect(() => {
     setNotice('')
     setActionError(null)
+    setDeleting(false)
+    setDeleteError(null)
   }, [documentId])
 
   function changed(message: string) {
@@ -134,6 +142,28 @@ export function AdminDocumentVersionsPage() {
     setActionError(null)
     reload()
   }
+
+  async function confirmDeleteDocument() {
+    if (!data || deleteBusy) return
+    setDeleteBusy(true)
+    setDeleteError(null)
+    try {
+      await client.deleteDocument(data.document.id)
+      navigate('/library?view=manage', { replace: true })
+    } catch (caught) {
+      setDeleteError(caught)
+    } finally {
+      setDeleteBusy(false)
+    }
+  }
+
+  const hasBusyVersion = Boolean(
+    data?.versions.some(
+      (version) =>
+        isVersionBusy(version.status) ||
+        (version.latest_job && isJobActive(version.latest_job.status)),
+    ),
+  )
 
   return (
     <>
@@ -161,6 +191,19 @@ export function AdminDocumentVersionsPage() {
               )}
             </div>
             <div className="heading-actions">
+              <button
+                type="button"
+                className="text-button danger-link"
+                disabled={hasBusyVersion}
+                title={hasBusyVersion ? '存在进行中的处理任务，请等待任务结束后再删除' : undefined}
+                onClick={() => {
+                  setDeleteError(null)
+                  setDeleting(true)
+                }}
+              >
+                <Trash2 size={14} aria-hidden="true" />
+                删除制度
+              </button>
               <button type="button" className="btn" onClick={() => setEditing(true)}>
                 <Pencil size={14} aria-hidden="true" />
                 修改信息
@@ -277,6 +320,21 @@ export function AdminDocumentVersionsPage() {
                 setEditing(false)
                 changed('制度信息已更新。')
               }}
+            />
+          )}
+          {deleting && (
+            <ConfirmDialog
+              title="确认删除整份制度？"
+              target={data.document.title}
+              impact={deleteDocumentImpact({
+                hasPublished: Boolean(data.document.published_version),
+                versionCount: data.versions.length,
+              })}
+              confirmLabel={deleteBusy ? '正在删除…' : '确认删除'}
+              busy={deleteBusy}
+              error={deleteError}
+              onConfirm={() => void confirmDeleteDocument()}
+              onClose={() => setDeleting(false)}
             />
           )}
         </>

@@ -44,7 +44,7 @@ from app.services.document_errors import (
 )
 from app.services.document_library import job_response, media_type_for
 from app.storage import ObjectStorage
-from app.storage.keys import blocks_key, original_key, version_prefix
+from app.storage.keys import blocks_key, document_prefix, original_key, version_prefix
 
 logger = logging.getLogger(__name__)
 
@@ -263,6 +263,69 @@ async def delete_version(
     if pipelines is not None:
         for name in extra_ingests:
             await run_in_threadpool(pipelines.ingest(name).delete_quietly, version_id)
+
+
+async def delete_document(
+    document_id: UUID,
+    session: AsyncSession,
+    storage: ObjectStorage,
+    store: VectorStore,
+    pipelines: PipelineRegistry | None = None,
+) -> None:
+    """删除整份制度及其全部版本（含已发布、已归档与草稿）、切片、任务、对象与向量。
+
+    存在排队或执行中的导入任务时拒绝删除；其他制度指向本制度的引用关系由外键置空，
+    退回“未收录”状态。
+    """
+    keys: list[str] = []
+    version_ids: list[UUID] = []
+    extra_by_version: list[tuple[UUID, list[str]]] = []
+
+    async with session.begin():
+        document = await DocumentRepository(session).get(document_id, for_update=True)
+        if document is None:
+            raise document_not_found()
+        versions = await DocumentVersionRepository(session).list_for_document(
+            document_id, for_update=True
+        )
+        jobs = ImportJobRepository(session)
+        indexes = VersionIndexRepository(session)
+        for version in versions:
+            if await jobs.get_active_for_version(version.id) is not None:
+                raise import_in_progress(
+                    "该制度仍有正在处理的版本任务，请等待任务结束"
+                )
+        for version in versions:
+            version_ids.append(version.id)
+            keys.append(version.object_key)
+            if version.pdf_object_key is not None:
+                keys.append(version.pdf_object_key)
+            keys.append(blocks_key(document_id, version.id))
+            extra = await indexes.list_for_version(version.id)
+            if extra:
+                extra_by_version.append((version.id, [index.ingest for index in extra]))
+        # document_versions.document_id 外键未设置级联删除，先显式删版本再删制度；
+        # 切片、导入任务、附加索引与发出的关系由版本外键级联删除
+        for version in versions:
+            await session.delete(version)
+        if versions:
+            await session.flush()
+        await session.delete(document)
+
+    # 数据库已提交后再清理对象存储与向量；失败仅留孤儿数据，不影响在线查询
+    for key in keys:
+        await run_in_threadpool(_delete_quietly, storage, key)
+    await run_in_threadpool(
+        _delete_prefix_quietly, storage, f"{document_prefix(document_id)}/"
+    )
+    for version_id in version_ids:
+        await run_in_threadpool(delete_vectors_quietly, store, version_id)
+    if pipelines is not None:
+        for version_id, extra_ingests in extra_by_version:
+            for name in extra_ingests:
+                await run_in_threadpool(
+                    pipelines.ingest(name).delete_quietly, version_id
+                )
 
 
 def delete_vectors_quietly(store: VectorStore, version_id: UUID) -> None:

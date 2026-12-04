@@ -3,8 +3,12 @@
 from uuid import UUID
 
 
+def document_prefix(document_id: UUID) -> str:
+    return f"documents/{document_id}"
+
+
 def version_prefix(document_id: UUID, version_id: UUID) -> str:
-    return f"documents/{document_id}/{version_id}"
+    return f"{document_prefix(document_id)}/{version_id}"
 
 
 def original_key(document_id: UUID, version_id: UUID, file_type: str) -> str:

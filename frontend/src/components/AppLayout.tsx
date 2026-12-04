@@ -1,28 +1,27 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { ChevronRight, Menu, Plus } from 'lucide-react'
-import { Link, NavLink, useLocation } from 'react-router-dom'
+import { ChevronRight, Plus } from 'lucide-react'
+import { Link, NavLink } from 'react-router-dom'
 import { useAuth } from '../auth/AuthProvider'
 import { BackendStatus } from './BackendStatus'
 import { Brand } from './Brand'
 import { Notice } from './Notice'
 
 const primaryLinks = [
-  { path: '/search', label: '全文检索', number: '02' },
-  { path: '/library', label: '制度库', number: '03' },
-  { path: '/favorites', label: '我的收藏', number: '04' },
-  { path: '/graph', label: '关系图谱', number: '05' },
+  { path: '/search', label: '全文检索' },
+  { path: '/library', label: '制度库' },
+  { path: '/favorites', label: '我的收藏' },
+  { path: '/graph', label: '关系图谱' },
 ]
 
 const adminLinks = [
-  { path: '/admin/imports', label: '导入任务', number: '06' },
-  { path: '/admin/users', label: '用户管理', number: '07' },
-  { path: '/admin/graph', label: '关系复核', number: '08' },
-  { path: '/admin/crawler', label: '增量采集', number: '09' },
+  { path: '/admin/imports', label: '导入任务' },
+  { path: '/admin/users', label: '用户管理' },
+  { path: '/admin/graph', label: '关系复核' },
+  { path: '/admin/crawler', label: '增量采集' },
 ]
 
-const allLinks = [...primaryLinks, ...adminLinks]
-
 type WorkspaceLayout = {
+  isWorkspace?: boolean
   toolbar?: { title: ReactNode; actions: ReactNode }
   sessions: (closeMenu: () => void) => ReactNode
   onNewSession: () => void
@@ -31,7 +30,7 @@ type WorkspaceLayout = {
 
 export function AppLayout({
   children,
-  workspace: { toolbar, sessions, onNewSession, sessionControlsDisabled },
+  workspace: { isWorkspace, toolbar, sessions, onNewSession, sessionControlsDisabled },
 }: {
   children: ReactNode
   workspace: WorkspaceLayout
@@ -40,7 +39,6 @@ export function AppLayout({
   const [menuOpen, setMenuOpen] = useState(false)
   const closeMenu = () => setMenuOpen(false)
   const navigation = useRef<HTMLElement>(null)
-  const location = useLocation()
 
   useEffect(() => {
     if (!menuOpen) return
@@ -57,7 +55,7 @@ export function AppLayout({
     return () => {
       document.body.style.overflow = previousOverflow
       document.removeEventListener('keydown', close)
-      previousFocus?.focus()
+      previousFocus?.focus({ preventScroll: true })
     }
   }, [menuOpen])
 
@@ -70,13 +68,6 @@ export function AppLayout({
     return () => media.removeEventListener('change', resized)
   }, [])
 
-  const pageTitle =
-    location.pathname === '/account'
-      ? '我的账号'
-      : allLinks.find(
-          (link) =>
-            location.pathname === link.path || location.pathname.startsWith(`${link.path}/`),
-        )?.label || '工作台'
   const warning = user ? connectionWarning : notice
   return (
     <>
@@ -93,12 +84,14 @@ export function AppLayout({
         id="main-navigation"
       >
         <div className="sidebar-brand">
-          <Brand compact onDark />
+          <Link to="/chat" className="sidebar-brand-link" onClick={closeMenu}>
+            <Brand compact />
+          </Link>
         </div>
         <div className="nav-scroll">
           <nav className="nav-list">
             <button
-              className="btn btn-primary nav-new-session"
+              className="btn nav-new-session"
               type="button"
               disabled={sessionControlsDisabled}
               onClick={() => {
@@ -106,22 +99,16 @@ export function AppLayout({
                 closeMenu()
               }}
             >
-              <span className="nav-index" aria-hidden="true">
-                01
-              </span>
-              新会话
               <Plus size={16} aria-hidden="true" />
+              新会话
             </button>
-            {primaryLinks.map(({ path, label, number }) => (
+            {primaryLinks.map(({ path, label }) => (
               <NavLink
                 key={path}
                 to={path}
                 className={({ isActive }) => `nav-item ${isActive ? 'active' : ''}`}
                 onClick={closeMenu}
               >
-                <span className="nav-index" aria-hidden="true">
-                  {number}
-                </span>
                 {label}
               </NavLink>
             ))}
@@ -129,9 +116,6 @@ export function AppLayout({
           <section className="sidebar-sessions" aria-label="会话">
             {user && sessions(closeMenu)}
             <NavLink to="/history" className="nav-item sidebar-sessions-all" onClick={closeMenu}>
-              <span className="nav-index" aria-hidden="true">
-                05
-              </span>
               查看全部
               <ChevronRight size={14} aria-hidden="true" />
             </NavLink>
@@ -140,16 +124,13 @@ export function AppLayout({
             <div className="nav-group">
               <div className="nav-heading">知识治理</div>
               <nav className="nav-list">
-                {adminLinks.map(({ path, label, number }) => (
+                {adminLinks.map(({ path, label }) => (
                   <NavLink
                     key={path}
                     to={path}
                     className={({ isActive }) => `nav-item ${isActive ? 'active' : ''}`}
                     onClick={closeMenu}
                   >
-                    <span className="nav-index" aria-hidden="true">
-                      {number}
-                    </span>
                     {label}
                   </NavLink>
                 ))}
@@ -157,9 +138,17 @@ export function AppLayout({
             </div>
           )}
         </div>
-        {user ? (
-          <div className="sidebar-footer">
-            <Link to="/account" className="account-link" onClick={closeMenu}>
+        <div className="sidebar-footer">
+          <div className="sidebar-status">
+            <BackendStatus />
+          </div>
+          {user ? (
+            <Link
+              to="/account"
+              className="account-link"
+              aria-label="打开我的账号"
+              onClick={closeMenu}
+            >
               <span className="avatar" aria-hidden="true">
                 {user.username[0].toUpperCase()}
               </span>
@@ -169,58 +158,26 @@ export function AppLayout({
               </div>
               <ChevronRight size={15} aria-hidden="true" />
             </Link>
-          </div>
-        ) : (
-          <div className="sidebar-footer">
-            <div className="sidebar-guest-meta" aria-hidden="true">
-              <strong>FINORACLE</strong>
-              <span>POLICY // RAG</span>
-            </div>
-          </div>
-        )}
-      </aside>
-      <header className={`app-topbar${toolbar ? ' app-topbar-workspace' : ''}`}>
-        <div className="breadcrumbs">
-          <button
-            className="icon-button menu-button"
-            aria-label="打开导航"
-            aria-expanded={menuOpen}
-            aria-controls="main-navigation"
-            onClick={() => setMenuOpen((value) => !value)}
-          >
-            <Menu size={19} />
-          </button>
-          {toolbar ? (
-            toolbar.title
-          ) : (
-            <>
-              <Link to="/chat">工作台</Link>
-              <ChevronRight size={13} aria-hidden="true" />
-              <span>{pageTitle}</span>
-            </>
-          )}
-        </div>
-        <div className="topbar-right">
-          {toolbar?.actions}
-          <BackendStatus />
-          {user ? (
-            <Link to="/account" className="avatar avatar-small" aria-label="打开我的账号">
-              {user.username[0].toUpperCase()}
-            </Link>
           ) : (
             <Link
               to="/chat"
               replace
               state={{ authMode: 'login' }}
-              className="btn btn-primary btn-sm"
+              className="btn btn-primary sidebar-login-btn"
             >
               登录
             </Link>
           )}
         </div>
-      </header>
-      <main className={`app-main${toolbar ? ' app-main-workspace' : ''}`} id="main-content">
-        <div className={`page-content${toolbar ? ' page-content-workspace' : ''}`}>
+      </aside>
+      <main className={`app-main${isWorkspace ? ' app-main-workspace' : ''}`} id="main-content">
+        {toolbar && (
+          <header className="workspace-topbar">
+            <div className="workspace-topbar-title">{toolbar.title}</div>
+            {toolbar.actions && <div className="workspace-topbar-actions">{toolbar.actions}</div>}
+          </header>
+        )}
+        <div className={`page-content${isWorkspace ? ' page-content-workspace' : ''}`}>
           {warning && <Notice>{warning}</Notice>}
           {children}
         </div>

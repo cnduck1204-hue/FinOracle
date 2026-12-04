@@ -364,3 +364,16 @@ export function previewKind(version: DocumentVersion): 'pdf' | 'image' | null {
   if (version.has_pdf) return 'pdf'
   return BROWSER_IMAGE_TYPES.has(version.file_type) ? 'image' : null
 }
+
+export function deleteDocumentImpact(input: {
+  hasPublished: boolean
+  versionCount: number
+}): string {
+  if (input.hasPublished) {
+    return `该制度当前存在已发布版本，删除后将立即从制度库、全文检索、智能问答与关系图中移除，并永久删除全部 ${input.versionCount} 个版本的原件、切片、向量与任务记录，无法恢复。`
+  }
+  if (input.versionCount > 0) {
+    return `将永久删除该制度及全部 ${input.versionCount} 个版本的原件、切片、向量与任务记录，无法恢复。`
+  }
+  return '将永久删除该制度记录，无法恢复。'
+}

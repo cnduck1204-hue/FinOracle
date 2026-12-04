@@ -12,6 +12,7 @@ import {
   Search,
   Star,
   Tag,
+  Trash2,
   Upload,
 } from 'lucide-react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
@@ -21,6 +22,7 @@ import { ClauseRelations } from '../components/ClauseRelations'
 import { Field } from '../components/IngestionForms'
 import { LibraryGraphView } from '../components/LibraryGraphView'
 import {
+  ConfirmDialog,
   LoadFailure,
   LoadingState,
   Pagination,
@@ -35,6 +37,7 @@ import { formatDate, formatDateTime } from '../lib/dates'
 import {
   VALIDITY_LABELS,
   articlePath,
+  deleteDocumentImpact,
   isVersionBusy,
   pageLabel,
   parseTagInput,
@@ -384,6 +387,10 @@ export function LibraryPage() {
   const [text, setText] = useState(q)
   const [reading, setReading] = useState<LibraryDocumentSummary | null>(null)
   const [editing, setEditing] = useState<EditableDocument | null>(null)
+  const [deleting, setDeleting] = useState<DocumentSummary | null>(null)
+  const [deleteBusy, setDeleteBusy] = useState(false)
+  const [deleteError, setDeleteError] = useState<unknown>(null)
+  const [notice, setNotice] = useState('')
   const [readingLoadingId, setReadingLoadingId] = useState<string | null>(null)
   const [actionError, setActionError] = useState<unknown>(null)
 
@@ -478,6 +485,29 @@ export function LibraryPage() {
     }
   }
 
+  async function confirmDeleteDocument() {
+    if (!deleting || deleteBusy) return
+    setDeleteBusy(true)
+    setDeleteError(null)
+    const target = deleting
+    try {
+      await client.deleteDocument(target.id)
+      setDeleting(null)
+      setNotice(`已删除制度“${target.title}”。`)
+      setActionError(null)
+      if (manageList.data && manageList.data.items.length <= 1 && page > 1) {
+        facets.reload()
+        goTo(page - 1)
+      } else {
+        reloadAll()
+      }
+    } catch (caught) {
+      setDeleteError(caught)
+    } finally {
+      setDeleteBusy(false)
+    }
+  }
+
   const hasFilters = Boolean(q || category || tag || validity || hideRepealed || published)
 
   return (
@@ -508,61 +538,64 @@ export function LibraryPage() {
       </header>
 
       <section className="lib-filters-card" aria-label="制度库筛选">
-        {isAdmin && (
+        {(isAdmin || view === 'published') && (
           <div className="lib-view-bar">
-            <div className="lib-view-tabs" role="tablist" aria-label="知识库视图">
-              <button
-                type="button"
-                role="tab"
-                aria-selected={view === 'published'}
-                className={`lib-view-tab${view === 'published' ? ' active' : ''}`}
-                onClick={() => switchView('published')}
-              >
-                <BookOpen size={14} aria-hidden="true" />
-                已发布知识库
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={view === 'manage'}
-                className={`lib-view-tab${view === 'manage' ? ' active' : ''}`}
-                onClick={() => switchView('manage')}
-              >
-                <Layers size={14} aria-hidden="true" />
-                全部制度（含草稿 / 处理中）
-              </button>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+              {isAdmin && (
+                <div className="lib-view-tabs" role="tablist" aria-label="知识库视图">
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={view === 'published'}
+                    className={`lib-view-tab${view === 'published' ? ' active' : ''}`}
+                    onClick={() => switchView('published')}
+                  >
+                    <BookOpen size={14} aria-hidden="true" />
+                    已发布知识库
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={view === 'manage'}
+                    className={`lib-view-tab${view === 'manage' ? ' active' : ''}`}
+                    onClick={() => switchView('manage')}
+                  >
+                    <Layers size={14} aria-hidden="true" />
+                    全部制度（含草稿 / 处理中）
+                  </button>
+                </div>
+              )}
+              {view === 'published' && (
+                <div className="lib-view-tabs" role="tablist" aria-label="已发布制度的展示方式">
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={layout === 'list'}
+                    className={`lib-view-tab${layout === 'list' ? ' active' : ''}`}
+                    onClick={() => updateParams({ layout: null })}
+                  >
+                    <BookOpen size={14} aria-hidden="true" />
+                    列表
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={layout === 'graph'}
+                    className={`lib-view-tab${layout === 'graph' ? ' active' : ''}`}
+                    onClick={() => updateParams({ layout: 'graph' })}
+                  >
+                    <Network size={14} aria-hidden="true" />
+                    关系图
+                  </button>
+                </div>
+              )}
             </div>
-            <button type="button" className="text-button" onClick={reloadAll}>
-              <RotateCw size={13} aria-hidden="true" />
-              刷新
-            </button>
-          </div>
-        )}
-
-        {view === 'published' && (
-          <div className="lib-view-bar">
-            <div className="lib-view-tabs" role="tablist" aria-label="已发布制度的展示方式">
-              <button
-                type="button"
-                role="tab"
-                aria-selected={layout === 'list'}
-                className={`lib-view-tab${layout === 'list' ? ' active' : ''}`}
-                onClick={() => updateParams({ layout: null })}
-              >
-                <BookOpen size={14} aria-hidden="true" />
-                列表
+            {isAdmin && (
+              <button type="button" className="text-button" onClick={reloadAll}>
+                <RotateCw size={13} aria-hidden="true" />
+                刷新
               </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={layout === 'graph'}
-                className={`lib-view-tab${layout === 'graph' ? ' active' : ''}`}
-                onClick={() => updateParams({ layout: 'graph' })}
-              >
-                <Network size={14} aria-hidden="true" />
-                关系图
-              </button>
-            </div>
+            )}
           </div>
         )}
 
@@ -613,7 +646,7 @@ export function LibraryPage() {
             />
           )}
 
-          <button type="submit" className="btn btn-primary btn-sm">
+          <button type="submit" className="btn btn-ink btn-sm">
             筛选
           </button>
           {hasFilters && (
@@ -674,6 +707,7 @@ export function LibraryPage() {
         )}
       </section>
 
+      {notice && <Notice kind="success">{notice}</Notice>}
       {Boolean(actionError) && (
         <Notice kind="error" error={actionError}>
           {errorMessage(actionError)}
@@ -794,7 +828,7 @@ export function LibraryPage() {
                           </button>
                           <button
                             type="button"
-                            className="btn btn-sm btn-primary"
+                            className="btn btn-sm btn-ink"
                             onClick={() => setReading(doc)}
                           >
                             <BookOpen size={13} aria-hidden="true" />
@@ -890,6 +924,25 @@ export function LibraryPage() {
                         <div className="lib-card-actions">
                           <button
                             type="button"
+                            className="text-button danger-link"
+                            disabled={Boolean(
+                              doc.latest_version && isVersionBusy(doc.latest_version.status),
+                            )}
+                            title={
+                              doc.latest_version && isVersionBusy(doc.latest_version.status)
+                                ? '该制度有正在处理的任务，请等待任务结束后再删除'
+                                : undefined
+                            }
+                            onClick={() => {
+                              setDeleteError(null)
+                              setDeleting(doc)
+                            }}
+                          >
+                            <Trash2 size={12} aria-hidden="true" />
+                            删除
+                          </button>
+                          <button
+                            type="button"
                             className="text-button"
                             onClick={() => setEditing(doc)}
                           >
@@ -947,6 +1000,21 @@ export function LibraryPage() {
             setEditing(null)
             reloadAll()
           }}
+        />
+      )}
+      {deleting && (
+        <ConfirmDialog
+          title="确认删除整份制度？"
+          target={deleting.title}
+          impact={deleteDocumentImpact({
+            hasPublished: Boolean(deleting.published_version),
+            versionCount: deleting.version_count,
+          })}
+          confirmLabel={deleteBusy ? '正在删除…' : '确认删除'}
+          busy={deleteBusy}
+          error={deleteError}
+          onConfirm={() => void confirmDeleteDocument()}
+          onClose={() => setDeleting(null)}
         />
       )}
     </>

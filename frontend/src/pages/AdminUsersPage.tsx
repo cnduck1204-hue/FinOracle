@@ -49,7 +49,6 @@ export function AdminUsersPage() {
     let active = true
     setLoading(true)
     setError(null)
-    setResult(null)
     client
       .listUsers(query)
       .then((value) => {
@@ -71,7 +70,7 @@ export function AdminUsersPage() {
 
   useEffect(() => {
     let active = true
-    setDetail(null)
+    setDetail((previous) => (previous?.id === detailId ? previous : null))
     setDetailError(null)
     setDetailLoading(Boolean(detailId))
     if (detailId)
@@ -119,7 +118,7 @@ export function AdminUsersPage() {
     setTarget(null)
     const trigger = confirmationTrigger.current
     const focusTarget = !returnToList && trigger?.isConnected ? trigger : listHeading.current
-    focusTarget?.focus()
+    focusTarget?.focus({ preventScroll: true })
   }
 
   async function updateStatus() {
@@ -245,7 +244,7 @@ export function AdminUsersPage() {
             刷新列表
           </button>
         </div>
-        {loading && <LoadingState>正在加载用户…</LoadingState>}
+        {loading && !result && <LoadingState>正在加载用户…</LoadingState>}
         {Boolean(error) && (
           <LoadFailure error={error} onRetry={() => setRevision((value) => value + 1)} />
         )}

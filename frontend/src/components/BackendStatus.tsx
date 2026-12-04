@@ -32,10 +32,17 @@ export function BackendStatus() {
     }
   }, [])
   const state = online === null ? 'checking' : online ? 'online' : 'offline'
+  const label = online === null ? '连接服务中' : online ? '服务正常' : '服务暂不可用'
   return (
-    <span className="status-pill" data-state={state}>
+    <span
+      className="status-pill"
+      data-state={state}
+      title={label}
+      aria-label={label}
+      role="status"
+    >
       <span className="status-dot" aria-hidden="true" />
-      {online === null ? '连接服务中' : online ? '服务已就绪' : '服务暂不可用'}
+      <span className="status-label">{label}</span>
     </span>
   )
 }

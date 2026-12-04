@@ -738,6 +738,10 @@ export class AuthClient {
     return validateRecord(result, '制度信息')
   }
 
+  async deleteDocument(id: string): Promise<void> {
+    await this.protectedRequest<void>(documentPath(id), { method: 'DELETE' }, SLOW_ADMIN_TIMEOUT_MS)
+  }
+
   async getLibraryFacets(signal?: AbortSignal): Promise<LibraryFacetsResponse> {
     const result = await this.protectedRequest<LibraryFacetsResponse | null>('/library/facets', {
       signal,
