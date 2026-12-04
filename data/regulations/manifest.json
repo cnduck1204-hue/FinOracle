@@ -1,0 +1,123 @@
+[
+  {
+    "id": "B01",
+    "title": "中华人民共和国商业银行法（2015年修正）",
+    "file": "B01_中华人民共和国商业银行法_2015年修正.md",
+    "source_url": "https://www.nfra.gov.cn/cn/view/pages/ItemDetail.html?docId=879929&itemId=927",
+    "bytes": 29740,
+    "sha256": "d74061565538c8474c9a0b4b02bcdeefabf7077c52ed2da5ef7761b0f9cf2e10",
+    "attachments_on_source": 0
+  },
+  {
+    "id": "B02",
+    "title": "商业银行资本管理办法（2023年发布）",
+    "file": "B02_商业银行资本管理办法_2023年发布.md",
+    "source_url": "https://www.nfra.gov.cn/cn/view/pages/ItemDetail.html?docId=1134197",
+    "bytes": 98490,
+    "sha256": "8c3045d31f519dd243a7ec82684ae85d54e4b07a9dce9012f6c40620b7e3cbaf",
+    "attachments_on_source": 25
+  },
+  {
+    "id": "B03",
+    "title": "商业银行资本管理办法（试行）（2012年 · 已废止）",
+    "file": "B03_商业银行资本管理办法（试行）_2012年_已废止.md",
+    "source_url": "https://www.moj.gov.cn/pub/sfbgw/flfggz/flfggzbmgz/201305/t20130528_145313.html",
+    "bytes": 538500,
+    "sha256": "248092cddecfe7d658080fa56af86f74ad8e4372d819b5b24366469c23829312"
+  },
+  {
+    "id": "B04",
+    "title": "商业银行金融资产风险分类办法（2023年发布）",
+    "file": "B04_商业银行金融资产风险分类办法_2023年发布.md",
+    "source_url": "https://www.nfra.gov.cn/cn/view/pages/rulesDetail.html?docId=1095372",
+    "bytes": 16336,
+    "sha256": "1ea321e1218be9bc58a04dde844c6b310acdf74e22c145731b6cb498f23c9ba9",
+    "attachments_on_source": 0
+  },
+  {
+    "id": "S01",
+    "title": "中华人民共和国证券法（2019年修订）",
+    "file": "S01_中华人民共和国证券法_2019年修订.md",
+    "source_url": "https://neris.csrc.gov.cn/falvfagui/rdqsHeader/mainbody?body=&navbarId=3&secFutrsLawId=0fc431a2a10b47909beef058f6ac3335",
+    "bytes": 100613,
+    "sha256": "13cbde8619d4993b5bbd5c52a25ef506977634719ce4e7ca389f79deda789f1f"
+  },
+  {
+    "id": "S02",
+    "title": "上市公司信息披露管理办法（2025年发布）",
+    "file": "S02_上市公司信息披露管理办法_2025年发布.pdf",
+    "source_url": "https://www.csrc.gov.cn/csrc/c101953/c7547359/content.shtml",
+    "download_url": "https://www.csrc.gov.cn/csrc/c101953/c7547359/7547359/files/附件1：上市公司信息披露管理办法.pdf",
+    "bytes": 303638,
+    "sha256": "f7fc0029f439f4180e21056d9923f4c181c95b5811bc9bb3566ef66fe1eb418a"
+  },
+  {
+    "id": "S03",
+    "title": "上市公司信息披露管理办法（2021年 · 历史版本）",
+    "file": "S03_上市公司信息披露管理办法_2021年_历史版本.md",
+    "source_url": "https://www.csrc.gov.cn/csrc/c106256/c1653948/content.shtml",
+    "bytes": 31327,
+    "sha256": "287d8d257b7f5cf4b2d8d7649197a684d53f235168ec64493b38bc2b62760d0c"
+  },
+  {
+    "id": "S04",
+    "title": "上市公司股东减持股份管理暂行办法（2025年修订）",
+    "file": "S04_上市公司股东减持股份管理暂行办法_2025年修订.md",
+    "source_url": "https://neris.csrc.gov.cn/falvfagui/rdqsHeader/mainbody?navbarId=1&secFutrsLawId=9da8b0e7910e44c4a693073ee3b926c9",
+    "bytes": 13141,
+    "sha256": "f3a6dc27e98679bad3a424570063b5422a9e7d9fe869ae47401a823f1cf89399"
+  },
+  {
+    "id": "I01",
+    "title": "中华人民共和国保险法（2015年修正）",
+    "file": "I01_中华人民共和国保险法_2015年修正.md",
+    "source_url": "https://www.nfra.gov.cn/cn/view/pages/ItemDetail.html?docId=879931",
+    "bytes": 64495,
+    "sha256": "887cf10dd5a69b491ef7c2625a4627de198472b2a2e39db37138f011b1ac0ba9",
+    "attachments_on_source": 0
+  },
+  {
+    "id": "I02",
+    "title": "保险公司偿付能力管理规定（2021年发布）",
+    "file": "I02_保险公司偿付能力管理规定_2021年发布.md",
+    "source_url": "https://www.nfra.gov.cn/cn/view/pages/ItemDetail.html?docId=962016&generaltype=0&itemId=925",
+    "bytes": 12370,
+    "sha256": "0c3e282a204679a4dd261d14f5afd69c13c11a3d0ea74b18402d9cdf201b67cf",
+    "attachments_on_source": 0
+  },
+  {
+    "id": "I03",
+    "title": "保险销售行为管理办法（2023年发布）",
+    "file": "I03_保险销售行为管理办法_2023年发布.md",
+    "source_url": "https://www.nfra.gov.cn/cn/view/pages/rulesDetail.html?docId=1129945",
+    "bytes": 24999,
+    "sha256": "6f4e54d5edd970a933d694e8f85700ded05acb05750463c7b3821545635488a2",
+    "attachments_on_source": 0
+  },
+  {
+    "id": "G01",
+    "title": "中华人民共和国反洗钱法（2024年修订）",
+    "file": "G01_中华人民共和国反洗钱法_2024年修订.md",
+    "source_url": "https://www.samr.gov.cn/zw/zfxxgk/fdzdgknr/bgt/art/2025/art_cfcc31edf0a64744bb5d7ff1307c0356.html",
+    "bytes": 33432,
+    "sha256": "9efed5828d4415be38600b49215052bfb2a31f713dc5a93a9015ebf09fe0f883"
+  },
+  {
+    "id": "G02",
+    "title": "银行保险机构消费者权益保护管理办法（2022年发布）",
+    "file": "G02_银行保险机构消费者权益保护管理办法_2022年发布.md",
+    "source_url": "https://www.nfra.gov.cn/cn/view/pages/rulesDetail.html?docId=1087524",
+    "bytes": 18216,
+    "sha256": "581418f219f08e235db677941bd00f208a201e7a296df1afb71d13c3bfbd4ae5",
+    "attachments_on_source": 0
+  },
+  {
+    "id": "G03",
+    "title": "金融机构客户尽职调查和客户身份资料及交易记录保存管理办法（2025年发布）",
+    "file": "G03_金融机构客户尽职调查和客户身份资料及交易记录保存管理办法_2025年发布.pdf",
+    "source_url": "https://www.pbc.gov.cn/zhengwugongkai/attachDir/2025/12/2025122909264498909.pdf",
+    "download_url": "https://www.pbc.gov.cn/zhengwugongkai/attachDir/2025/12/2025122909264498909.pdf",
+    "bytes": 250905,
+    "sha256": "b304b78dca6ccf44fe076866cda884fcee16a9dc687394ecdc7d7b11a3b84f85"
+  }
+]
