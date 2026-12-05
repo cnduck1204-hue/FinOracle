@@ -274,8 +274,14 @@ async def search(
                 logger.warning("search_rerank_failed: %s", type(error).__name__)
             rerank_ms = (time.perf_counter() - rerank_started) * 1000
 
+        preserved_direct: list[tuple[int, object, object, object, object]] = []
         for idx, (hit, chunk, version, document) in enumerate(candidates):
             if rerank_map and idx not in rerank_map:
+                if (
+                    hit.retrieval_source == "graph_direct_citation"
+                    and len(preserved_direct) < 1
+                ):
+                    preserved_direct.append((idx, hit, chunk, version, document))
                 continue
             weight = _VALIDITY_WEIGHT.get(version.validity_status, 1.0)
             r_rank, r_score = rerank_map.get(idx, (None, None))
@@ -294,6 +300,9 @@ async def search(
                     graph_score=hit.graph_score,
                     rerank_rank=r_rank,
                     rerank_score=r_score,
+                    retrieval_source=hit.retrieval_source,
+                    relation_type=hit.relation_type,
+                    seed_chunk_id=hit.seed_chunk_id,
                     document=SearchDocument(
                         id=document.id,
                         title=document.title,
@@ -322,7 +331,57 @@ async def search(
                 )
             )
         results.sort(key=lambda item: (-item.score, item.chunk_id))
-        results = results[: payload.top_k]
+        if rerank_map and preserved_direct and payload.top_k >= 2:
+            # 精排按字面重排时，为 1 条已验证的直接援引条文保留末位保底槽位
+            _, hit, chunk, version, document = preserved_direct[0]
+            results = results[: payload.top_k - 1]
+            floor_score = results[-1].score * 0.99 if results else hit.score
+            results.append(
+                SearchResult(
+                    chunk_id=chunk.id,
+                    score=floor_score,
+                    dense_rank=hit.dense_rank,
+                    dense_score=hit.dense_score,
+                    keyword_rank=hit.keyword_rank,
+                    keyword_score=hit.keyword_score,
+                    visual_rank=hit.visual_rank,
+                    visual_score=hit.visual_score,
+                    graph_rank=hit.graph_rank,
+                    graph_score=hit.graph_score,
+                    rerank_rank=None,
+                    rerank_score=None,
+                    retrieval_source=hit.retrieval_source,
+                    relation_type=hit.relation_type,
+                    seed_chunk_id=hit.seed_chunk_id,
+                    document=SearchDocument(
+                        id=document.id,
+                        title=document.title,
+                        issuer=document.issuer,
+                    ),
+                    version=SearchVersion(
+                        id=version.id,
+                        document_number=version.document_number,
+                        version_note=version.version_note,
+                        published_date=version.published_date,
+                        effective_date=version.effective_date,
+                        validity_status=version.validity_status,
+                        source_url=version.source_url,
+                    ),
+                    ordinal=chunk.ordinal,
+                    chapter=chunk.chapter,
+                    section=chunk.section,
+                    article=chunk.article,
+                    heading=chunk.heading,
+                    content=chunk.content,
+                    page_start=chunk.page_start,
+                    page_end=chunk.page_end,
+                    bbox=chunk.bbox,
+                    modality=chunk.modality,
+                    has_image=chunk.modality == PAGE_MODALITY,
+                )
+            )
+        else:
+            results = results[: payload.top_k]
     response = SearchResponse(
         query=payload.query, pipeline=pipeline.name, results=results
     )

@@ -76,6 +76,9 @@ class SearchResult(BaseModel):
     graph_score: float | None = None
     rerank_rank: int | None = None
     rerank_score: float | None = None
+    retrieval_source: str | None = None
+    relation_type: str | None = None
+    seed_chunk_id: int | None = None
     document: SearchDocument
     version: SearchVersion
     ordinal: int

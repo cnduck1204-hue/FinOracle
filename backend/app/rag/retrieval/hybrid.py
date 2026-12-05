@@ -63,6 +63,9 @@ class RetrievedChunk:
     visual_score: float | None = None
     graph_rank: int | None = None
     graph_score: float | None = None
+    retrieval_source: str = "primary"
+    relation_type: str | None = None
+    seed_chunk_id: int | None = None
 
 
 def reciprocal_rank_fusion(

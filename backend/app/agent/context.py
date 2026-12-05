@@ -189,6 +189,12 @@ class ChatContext:
                     result.version.validity_status, result.version.effective_date
                 )
             )
+            retrieval_source = getattr(result, "retrieval_source", None)
+            if retrieval_source and retrieval_source != "primary":
+                item["retrieval_source"] = retrieval_source
+                relation_type = getattr(result, "relation_type", None)
+                if relation_type:
+                    item["relation_type"] = relation_type
             evidence.append(item)
             self.evidence_ids.add(result.chunk_id)
             if len(content) > len(excerpt):

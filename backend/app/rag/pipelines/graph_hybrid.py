@@ -157,8 +157,8 @@ class GraphHybridRetriever(HybridRetriever):
         max_extra = min(self.max_extra, max(1, limit // 2))
         primary_by_id = {hit.chunk_id: hit for hit in primary}
 
-        # 收集图谱候选：(chunk_id, target_score, raw_graph_score, is_direct)
-        direct_candidates: dict[int, tuple[float, float]] = {}
+        # 收集直接援引候选：(target_score, raw_graph_score, relation_type, seed_chunk_id)
+        direct_candidates: dict[int, tuple[float, float, str, int]] = {}
         for cite in expansion.direct_citations:
             seed = primary_by_id.get(cite.seed_chunk_id)
             if seed is None:
@@ -166,11 +166,19 @@ class GraphHybridRetriever(HybridRetriever):
             target_score = seed.score * DIRECT_CITATION_FACTOR
             prev = direct_candidates.get(cite.target_chunk_id)
             if prev is None or target_score > prev[0]:
-                direct_candidates[cite.target_chunk_id] = (target_score, 1.0)
+                direct_candidates[cite.target_chunk_id] = (
+                    target_score,
+                    1.0,
+                    cite.relation_type,
+                    cite.seed_chunk_id,
+                )
 
-        ordered_candidates: list[tuple[int, float, float, bool]] = [
-            (chunk_id, score, raw, True)
-            for chunk_id, (score, raw) in sorted(
+        # (chunk_id, target_score, raw_score, is_direct, relation_type, seed_chunk_id)
+        ordered_candidates: list[
+            tuple[int, float, float, bool, str | None, int | None]
+        ] = [
+            (chunk_id, score, raw, True, rel_type, seed_id)
+            for chunk_id, (score, raw, rel_type, seed_id) in sorted(
                 direct_candidates.items(), key=lambda item: (-item[1][0], item[0])
             )
         ]
@@ -191,54 +199,112 @@ class GraphHybridRetriever(HybridRetriever):
                 if supp.chunk_id in seen_candidates:
                     continue
                 seen_candidates.add(supp.chunk_id)
-                discounted = supp.score * SUPPLEMENTARY_SCORE_FACTOR
+                # 双路（dense + keyword）同时命中的跨制度补充允许与主召回尾部竞争；
+                # 仅单路命中的弱补充大幅打折，避免挤占同制度多条文主命中
+                both_channels = (
+                    supp.dense_rank is not None and supp.keyword_rank is not None
+                )
+                factor = 0.97 if both_channels else SUPPLEMENTARY_SCORE_FACTOR
+                discounted = supp.score * factor
                 if len(primary) >= limit:
-                    discounted = min(discounted, anchor_score * 0.96)
+                    cap = anchor_score * (0.995 if both_channels else 0.96)
+                    discounted = min(discounted, cap)
                 ordered_candidates.append(
-                    (supp.chunk_id, discounted, supp.score, False)
+                    (supp.chunk_id, discounted, supp.score, False, None, None)
                 )
 
-        # 区分“图谱印证已有主结果”与“新补入的图谱结果”
-        confirmed_boosts: dict[int, tuple[int, float]] = {}
-        new_additions: list[RetrievedChunk] = []
+        # 区分“图谱印证已有主结果”、“新补入直接援引”与“新补入受限补充召回”
+        confirmed_boosts: dict[int, tuple[int, float, str | None, int | None]] = {}
+        direct_additions: list[RetrievedChunk] = []
+        supp_additions: list[RetrievedChunk] = []
         graph_rank = 0
-        for chunk_id, target_score, raw_score, _is_direct in ordered_candidates:
+        for (
+            chunk_id,
+            target_score,
+            raw_score,
+            is_direct,
+            rel_type,
+            seed_id,
+        ) in ordered_candidates:
             if chunk_id in primary_by_id:
                 graph_rank += 1
-                confirmed_boosts[chunk_id] = (graph_rank, raw_score)
+                confirmed_boosts[chunk_id] = (graph_rank, raw_score, rel_type, seed_id)
                 continue
-            if len(new_additions) >= max_extra:
+            if len(direct_additions) + len(supp_additions) >= max_extra:
                 continue
             graph_rank += 1
-            new_additions.append(
-                RetrievedChunk(
-                    chunk_id=chunk_id,
-                    score=target_score,
-                    graph_rank=graph_rank,
-                    graph_score=raw_score,
-                )
+            item = RetrievedChunk(
+                chunk_id=chunk_id,
+                score=target_score,
+                graph_rank=graph_rank,
+                graph_score=raw_score,
+                retrieval_source=(
+                    "graph_direct_citation" if is_direct else "graph_supplementary"
+                ),
+                relation_type=rel_type,
+                seed_chunk_id=seed_id,
             )
+            if is_direct:
+                direct_additions.append(item)
+            else:
+                supp_additions.append(item)
 
-        # 保留足够数量的主结果，避免图谱扩展挤掉核心主命中
-        keep_count = max(0, limit - len(new_additions))
-        merged: list[RetrievedChunk] = []
-        for hit in primary[:keep_count]:
+        # 主召回先应用图谱印证加分并保留来源元数据
+        enriched_primary: list[RetrievedChunk] = []
+        for hit in primary:
             boost = confirmed_boosts.get(hit.chunk_id)
             if boost is None:
-                merged.append(hit)
+                enriched_primary.append(hit)
             else:
-                g_rank, g_score = boost
-                merged.append(
+                g_rank, g_score, rel_type, seed_id = boost
+                enriched_primary.append(
                     replace(
                         hit,
                         score=hit.score + GRAPH_CONFIRM_WEIGHT / (self.rrf_k + g_rank),
                         graph_rank=g_rank,
                         graph_score=g_score,
+                        retrieval_source="primary+graph",
+                        relation_type=rel_type,
+                        seed_chunk_id=seed_id,
                     )
                 )
-        merged.extend(new_additions)
-        merged.sort(key=lambda item: (-item.score, item.chunk_id))
-        return merged[:limit], len(new_additions)
+
+        # 仅给已验证的直接援引留小保底配额（最多 2 条且保护至少 1 条主结果），
+        # 受限补充图谱召回与剩余主候选按分数公平竞争，避免低分补充挤掉多条文主命中
+        direct_quota = min(len(direct_additions), min(2, max_extra), max(0, limit - 1))
+        reserved_direct = direct_additions[:direct_quota]
+        protected_primary_count = max(1, limit - max_extra) if enriched_primary else 0
+        protected_primary = enriched_primary[:protected_primary_count]
+
+        selected: list[RetrievedChunk] = []
+        seen_ids: set[int] = set()
+        for item in (*protected_primary, *reserved_direct):
+            if item.chunk_id not in seen_ids and len(selected) < limit:
+                selected.append(item)
+                seen_ids.add(item.chunk_id)
+
+        # 剩余槽位由未保底的主召回、剩余直接援引和补充图谱共同按分竞争
+        remaining_pool = [
+            item
+            for item in (
+                *enriched_primary[protected_primary_count:],
+                *direct_additions[direct_quota:],
+                *supp_additions,
+            )
+            if item.chunk_id not in seen_ids
+        ]
+        remaining_pool.sort(key=lambda item: (-item.score, item.chunk_id))
+        for item in remaining_pool:
+            if len(selected) >= limit:
+                break
+            if item.chunk_id not in seen_ids:
+                selected.append(item)
+                seen_ids.add(item.chunk_id)
+
+        selected.sort(key=lambda item: (-item.score, item.chunk_id))
+        final = selected[:limit]
+        added_count = sum(1 for item in final if item.chunk_id not in primary_by_id)
+        return final, added_count
 
     async def _supplementary_retrieve(
         self,

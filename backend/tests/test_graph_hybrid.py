@@ -360,3 +360,87 @@ def test_graph_hybrid_registered_in_pipeline_registry():
     structured_pipe = fakes.registry.get(STRUCTURED_PIPELINE)
     assert graph_pipe.ingest is structured_pipe.ingest
     assert graph_pipe.unavailable_reason is None
+
+
+def test_graph_hybrid_preserves_provenance_and_protects_primary_slots():
+    from app.schemas.search import SearchResponse
+
+    ver_a, ver_b = uuid4(), uuid4()
+    all_scope = frozenset([ver_a, ver_b])
+    rel_scope = frozenset([ver_b])
+    store = _FakeVectorStore(
+        dense_by_scope={
+            all_scope: [
+                SearchHit(101, 0.95),
+                SearchHit(102, 0.90),
+                SearchHit(103, 0.88),
+                SearchHit(104, 0.86),
+                SearchHit(105, 0.84),
+            ],
+            rel_scope: [SearchHit(201, 0.50), SearchHit(202, 0.45)],
+        },
+        keyword_by_scope={
+            all_scope: [
+                SearchHit(101, 10.0),
+                SearchHit(102, 9.5),
+                SearchHit(103, 9.0),
+                SearchHit(104, 8.5),
+                SearchHit(105, 8.0),
+            ],
+            rel_scope: [],
+        },
+    )
+    retriever = GraphHybridRetriever(_CountingEmbedding(), store)
+
+    async def lookup(seed_ids, allowed_version_ids):
+        # 102 同时在主召回和直接援引中命中（应去重并标为 primary+graph），
+        # 301 为新直接援引（应保底并保留 relation_type / seed_chunk_id），
+        # ver_b 提供补充召回（分值低于主召回 103/104/105，不应挤掉高分主召回）
+        return GraphExpansion(
+            direct_citations=(
+                DirectCitationHit(
+                    seed_chunk_id=101, target_chunk_id=102, relation_type="cites"
+                ),
+                DirectCitationHit(
+                    seed_chunk_id=101, target_chunk_id=301, relation_type="based_on"
+                ),
+            ),
+            related_version_ids=(ver_b,),
+        )
+
+    hits = asyncio.run(
+        retriever.retrieve(
+            "资本充足率多条要求",
+            version_ids=[ver_a, ver_b],
+            limit=5,
+            graph_lookup=lookup,
+        )
+    )
+    ids = [h.chunk_id for h in hits]
+    assert len(ids) == len(set(ids)) == 5
+    by_id = {h.chunk_id: h for h in hits}
+    assert by_id[102].retrieval_source == "primary+graph"
+    assert by_id[102].relation_type == "cites"
+    assert by_id[102].seed_chunk_id == 101
+    assert 301 in by_id
+    assert by_id[301].retrieval_source == "graph_direct_citation"
+    assert by_id[301].relation_type == "based_on"
+    assert by_id[301].seed_chunk_id == 101
+    # 低分补充图谱 201/202 不应把高分主召回 103/104 挤掉
+    assert 103 in by_id
+    assert 104 in by_id
+
+    # 旧缓存响应缺少 retrieval_source / relation_type / seed_chunk_id 时保持兼容
+    legacy_json = (
+        '{"query":"q","pipeline":"graph-hybrid","results":[{"chunk_id":1,"score":0.5,'
+        '"dense_rank":1,"dense_score":0.9,"keyword_rank":1,"keyword_score":5.0,'
+        '"document":{"id":"' + str(uuid4()) + '","title":"办法","issuer":"监管"},'
+        '"version":{"id":"' + str(uuid4()) + '","document_number":"","version_note":"",'
+        '"published_date":null,"effective_date":null,"validity_status":"effective","source_url":""},'
+        '"ordinal":1,"chapter":"","section":"","article":"第一条","heading":"",'
+        '"content":"正文","page_start":null,"page_end":null}]}'
+    )
+    parsed = SearchResponse.model_validate_json(legacy_json)
+    assert parsed.results[0].retrieval_source is None
+    assert parsed.results[0].relation_type is None
+    assert parsed.results[0].seed_chunk_id is None
