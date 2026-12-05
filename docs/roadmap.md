@@ -153,3 +153,15 @@
 | Parent-Child 切片重建 | **不做** | 金融制度按“条”切分已是自然语义单元，改动切片需全库重建索引与图谱，性价比低 |
 | 同步链路二次 LLM 证据校验 | **暂不做** | 会导致响应延迟翻倍并破坏流式体验；先用现有规则守卫，待阶段四评测看真实幻觉率再定 |
 | LLM 微调 / 拆微服务 / 完整 Microsoft GraphRAG | **不做** | 偏离当前项目体量与验收周期，优先保障检索、图谱与数据质量 |
+| Agent 单步并发工具调用 / 归档附加索引清理 | **按数据门控暂缓** | 实测工具耗时占比仅 ~11.6%（瓶颈在 LLM 生成），且归档附加索引已被 `status == "published"` 隔离且存量为 0，待完整库全量评测出现显著瓶颈再实施 |
+
+---
+
+## 六、交付加固记录（2026-12-05）
+
+已完成以下独立可回滚变更并通过全量单测（`1,157 passed, 93.40%` 覆盖率、`ruff check` 零错误）：
+1. **两层 Redis 缓存恢复与失效覆盖**：为 `DashScopeEmbedding` 开启 `cacheable = True`，将显式 `SearchCache`（含禁用态）透传至检索协议，`search_key` 补充模型与业务日期维度，并在已发布文档/版本元数据更新、人工图谱复核增删与图谱重建提交后失效缓存（回滚开关 `SEARCH_CACHE_ENABLED=false`）。
+2. **默认超时对齐**：`.env.example` 与 `compose.yaml` 默认 `CHAT_TIMEOUT_SECONDS` 对齐为 `30` 秒（保留显式覆盖）。
+3. **现行法规生效日硬边界**：`published_ids()` 与 `search()` 按 `Asia/Shanghai` 业务日过滤 `effective_date > as_of`，结果缓存绑定业务日期跨午夜隔离；Agent `search_knowledge` 默认按现行口径，并在证据与版本陈述中标注日期/状态冲突与待核验状态。
+4. **评测脚本口径修正**：支持四组检索消融（含 `structured-hybrid-rerank`）、双层缓存禁用冷查、真实首个非空 `answer_delta` TTFT、唯一工具 ID 计数、拒答四维拆分与 `--all` 全量 60 题模式。
+5. **图谱证据来源与排序保护**：`RetrievedChunk` / `SearchResult` / Agent 上下文保留 `retrieval_source`、`relation_type`、`seed_chunk_id`（兼容旧缓存），保护主召回高位与直接援引保底槽位（含精排截断保护）。

@@ -64,6 +64,8 @@
 
 ## 四、端到端问答层评测
 
+> 历史基线说明：以下 30 题数据为上一轮在 1,486 条完整知识库上的自动估算结果（旧口径：拒答含文本关键词即计通过）；当前已更新 [eval_finoracle_bench.py](file:///f:/Project/FinOracle/backend/scripts/eval_finoracle_bench.py) 支持四组消融（含纯 `structured-hybrid + Reranker` 组 E）、双层缓存禁用冷查、真实首个非空 `answer_delta` TTFT、唯一工具 ID 计数、拒答四维拆分与 `--all` 全量 60 题模式，待完整知识库环境同步重跑后刷新。
+
 通过真实部署的 `POST /api/v1/chat/stream`（`dsh` Agent Loop + `graph-hybrid` + `TurnEvidence` + `compute_confidence`）对 6 类能力各 5 题（共 **30 题**）进行端到端评测：
 
 | 指标 | 实测结果 | 说明 |
@@ -80,9 +82,10 @@
 
 ## 五、测试覆盖率核验
 
-执行 `cd backend && uv run pytest --cov=app`：
-- **后端单测**：**1,144 passed, 1 skipped, 0 failed**，总覆盖率 **93.36%**（远超 70% 企业要求与 80% 工程门槛）。
-  - 核心检索与图谱模块：`services/search.py` **97%**、`services/knowledge_graph.py` **97%**、`services/version_diff.py` **83%**、`services/document_publishing.py` **100%**、`services/pipelines.py` **97%**、`agent/dsh.py` **97%**、`agent/delivery.py` **96%**、`agent/citations.py` **96%**、`agent/relations.py` **99%**。
+执行 `cd backend && uv run pytest -q`：
+- **后端单测**：**1,157 passed, 2 skipped, 0 failed**，总覆盖率 **93.40%**（远超 70% 企业要求与 80% 工程门槛）。
+  - 核心检索、缓存与图谱模块：`services/search.py` **93%**、`services/knowledge_graph.py` **97%**、`services/version_diff.py` **83%**、`services/document_publishing.py` **100%**、`services/document_library.py` **97%**、`services/graph_admin.py` **98%**、`services/graph_build.py` **96%**、`services/pipelines.py` **97%**、`schemas/search.py` **100%**。
+  - 静态检查：`uv run ruff check .` 零告警通过。
 - **前端单测与构建**：`vitest` **114 passed**，`tsc --noEmit && vite build` 零错误通过。
 
 ---
@@ -101,14 +104,14 @@
 ## 七、可复现评测命令
 
 ```bash
-# 1. 检索层全量消融（structured-hybrid vs graph-hybrid vs graph-hybrid-rerank + Redis 缓存）
+# 1. 检索层四组消融（structured-hybrid / graph-hybrid × rerank=False/True，双层缓存禁用冷查 + 隔离预热热查）
 cd backend && uv run python scripts/eval_finoracle_bench.py --mode retrieval --out eval/results_retrieval.json
 
-# 2. 端到端 Agent 问答评测（30 题，6 类能力各 5 题）
+# 2. 端到端 Agent 问答全量评测（60 题，含真实 TTFT、唯一工具 ID 计数与拒答拆分）
 cd backend && set -a && source .env && set +a && \
-  uv run python scripts/eval_finoracle_bench.py --mode e2e --limit-per-category 5 \
+  uv run python scripts/eval_finoracle_bench.py --mode e2e --all \
   --username "$ADMIN_USERNAME" --password "$ADMIN_PASSWORD" --out eval/results_e2e.json
 
 # 3. 后端全量单测与覆盖率核验
-cd backend && uv run pytest --cov=app
+cd backend && uv run pytest -q
 ```
