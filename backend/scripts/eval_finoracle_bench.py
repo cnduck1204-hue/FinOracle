@@ -1,10 +1,10 @@
-"""FinOracle-Bench 统一评测脚本：支持检索层全量消融（structured-hybrid vs graph-hybrid vs +Reranker）
-与端到端问答评测（答案准确率、证据支持率、可信度校准、TTFT / P50 / P95 延迟分布）。
+"""FinOracle-Bench 统一评测脚本：支持检索层四组消融（structured-hybrid / graph-hybrid × rerank=False/True）
+与端到端问答评测（自动估算准确率、拒答拆分、证据支持率、可信度分布、真实 TTFT / 工具调用计数）。
 
 用法：
   cd backend
   uv run python scripts/eval_finoracle_bench.py --mode retrieval --out eval/results_retrieval.json
-  uv run python scripts/eval_finoracle_bench.py --mode e2e --limit-per-category 4 --out eval/results_e2e.json
+  uv run python scripts/eval_finoracle_bench.py --mode e2e --all --out eval/results_e2e.json
 """
 
 import argparse
@@ -15,6 +15,7 @@ import statistics
 import sys
 import time
 from collections import defaultdict
+from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
@@ -27,12 +28,18 @@ from app.core.config import SearchCacheSettings
 from app.db.session import SessionFactory
 from app.rag.pipelines import (
     GRAPH_HYBRID_PIPELINE,
-    GRAPH_RERANK_PIPELINE,
     STRUCTURED_PIPELINE,
     get_pipeline_registry,
 )
 from app.schemas.search import SearchRequest
 from app.services.search import search
+
+RETRIEVAL_GROUPS: tuple[tuple[str, str, bool], ...] = (
+    ("structured-hybrid", STRUCTURED_PIPELINE, False),
+    ("structured-hybrid-rerank", STRUCTURED_PIPELINE, True),
+    ("graph-hybrid", GRAPH_HYBRID_PIPELINE, False),
+    ("graph-hybrid-rerank", GRAPH_HYBRID_PIPELINE, True),
+)
 
 
 def percentile(values: list[float], p: float) -> float:
@@ -44,6 +51,18 @@ def percentile(values: list[float], p: float) -> float:
     hi = min(lo + 1, len(ordered) - 1)
     frac = idx - lo
     return ordered[lo] * (1 - frac) + ordered[hi] * frac
+
+
+def _distribution(values: list[float]) -> dict[str, Any]:
+    if not values:
+        return {"count": 0, "mean": None, "p50": None, "min": None, "max": None}
+    return {
+        "count": len(values),
+        "mean": round(statistics.mean(values), 2),
+        "p50": round(percentile(values, 0.50), 2),
+        "min": round(min(values), 2),
+        "max": round(max(values), 2),
+    }
 
 
 def load_bench(path: Path) -> list[dict[str, Any]]:
@@ -92,7 +111,108 @@ def _eval_hits(item: dict[str, Any], results: list[Any], k: int) -> dict[str, fl
     }
 
 
-async def run_retrieval_eval(bench_path: Path, out_path: Path | None) -> dict[str, Any]:
+def parse_sse_stream_lines(
+    lines_with_ms: Iterable[tuple[float, str]],
+) -> dict[str, Any]:
+    """解析 SSE 原始行（带到达毫秒时间戳），返回 TTFT、工具计数与终态信息。"""
+    event_name = ""
+    ttft_ms: float | None = None
+    done_payload: dict[str, Any] | None = None
+    error_payload: dict[str, Any] | None = None
+    seen_protocol_frame = False
+    completed_tool_ids: set[str] = set()
+    seen_tool_events = 0
+    tool_events: list[dict[str, Any]] = []
+
+    for elapsed_ms, raw_line in lines_with_ms:
+        line = raw_line.rstrip("\r\n")
+        if not line:
+            event_name = ""
+            continue
+        if line.startswith("event:"):
+            event_name = line[6:].strip()
+            continue
+        if not line.startswith("data:"):
+            continue
+        data_str = line[5:].strip()
+        if not data_str:
+            continue
+        try:
+            data = json.loads(data_str)
+        except ValueError:
+            continue
+
+        if event_name in (
+            "turn",
+            "model",
+            "progress",
+            "tool",
+            "answer_delta",
+            "paragraph",
+            "done",
+        ):
+            seen_protocol_frame = True
+
+        if event_name == "answer_delta":
+            text = data.get("text") if isinstance(data, dict) else None
+            if ttft_ms is None and isinstance(text, str) and text.strip():
+                ttft_ms = round(elapsed_ms, 1)
+        elif event_name == "tool" and isinstance(data, dict):
+            seen_tool_events += 1
+            state = data.get("state")
+            tool_id = data.get("id")
+            if state in ("completed", "failed", "interrupted") and tool_id:
+                completed_tool_ids.add(str(tool_id))
+                tool_events.append(
+                    {
+                        "id": str(tool_id),
+                        "tool": data.get("tool"),
+                        "state": state,
+                        "t_ms": round(elapsed_ms, 1),
+                    }
+                )
+        elif event_name == "done" and isinstance(data, dict):
+            done_payload = data
+        elif event_name == "error" and isinstance(data, dict):
+            error_payload = data
+
+    protocol_failed = done_payload is None or error_payload is not None
+    if completed_tool_ids:
+        tool_observation = "observed"
+    elif seen_protocol_frame and not protocol_failed:
+        tool_observation = "confirmed_zero"
+    else:
+        tool_observation = "missing"
+
+    return {
+        "ttft_ms": ttft_ms,
+        "tool_calls": len(completed_tool_ids)
+        if tool_observation != "missing"
+        else None,
+        "tool_observation": tool_observation,
+        "seen_tool_events": seen_tool_events,
+        "tool_events": tool_events,
+        "done_payload": done_payload or {},
+        "error_payload": error_payload,
+        "protocol_failed": protocol_failed,
+    }
+
+
+def rotated_groups(index: int) -> list[tuple[str, str, bool]]:
+    """按题索引轮换四组顺序，减少固定先后顺序带来的网络与连接池偏差。"""
+    n = len(RETRIEVAL_GROUPS)
+    shift = index % n
+    return list(RETRIEVAL_GROUPS[shift:] + RETRIEVAL_GROUPS[:shift])
+
+
+async def run_retrieval_eval(
+    bench_path: Path,
+    out_path: Path | None,
+    *,
+    top_k: int = 8,
+    online_k: int = 5,
+    warm_samples: int = 15,
+) -> dict[str, Any]:
     items = [
         q
         for q in load_bench(bench_path)
@@ -100,98 +220,164 @@ async def run_retrieval_eval(bench_path: Path, out_path: Path | None) -> dict[st
     ]
     registry = get_pipeline_registry()
     no_cache = SearchCache(settings=SearchCacheSettings(search_cache_enabled=False))
-    live_cache = get_search_cache()
-    await live_cache.bump_kb_version()
 
-    pipelines = [STRUCTURED_PIPELINE, GRAPH_HYBRID_PIPELINE, GRAPH_RERANK_PIPELINE]
-    report: dict[str, Any] = {
-        "question_count": len(items),
-        "pipelines": {},
+    per_group_latencies: dict[str, list[float]] = {g[0]: [] for g in RETRIEVAL_GROUPS}
+    per_group_r5: dict[str, list[dict[str, float]]] = {
+        g[0]: [] for g in RETRIEVAL_GROUPS
     }
+    per_group_r8: dict[str, list[dict[str, float]]] = {
+        g[0]: [] for g in RETRIEVAL_GROUPS
+    }
+    per_group_by_cat: dict[str, dict[str, list[dict[str, float]]]] = {
+        g[0]: defaultdict(list) for g in RETRIEVAL_GROUPS
+    }
+    per_group_details: dict[str, list[dict[str, Any]]] = {
+        g[0]: [] for g in RETRIEVAL_GROUPS
+    }
+    per_group_rerank_exec: dict[str, int] = {g[0]: 0 for g in RETRIEVAL_GROUPS}
+    per_group_rerank_fallback: dict[str, int] = {g[0]: 0 for g in RETRIEVAL_GROUPS}
 
-    for pipe in pipelines:
-        latencies: list[float] = []
-        r5_metrics: list[dict[str, float]] = []
-        r8_metrics: list[dict[str, float]] = []
-        by_cat: dict[str, list[dict[str, float]]] = defaultdict(list)
-
-        for q in items:
+    for idx, q in enumerate(items):
+        for group_name, pipe, use_rerank in rotated_groups(idx):
             req = SearchRequest(
                 query=q["query"],
                 pipeline=pipe,
-                top_k=8,
+                top_k=top_k,
                 include_repealed=bool(q.get("include_repealed", False)),
+                rerank=use_rerank,
             )
             t0 = time.perf_counter()
             async with SessionFactory() as db:
                 res = await search(req, db, registry, cache=no_cache)
-            latencies.append((time.perf_counter() - t0) * 1000)
+            elapsed_ms = (time.perf_counter() - t0) * 1000
+            per_group_latencies[group_name].append(elapsed_ms)
 
-            m5 = _eval_hits(q, res.results, 5)
-            m8 = _eval_hits(q, res.results, 8)
-            r5_metrics.append(m5)
-            r8_metrics.append(m8)
-            by_cat[q["category"]].append(m8)
+            rerank_executed = any(r.rerank_score is not None for r in res.results)
+            if use_rerank:
+                if rerank_executed:
+                    per_group_rerank_exec[group_name] += 1
+                elif len(res.results) > 1:
+                    per_group_rerank_fallback[group_name] += 1
 
-        def avg(rows: list[dict[str, float]], key: str) -> float:
-            return round(sum(r[key] for r in rows) / max(1, len(rows)), 4)
+            m5 = _eval_hits(q, res.results, online_k)
+            m8 = _eval_hits(q, res.results, top_k)
+            per_group_r5[group_name].append(m5)
+            per_group_r8[group_name].append(m8)
+            per_group_by_cat[group_name][q["category"]].append(m8)
+            per_group_details[group_name].append(
+                {
+                    "id": q["id"],
+                    "category": q["category"],
+                    "latency_ms": round(elapsed_ms, 1),
+                    "result_count": len(res.results),
+                    "rerank_executed": rerank_executed,
+                    f"doc_recall@{online_k}": round(m5["doc_recall"], 4),
+                    f"art_recall@{online_k}": round(m5["art_recall"], 4),
+                    f"doc_recall@{top_k}": round(m8["doc_recall"], 4),
+                    f"art_recall@{top_k}": round(m8["art_recall"], 4),
+                    f"mrr@{top_k}": round(m8["mrr"], 4),
+                    "top_chunks": [
+                        {
+                            "chunk_id": r.chunk_id,
+                            "document": r.document.title,
+                            "article": r.article,
+                            "score": round(r.score, 4),
+                            "graph_rank": r.graph_rank,
+                            "rerank_rank": r.rerank_rank,
+                        }
+                        for r in res.results
+                    ],
+                }
+            )
 
+    def avg(rows: list[dict[str, float]], key: str) -> float:
+        return round(sum(r[key] for r in rows) / max(1, len(rows)), 4)
+
+    report: dict[str, Any] = {
+        "question_count": len(items),
+        "config": {
+            "top_k": top_k,
+            "online_k": online_k,
+            "cold_cache_mode": "both_layers_disabled",
+            "group_rotation": True,
+        },
+        "pipelines": {},
+    }
+
+    for group_name, pipe, use_rerank in RETRIEVAL_GROUPS:
+        r5 = per_group_r5[group_name]
+        r8 = per_group_r8[group_name]
+        latencies = per_group_latencies[group_name]
+        by_cat = per_group_by_cat[group_name]
         cat_summary = {
             cat: {
                 "count": len(rows),
-                "doc_recall@8": avg(rows, "doc_recall"),
-                "all_docs_hit@8": avg(rows, "all_docs_hit"),
-                "multi_doc_hit@8": avg(rows, "multi_doc_hit"),
-                "art_recall@8": avg(rows, "art_recall"),
-                "mrr@8": avg(rows, "mrr"),
+                f"doc_recall@{top_k}": avg(rows, "doc_recall"),
+                f"all_docs_hit@{top_k}": avg(rows, "all_docs_hit"),
+                f"multi_doc_hit@{top_k}": avg(rows, "multi_doc_hit"),
+                f"art_recall@{top_k}": avg(rows, "art_recall"),
+                f"mrr@{top_k}": avg(rows, "mrr"),
             }
-            for cat, rows in by_cat.items()
+            for cat, rows in sorted(by_cat.items())
         }
 
-        report["pipelines"][pipe] = {
-            "doc_recall@5": avg(r5_metrics, "doc_recall"),
-            "doc_recall@8": avg(r8_metrics, "doc_recall"),
-            "all_docs_hit@8": avg(r8_metrics, "all_docs_hit"),
-            "art_recall@5": avg(r5_metrics, "art_recall"),
-            "art_recall@8": avg(r8_metrics, "art_recall"),
-            "mrr@8": avg(r8_metrics, "mrr"),
+        report["pipelines"][group_name] = {
+            "pipeline": pipe,
+            "rerank": use_rerank,
+            "rerank_executed_count": per_group_rerank_exec[group_name],
+            "rerank_fallback_count": per_group_rerank_fallback[group_name],
+            f"doc_recall@{online_k}": avg(r5, "doc_recall"),
+            f"doc_recall@{top_k}": avg(r8, "doc_recall"),
+            f"all_docs_hit@{top_k}": avg(r8, "all_docs_hit"),
+            f"art_recall@{online_k}": avg(r5, "art_recall"),
+            f"art_recall@{top_k}": avg(r8, "art_recall"),
+            f"mrr@{online_k}": avg(r5, "mrr"),
+            f"mrr@{top_k}": avg(r8, "mrr"),
             "latency_ms": {
-                "mean": round(statistics.mean(latencies), 1),
+                "mean": round(statistics.mean(latencies), 1) if latencies else 0.0,
                 "p50": round(percentile(latencies, 0.50), 1),
                 "p95": round(percentile(latencies, 0.95), 1),
             },
             "by_category": cat_summary,
+            "details": per_group_details[group_name],
         }
         print(
-            f"[{pipe}] doc_R@8={report['pipelines'][pipe]['doc_recall@8']:.3f} "
-            f"art_R@8={report['pipelines'][pipe]['art_recall@8']:.3f} "
-            f"MRR@8={report['pipelines'][pipe]['mrr@8']:.3f} "
-            f"cross_multi_doc={cat_summary.get('cross_regulation', {}).get('multi_doc_hit@8', 0):.3f} "
-            f"P50={report['pipelines'][pipe]['latency_ms']['p50']}ms "
-            f"P95={report['pipelines'][pipe]['latency_ms']['p95']}ms"
+            f"[{group_name}] doc_R@{online_k}={report['pipelines'][group_name][f'doc_recall@{online_k}']:.3f} "
+            f"doc_R@{top_k}={report['pipelines'][group_name][f'doc_recall@{top_k}']:.3f} "
+            f"art_R@{top_k}={report['pipelines'][group_name][f'art_recall@{top_k}']:.3f} "
+            f"MRR@{top_k}={report['pipelines'][group_name][f'mrr@{top_k}']:.3f} "
+            f"P50={report['pipelines'][group_name]['latency_ms']['p50']}ms "
+            f"P95={report['pipelines'][group_name]['latency_ms']['p95']}ms "
+            f"rerank_exec={per_group_rerank_exec[group_name]}/{len(items)}"
         )
 
-    # 额外测一次热缓存 P50 / P95（graph-hybrid）
+    # 隔离预热后测热缓存延迟与命中率（graph-hybrid）
+    live_cache = get_search_cache()
     warm_latencies: list[float] = []
-    for q in items[:15]:
+    warm_hits = 0
+    for q in items[:warm_samples]:
         req = SearchRequest(
             query=q["query"],
             pipeline=GRAPH_HYBRID_PIPELINE,
-            top_k=8,
+            top_k=online_k,
             include_repealed=bool(q.get("include_repealed", False)),
+            rerank=False,
         )
-        # 预热一次
         async with SessionFactory() as db:
-            await search(req, db, registry, cache=live_cache)
-        # 测热命中
+            first = await search(req, db, registry, cache=live_cache)
         t0 = time.perf_counter()
         async with SessionFactory() as db:
-            await search(req, db, registry, cache=live_cache)
-        warm_latencies.append((time.perf_counter() - t0) * 1000)
+            second = await search(req, db, registry, cache=live_cache)
+        elapsed_ms = (time.perf_counter() - t0) * 1000
+        warm_latencies.append(elapsed_ms)
+        if [r.chunk_id for r in first.results] == [r.chunk_id for r in second.results]:
+            warm_hits += 1
 
     report["warm_cache_graph_hybrid_ms"] = {
         "samples": len(warm_latencies),
-        "mean": round(statistics.mean(warm_latencies), 2),
+        "consistent_hits": warm_hits,
+        "hit_rate": round(warm_hits / max(1, len(warm_latencies)), 4),
+        "mean": round(statistics.mean(warm_latencies), 2) if warm_latencies else 0.0,
         "p50": round(percentile(warm_latencies, 0.50), 2),
         "p95": round(percentile(warm_latencies, 0.95), 2),
     }
@@ -240,21 +426,62 @@ def _fact_matches(kw: str, answer: str) -> bool:
     return False
 
 
-def _score_e2e_answer(item: dict[str, Any], payload: dict[str, Any]) -> dict[str, Any]:
+def _score_e2e_answer(
+    item: dict[str, Any],
+    payload: dict[str, Any],
+    *,
+    protocol_failed: bool = False,
+) -> dict[str, Any]:
     answer = payload.get("answer") or ""
-    status = payload.get("status") or ""
+    status = payload.get("status") or ("protocol_error" if protocol_failed else "")
     citations = payload.get("citations") or []
     confidence = payload.get("confidence") or {}
     should_refuse = bool(item.get("should_refuse", False))
 
+    if protocol_failed:
+        return {
+            "scoring_method": "auto_estimated",
+            "manual_review": None,
+            "accurate": False,
+            "legacy_accurate": False,
+            "has_citations": False,
+            "citation_count": 0,
+            "citation_doc_match": False,
+            "confidence_score": None,
+            "confidence_level": None,
+        }
+
     if should_refuse:
-        refused = status in ("refused", "insufficient") or any(
-            m in answer for m in _REFUSAL_MARKERS
+        structured_refusal = status in (
+            "insufficient_evidence",
+            "refused",
+            "insufficient",
+        )
+        textual_refusal = any(m in answer for m in _REFUSAL_MARKERS)
+        has_citations = bool(citations)
+        refusal_with_citations = textual_refusal and has_citations
+        contradictory_refusal_phrase = (
+            textual_refusal
+            and status == "answered"
+            and len(answer.strip()) > 120
+            and has_citations
+        )
+        legacy_refused = structured_refusal or textual_refusal
+        strict_refused = structured_refusal or (
+            textual_refusal and not contradictory_refusal_phrase
         )
         return {
-            "accurate": refused,
-            "refused": refused,
-            "has_citations": bool(citations),
+            "scoring_method": "auto_estimated",
+            "manual_review": None,
+            "accurate": strict_refused,
+            "legacy_accurate": legacy_refused,
+            "refused": strict_refused,
+            "structured_refusal": structured_refusal,
+            "textual_refusal": textual_refusal,
+            "refusal_with_citations": refusal_with_citations,
+            "contradictory_refusal_phrase": contradictory_refusal_phrase,
+            "has_citations": has_citations,
+            "citation_count": len(citations),
             "citation_doc_match": True,
             "confidence_score": confidence.get("score"),
             "confidence_level": confidence.get("level"),
@@ -263,7 +490,6 @@ def _score_e2e_answer(item: dict[str, Any], payload: dict[str, Any]) -> dict[str
     key_facts = item.get("key_facts") or []
     matched_facts = sum(1 for kw in key_facts if _fact_matches(kw, answer))
     fact_ratio = matched_facts / len(key_facts) if key_facts else 1.0
-    # 关键事实命中 >= 50% 且非空答复视为准确（特殊情形：如“百分之十”与“10%”为同义表达）
     accurate = bool(answer.strip()) and (
         fact_ratio >= 0.5 or (len(key_facts) <= 2 and matched_facts >= 1)
     )
@@ -277,7 +503,10 @@ def _score_e2e_answer(item: dict[str, Any], payload: dict[str, Any]) -> dict[str
         bool(exp_docs & cited_docs) if (exp_docs and citations) else False
     )
     return {
+        "scoring_method": "auto_estimated",
+        "manual_review": None,
         "accurate": accurate,
+        "legacy_accurate": accurate,
         "fact_ratio": round(fact_ratio, 3),
         "has_citations": bool(citations),
         "citation_count": len(citations),
@@ -293,18 +522,21 @@ async def run_e2e_eval(
     api_base: str,
     username: str,
     password: str,
-    limit_per_category: int,
+    limit_per_category: int | None,
     out_path: Path | None,
     timeout: float = 180.0,
 ) -> dict[str, Any]:
     all_items = load_bench(bench_path)
-    selected: list[dict[str, Any]] = []
-    counts: dict[str, int] = defaultdict(int)
-    for q in all_items:
-        cat = q["category"]
-        if counts[cat] < limit_per_category:
-            selected.append(q)
-            counts[cat] += 1
+    if limit_per_category is None:
+        selected = all_items
+    else:
+        selected = []
+        counts: dict[str, int] = defaultdict(int)
+        for q in all_items:
+            cat = q["category"]
+            if counts[cat] < limit_per_category:
+                selected.append(q)
+                counts[cat] += 1
 
     async with httpx.AsyncClient(base_url=api_base, timeout=timeout) as client:
         login = await client.post(
@@ -318,6 +550,7 @@ async def run_e2e_eval(
         results: list[dict[str, Any]] = []
         ttfts: list[float] = []
         totals: list[float] = []
+        tool_counts: list[int] = []
 
         for idx, q in enumerate(selected, 1):
             sess = await client.post("/api/v1/chat/sessions", headers=headers)
@@ -325,54 +558,54 @@ async def run_e2e_eval(
             session_id = sess.json()["id"]
 
             t0 = time.perf_counter()
-            ttft_ms: float | None = None
-            done_payload: dict[str, Any] = {}
-            tool_count = 0
+            raw_lines: list[tuple[float, str]] = []
+            try:
+                async with client.stream(
+                    "POST",
+                    "/api/v1/chat/stream",
+                    headers=headers,
+                    json={"session_id": session_id, "question": q["query"]},
+                ) as resp:
+                    resp.raise_for_status()
+                    async for raw_line in resp.aiter_lines():
+                        raw_lines.append(((time.perf_counter() - t0) * 1000, raw_line))
+                parsed = parse_sse_stream_lines(raw_lines)
+            except httpx.HTTPError as err:
+                parsed = {
+                    "ttft_ms": None,
+                    "tool_calls": None,
+                    "tool_observation": "missing",
+                    "seen_tool_events": 0,
+                    "tool_events": [],
+                    "done_payload": {},
+                    "error_payload": {"code": type(err).__name__},
+                    "protocol_failed": True,
+                }
 
-            async with client.stream(
-                "POST",
-                "/api/v1/chat/stream",
-                headers=headers,
-                json={"session_id": session_id, "question": q["query"]},
-            ) as resp:
-                resp.raise_for_status()
-                event_name = ""
-                async for raw_line in resp.aiter_lines():
-                    if raw_line.startswith("event:"):
-                        event_name = raw_line[6:].strip()
-                    elif raw_line.startswith("data:"):
-                        data_str = raw_line[5:].strip()
-                        if not data_str:
-                            continue
-                        try:
-                            data = json.loads(data_str)
-                        except ValueError:
-                            continue
-                        if event_name == "answer_delta" and ttft_ms is None:
-                            ttft_ms = (time.perf_counter() - t0) * 1000
-                        elif event_name == "tool" and data.get("state") in (
-                            "completed",
-                            "failed",
-                        ):
-                            tool_count += 1
-                        elif event_name == "done":
-                            done_payload = data
-
-            total_ms = (time.perf_counter() - t0) * 1000
-            if ttft_ms is None:
-                ttft_ms = total_ms
-            ttfts.append(ttft_ms)
+            total_ms = round((time.perf_counter() - t0) * 1000, 1)
             totals.append(total_ms)
+            if parsed["ttft_ms"] is not None:
+                ttfts.append(parsed["ttft_ms"])
+            if parsed["tool_calls"] is not None:
+                tool_counts.append(parsed["tool_calls"])
 
-            scored = _score_e2e_answer(q, done_payload)
+            done_payload = parsed["done_payload"]
+            scored = _score_e2e_answer(
+                q, done_payload, protocol_failed=parsed["protocol_failed"]
+            )
             row = {
                 "id": q["id"],
                 "category": q["category"],
                 "should_refuse": q.get("should_refuse", False),
-                "status": done_payload.get("status"),
-                "ttft_ms": round(ttft_ms, 1),
-                "total_ms": round(total_ms, 1),
-                "tool_calls": tool_count,
+                "status": done_payload.get("status")
+                if not parsed["protocol_failed"]
+                else "protocol_error",
+                "protocol_failed": parsed["protocol_failed"],
+                "ttft_ms": parsed["ttft_ms"],
+                "total_ms": total_ms,
+                "tool_calls": parsed["tool_calls"],
+                "tool_observation": parsed["tool_observation"],
+                "tool_events": parsed["tool_events"],
                 **scored,
                 "answer_preview": (done_payload.get("answer") or "")[:140],
             }
@@ -380,34 +613,44 @@ async def run_e2e_eval(
             print(
                 f"[{idx}/{len(selected)}] {q['id']} ({q['category']}) "
                 f"acc={scored['accurate']} cit={scored.get('citation_count', 0)} "
-                f"conf={scored.get('confidence_score')} ttft={row['ttft_ms']}ms total={row['total_ms']}ms"
+                f"tools={row['tool_calls']} ttft={row['ttft_ms']}ms total={row['total_ms']}ms"
             )
 
     answerable = [r for r in results if not r["should_refuse"]]
     refusals = [r for r in results if r["should_refuse"]]
+    protocol_failures = [r for r in results if r["protocol_failed"]]
+
     by_cat: dict[str, dict[str, Any]] = {}
     for cat in sorted({r["category"] for r in results}):
         rows = [r for r in results if r["category"] == cat]
+        cat_ttfts = [r["ttft_ms"] for r in rows if r["ttft_ms"] is not None]
+        cat_tools = [r["tool_calls"] for r in rows if r["tool_calls"] is not None]
         by_cat[cat] = {
             "count": len(rows),
             "accuracy": round(sum(1 for r in rows if r["accurate"]) / len(rows), 4),
-            "avg_ttft_ms": round(statistics.mean(r["ttft_ms"] for r in rows), 1),
+            "legacy_accuracy": round(
+                sum(1 for r in rows if r["legacy_accurate"]) / len(rows), 4
+            ),
+            "protocol_failures": sum(1 for r in rows if r["protocol_failed"]),
+            "ttft_observed": len(cat_ttfts),
+            "avg_ttft_ms": round(statistics.mean(cat_ttfts), 1) if cat_ttfts else None,
             "avg_total_ms": round(statistics.mean(r["total_ms"] for r in rows), 1),
+            "avg_tool_calls": round(statistics.mean(cat_tools), 2)
+            if cat_tools
+            else None,
         }
 
-    conf_correct = [
-        r["confidence_score"]
-        for r in answerable
-        if r["accurate"] and r["confidence_score"] is not None
-    ]
-    conf_refusal = [
-        r["confidence_score"] for r in refusals if r["confidence_score"] is not None
-    ]
-
     summary = {
+        "scoring_method": "auto_estimated",
         "total_questions": len(results),
+        "answerable_count": len(answerable),
+        "refusal_count": len(refusals),
+        "protocol_failure_count": len(protocol_failures),
         "overall_accuracy": round(
             sum(1 for r in results if r["accurate"]) / max(1, len(results)), 4
+        ),
+        "legacy_overall_accuracy": round(
+            sum(1 for r in results if r["legacy_accurate"]) / max(1, len(results)), 4
         ),
         "answerable_accuracy": round(
             sum(1 for r in answerable if r["accurate"]) / max(1, len(answerable)), 4
@@ -415,6 +658,19 @@ async def run_e2e_eval(
         "refusal_accuracy": round(
             sum(1 for r in refusals if r["accurate"]) / max(1, len(refusals)), 4
         ),
+        "refusal_breakdown": {
+            "denominator": len(refusals),
+            "structured_refusal": sum(
+                1 for r in refusals if r.get("structured_refusal")
+            ),
+            "textual_refusal": sum(1 for r in refusals if r.get("textual_refusal")),
+            "refusal_with_citations": sum(
+                1 for r in refusals if r.get("refusal_with_citations")
+            ),
+            "contradictory_refusal_phrase": sum(
+                1 for r in refusals if r.get("contradictory_refusal_phrase")
+            ),
+        },
         "evidence_support_rate": round(
             sum(1 for r in answerable if r["has_citations"]) / max(1, len(answerable)),
             4,
@@ -424,24 +680,55 @@ async def run_e2e_eval(
             / max(1, sum(1 for r in answerable if r["has_citations"])),
             4,
         ),
-        "confidence_calibration": {
-            "mean_correct_answerable": (
-                round(statistics.mean(conf_correct), 2) if conf_correct else None
+        "confidence_by_type": {
+            "answerable_accurate": _distribution(
+                [
+                    float(r["confidence_score"])
+                    for r in answerable
+                    if r["accurate"] and r["confidence_score"] is not None
+                ]
             ),
-            "mean_refusal": (
-                round(statistics.mean(conf_refusal), 2) if conf_refusal else None
+            "answerable_inaccurate": _distribution(
+                [
+                    float(r["confidence_score"])
+                    for r in answerable
+                    if not r["accurate"] and r["confidence_score"] is not None
+                ]
+            ),
+            "refusal_structured": _distribution(
+                [
+                    float(r["confidence_score"])
+                    for r in refusals
+                    if r.get("structured_refusal") and r["confidence_score"] is not None
+                ]
+            ),
+            "refusal_textual_only": _distribution(
+                [
+                    float(r["confidence_score"])
+                    for r in refusals
+                    if not r.get("structured_refusal")
+                    and r.get("textual_refusal")
+                    and r["confidence_score"] is not None
+                ]
             ),
         },
+        "tool_stats": {
+            "observed_questions": len(tool_counts),
+            "mean": round(statistics.mean(tool_counts), 2) if tool_counts else None,
+            "max": max(tool_counts) if tool_counts else None,
+            "multi_tool_questions": sum(1 for c in tool_counts if c >= 2),
+        },
         "latency_ms": {
-            "ttft_p50": round(percentile(ttfts, 0.50), 1),
-            "ttft_p95": round(percentile(ttfts, 0.95), 1),
+            "ttft_observed_count": len(ttfts),
+            "ttft_coverage": round(len(ttfts) / max(1, len(results)), 4),
+            "ttft_p50": round(percentile(ttfts, 0.50), 1) if ttfts else None,
+            "ttft_p95": round(percentile(ttfts, 0.95), 1) if ttfts else None,
             "total_p50": round(percentile(totals, 0.50), 1),
             "total_p95": round(percentile(totals, 0.95), 1),
         },
         "by_category": by_cat,
         "details": results,
     }
-    print("\n=== E2E SUMMARY ===")
     print(
         json.dumps(
             {k: v for k, v in summary.items() if k != "details"},
@@ -467,6 +754,12 @@ def main() -> int:
     parser.add_argument("--username", default="admin")
     parser.add_argument("--password", default="Admin@123456")
     parser.add_argument("--limit-per-category", type=int, default=4)
+    parser.add_argument(
+        "--all",
+        action="store_true",
+        dest="run_all",
+        help="运行全量评测集（忽略 --limit-per-category）",
+    )
     parser.add_argument("--timeout", type=float, default=180.0)
     args = parser.parse_args()
 
@@ -479,7 +772,7 @@ def main() -> int:
                 api_base=args.api_base,
                 username=args.username,
                 password=args.password,
-                limit_per_category=args.limit_per_category,
+                limit_per_category=None if args.run_all else args.limit_per_category,
                 out_path=args.out,
                 timeout=args.timeout,
             )
