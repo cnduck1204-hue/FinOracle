@@ -1,56 +1,126 @@
 {
-  "total_questions": 30,
-  "overall_accuracy": 0.9667,
-  "answerable_accuracy": 0.96,
-  "refusal_accuracy": 1.0,
-  "evidence_support_rate": 0.96,
+  "scoring_method": "auto_estimated",
+  "total_questions": 60,
+  "answerable_count": 50,
+  "refusal_count": 10,
+  "protocol_failure_count": 0,
+  "overall_accuracy": 0.9,
+  "legacy_overall_accuracy": 0.9667,
+  "answerable_accuracy": 0.98,
+  "refusal_accuracy": 0.5,
+  "refusal_breakdown": {
+    "denominator": 10,
+    "structured_refusal": 0,
+    "textual_refusal": 9,
+    "refusal_with_citations": 4,
+    "contradictory_refusal_phrase": 4
+  },
+  "evidence_support_rate": 1.0,
   "citation_doc_accuracy": 1.0,
-  "confidence_calibration": {
-    "mean_correct_answerable": 74.96,
-    "mean_refusal": 83.67
+  "confidence_by_type": {
+    "answerable_accurate": {
+      "count": 49,
+      "mean": 78.43,
+      "p50": 80.0,
+      "min": 44.0,
+      "max": 89.0
+    },
+    "answerable_inaccurate": {
+      "count": 1,
+      "mean": 61.0,
+      "p50": 61.0,
+      "min": 61.0,
+      "max": 61.0
+    },
+    "refusal_structured": {
+      "count": 0,
+      "mean": null,
+      "p50": null,
+      "min": null,
+      "max": null
+    },
+    "refusal_textual_only": {
+      "count": 5,
+      "mean": 73.2,
+      "p50": 83.0,
+      "min": 35.0,
+      "max": 83.0
+    }
+  },
+  "tool_stats": {
+    "observed_questions": 60,
+    "mean": 1.85,
+    "max": 5,
+    "multi_tool_questions": 34
   },
   "latency_ms": {
-    "ttft_p50": 3728.7,
-    "ttft_p95": 6702.9,
-    "total_p50": 3728.7,
-    "total_p95": 6702.9
+    "ttft_observed_count": 60,
+    "ttft_coverage": 1.0,
+    "ttft_p50": 500.8,
+    "ttft_p95": 1721.9,
+    "total_p50": 3214.4,
+    "total_p95": 6521.3
   },
   "by_category": {
     "cross_regulation": {
-      "count": 5,
+      "count": 10,
       "accuracy": 1.0,
-      "avg_ttft_ms": 5768.0,
-      "avg_total_ms": 5768.0
+      "legacy_accuracy": 1.0,
+      "protocol_failures": 0,
+      "ttft_observed": 10,
+      "avg_ttft_ms": 505.4,
+      "avg_total_ms": 4858.7,
+      "avg_tool_calls": 2.7
     },
     "exact_article": {
-      "count": 5,
+      "count": 10,
       "accuracy": 1.0,
-      "avg_ttft_ms": 2786.2,
-      "avg_total_ms": 2786.2
+      "legacy_accuracy": 1.0,
+      "protocol_failures": 0,
+      "ttft_observed": 10,
+      "avg_ttft_ms": 941.4,
+      "avg_total_ms": 1792.4,
+      "avg_tool_calls": 1
     },
     "multi_article": {
-      "count": 5,
-      "accuracy": 0.8,
-      "avg_ttft_ms": 5019.4,
-      "avg_total_ms": 5019.4
+      "count": 10,
+      "accuracy": 1.0,
+      "legacy_accuracy": 1.0,
+      "protocol_failures": 0,
+      "ttft_observed": 10,
+      "avg_ttft_ms": 428.4,
+      "avg_total_ms": 4940.8,
+      "avg_tool_calls": 2.5
     },
     "semantic_query": {
-      "count": 5,
+      "count": 10,
       "accuracy": 1.0,
-      "avg_ttft_ms": 3767.1,
-      "avg_total_ms": 3767.1
+      "legacy_accuracy": 1.0,
+      "protocol_failures": 0,
+      "ttft_observed": 10,
+      "avg_ttft_ms": 826.3,
+      "avg_total_ms": 3324.6,
+      "avg_tool_calls": 1.9
     },
     "temporal_version": {
-      "count": 5,
-      "accuracy": 1.0,
-      "avg_ttft_ms": 2981.4,
-      "avg_total_ms": 2981.4
+      "count": 10,
+      "accuracy": 0.9,
+      "legacy_accuracy": 0.9,
+      "protocol_failures": 0,
+      "ttft_observed": 10,
+      "avg_ttft_ms": 854.9,
+      "avg_total_ms": 2354.6,
+      "avg_tool_calls": 1.4
     },
     "unanswerable_refusal": {
-      "count": 5,
-      "accuracy": 1.0,
-      "avg_ttft_ms": 4276.8,
-      "avg_total_ms": 4276.8
+      "count": 10,
+      "accuracy": 0.5,
+      "legacy_accuracy": 0.9,
+      "protocol_failures": 0,
+      "ttft_observed": 10,
+      "avg_ttft_ms": 881.7,
+      "avg_total_ms": 3101.8,
+      "avg_tool_calls": 1.6
     }
   },
   "details": [
@@ -58,506 +128,2145 @@
       "id": "FO-EX-01",
       "category": "exact_article",
       "should_refuse": false,
-      "status": "partial",
-      "ttft_ms": 2538.5,
-      "total_ms": 2538.5,
-      "tool_calls": 0,
+      "status": "answered",
+      "protocol_failed": false,
+      "ttft_ms": 836.0,
+      "total_ms": 1575.8,
+      "tool_calls": 1,
+      "tool_observation": "observed",
+      "tool_events": [
+        {
+          "id": "f5f5d78e-d0ea-47f0-a227-44171eef8c00",
+          "tool": "get_article",
+          "state": "completed",
+          "t_ms": 555.5
+        }
+      ],
+      "scoring_method": "auto_estimated",
+      "manual_review": null,
       "accurate": true,
+      "legacy_accurate": true,
       "fact_ratio": 1.0,
       "has_citations": true,
       "citation_count": 1,
       "citation_doc_match": true,
-      "confidence_score": 62,
+      "confidence_score": 79,
       "confidence_level": "medium",
-      "answer_preview": "**《中华人民共和国商业银行法》第十三条**（2015年修正）规定如下：[1]\n\n| 机构类型 | 注册资本最低限额 |\n|---|---|\n| 全国性商业银行 | 十亿元人民币 |\n| 城市商业银行 | 一亿元人民币 |\n| 农村商业银行 | 五千万元人民币 |\n\n第十三条还另"
+      "answer_preview": "## 结论\n\n《中华人民共和国商业银行法》（2015年修正）第十三条规定，注册资本最低限额分三档，均为实缴资本：\n\n| 商业银行类型 | 注册资本最低限额 |\n|---|---|\n| 全国性商业银行 | 十亿元人民币 |\n| 城市商业银行 | 一亿元人民币 |\n| 农村商业银行 "
     },
     {
       "id": "FO-EX-02",
       "category": "exact_article",
       "should_refuse": false,
       "status": "answered",
-      "ttft_ms": 3161.6,
-      "total_ms": 3161.6,
-      "tool_calls": 0,
+      "protocol_failed": false,
+      "ttft_ms": 824.2,
+      "total_ms": 1621.3,
+      "tool_calls": 1,
+      "tool_observation": "observed",
+      "tool_events": [
+        {
+          "id": "5ed209cc-0276-41ab-b7e0-4ce96659c7fd",
+          "tool": "get_article",
+          "state": "completed",
+          "t_ms": 415.7
+        }
+      ],
+      "scoring_method": "auto_estimated",
+      "manual_review": null,
       "accurate": true,
-      "fact_ratio": 1.0,
-      "has_citations": true,
-      "citation_count": 1,
-      "citation_doc_match": true,
-      "confidence_score": 81,
-      "confidence_level": "high",
-      "answer_preview": "**《商业银行资本管理办法》第二十六条**（2023年发布版本）规定的各级资本充足率最低要求如下：\n\n| 项目 | 最低要求 |\n|---|---|\n| 核心一级资本充足率 | 5% |\n| 一级资本充足率 | 6% |\n| 资本充足率 | 8% |\n\n原文为：“商业银行各级资本"
-    },
-    {
-      "id": "FO-EX-03",
-      "category": "exact_article",
-      "should_refuse": false,
-      "status": "answered",
-      "ttft_ms": 2826.2,
-      "total_ms": 2826.2,
-      "tool_calls": 0,
-      "accurate": true,
+      "legacy_accurate": true,
       "fact_ratio": 1.0,
       "has_citations": true,
       "citation_count": 1,
       "citation_doc_match": true,
       "confidence_score": 80,
       "confidence_level": "high",
-      "answer_preview": "**《商业银行金融资产风险分类办法》第六条（2023年发布）**\n\n金融资产根据风险程度分为五类：**正常类、关注类、次级类、可疑类、损失类**；**后三类（次级类、可疑类、损失类）合称不良资产**。[1]\n\n五类的划分标准：\n\n| 类别 | 划分标准 |\n|---|---|\n|"
+      "answer_preview": "## 结论\n\n《商业银行资本管理办法》（国家金融监督管理总局令2023年第4号）第二十六条规定，各级资本充足率的最低要求如下：\n\n| 层级 | 最低要求 |\n|---|---|\n| 核心一级资本充足率 | 不得低于5% |\n| 一级资本充足率 | 不得低于6% |\n| 资本充足率"
+    },
+    {
+      "id": "FO-EX-03",
+      "category": "exact_article",
+      "should_refuse": false,
+      "status": "answered",
+      "protocol_failed": false,
+      "ttft_ms": 1185.3,
+      "total_ms": 2224.5,
+      "tool_calls": 1,
+      "tool_observation": "observed",
+      "tool_events": [
+        {
+          "id": "b603d6d2-ab0f-459e-91d7-f7fa0888419f",
+          "tool": "get_article",
+          "state": "completed",
+          "t_ms": 536.6
+        }
+      ],
+      "scoring_method": "auto_estimated",
+      "manual_review": null,
+      "accurate": true,
+      "legacy_accurate": true,
+      "fact_ratio": 1.0,
+      "has_citations": true,
+      "citation_count": 1,
+      "citation_doc_match": true,
+      "confidence_score": 79,
+      "confidence_level": "medium",
+      "answer_preview": "## 结论\n\n按风险程度分为**正常类、关注类、次级类、可疑类、损失类**五类，其中后三类（次级类、可疑类、损失类）合称不良资产 [1]。\n\n## 条文要点（第六条）\n\n| 类别 | 界定要点 |\n|---|---|\n| 正常类 | 债务人能够履行合同，没有客观证据表明本金、利息"
     },
     {
       "id": "FO-EX-04",
       "category": "exact_article",
       "should_refuse": false,
-      "status": "partial",
-      "ttft_ms": 3397.7,
-      "total_ms": 3397.7,
-      "tool_calls": 0,
+      "status": "answered",
+      "protocol_failed": false,
+      "ttft_ms": 1235.3,
+      "total_ms": 1975.8,
+      "tool_calls": 1,
+      "tool_observation": "observed",
+      "tool_events": [
+        {
+          "id": "89b338d5-d9d6-44b8-82dd-8557d8a0d9c1",
+          "tool": "get_article",
+          "state": "completed",
+          "t_ms": 866.4
+        }
+      ],
+      "scoring_method": "auto_estimated",
+      "manual_review": null,
       "accurate": true,
+      "legacy_accurate": true,
       "fact_ratio": 1.0,
       "has_citations": true,
       "citation_count": 1,
       "citation_doc_match": true,
-      "confidence_score": 61,
-      "confidence_level": "medium",
-      "answer_preview": "## 《公司法》第四十七条：有限责任公司股东认缴出资期限\n\n**条文原文（2023年修订，2024年7月1日起施行）：**\n\n> 第四十七条 有限责任公司的注册资本为在公司登记机关登记的全体股东认缴的出资额。全体股东认缴的出资额由股东按照公司章程的规定自公司成立之日起五年内缴足。"
+      "confidence_score": 80,
+      "confidence_level": "high",
+      "answer_preview": "## 结论\n\n《中华人民共和国公司法》（2023年修订，2024年7月1日起施行）第四十七条规定，有限责任公司全体股东认缴的出资额，应在公司成立之日起五年内缴足。\n\n## 条文要点\n\n- 注册资本是公司登记机关登记的全体股东认缴的出资额。\n- 全体股东应当按照公司章程的规定，自公"
     },
     {
       "id": "FO-EX-05",
       "category": "exact_article",
       "should_refuse": false,
       "status": "partial",
-      "ttft_ms": 2007.0,
-      "total_ms": 2007.0,
-      "tool_calls": 0,
+      "protocol_failed": false,
+      "ttft_ms": 879.6,
+      "total_ms": 1498.0,
+      "tool_calls": 1,
+      "tool_observation": "observed",
+      "tool_events": [
+        {
+          "id": "c6214959-4ad1-4ff9-aa1e-12665740cf36",
+          "tool": "get_article",
+          "state": "completed",
+          "t_ms": 583.8
+        }
+      ],
+      "scoring_method": "auto_estimated",
+      "manual_review": null,
       "accurate": true,
+      "legacy_accurate": true,
       "fact_ratio": 1.0,
       "has_citations": true,
       "citation_count": 1,
       "citation_doc_match": true,
-      "confidence_score": 63,
+      "confidence_score": 65,
       "confidence_level": "medium",
-      "answer_preview": "《中华人民共和国中国人民银行法》第三条规定：\n\n> 第三条 货币政策目标是保持货币币值的稳定，并以此促进经济增长。[1]\n\n即货币政策目标包含两层：稳定币值，以及在此基础上促进经济增长；币值稳定是首要的、前置的目标，经济增长是“以此”促进的结果。\n\n部分问题暂缺少可核对的制度依据"
+      "answer_preview": "《中华人民共和国中国人民银行法》第三条对货币政策目标的规定是：\n\n> 货币政策目标是保持货币币值的稳定，并以此促进经济增长。[1]\n\n部分问题暂缺少可核对的制度依据。"
     },
     {
-      "id": "FO-SM-01",
-      "category": "semantic_query",
+      "id": "FO-EX-06",
+      "category": "exact_article",
       "should_refuse": false,
       "status": "answered",
-      "ttft_ms": 3334.4,
-      "total_ms": 3334.4,
-      "tool_calls": 0,
+      "protocol_failed": false,
+      "ttft_ms": 962.3,
+      "total_ms": 1708.6,
+      "tool_calls": 1,
+      "tool_observation": "observed",
+      "tool_events": [
+        {
+          "id": "c51acd65-616e-49b6-b967-982b222ffc81",
+          "tool": "get_article",
+          "state": "completed",
+          "t_ms": 485.8
+        }
+      ],
+      "scoring_method": "auto_estimated",
+      "manual_review": null,
       "accurate": true,
-      "fact_ratio": 1.0,
-      "has_citations": true,
-      "citation_count": 3,
-      "citation_doc_match": true,
-      "confidence_score": 86,
-      "confidence_level": "high",
-      "answer_preview": "**结论：至少归为次级类。**\n\n依据《商业银行金融资产风险分类办法》第十一条：商业银行应将符合下列情况之一的金融资产至少归为次级类——\n\n> （一）本金、利息或收益逾期超过90天；\n> （二）金融资产已发生信用减值；\n> （三）债务人或金融资产的外部评级大幅下调，导致债务人的履"
-    },
-    {
-      "id": "FO-SM-02",
-      "category": "semantic_query",
-      "should_refuse": false,
-      "status": "answered",
-      "ttft_ms": 2721.6,
-      "total_ms": 2721.6,
-      "tool_calls": 0,
-      "accurate": true,
-      "fact_ratio": 1.0,
-      "has_citations": true,
-      "citation_count": 2,
-      "citation_doc_match": true,
-      "confidence_score": 88,
-      "confidence_level": "high",
-      "answer_preview": "**结论：储备资本要求为风险加权资产的 2.5%，由核心一级资本满足。**\n\n《商业银行资本管理办法》（2023年发布）第二十七条规定：\n\n> “商业银行应在最低资本要求的基础上计提储备资本。储备资本要求为风险加权资产的2.5%，由核心一级资本来满足。国家金融监督管理总局有权根据"
-    },
-    {
-      "id": "FO-SM-03",
-      "category": "semantic_query",
-      "should_refuse": false,
-      "status": "answered",
-      "ttft_ms": 4158.1,
-      "total_ms": 4158.1,
-      "tool_calls": 0,
-      "accurate": true,
-      "fact_ratio": 1.0,
-      "has_citations": true,
-      "citation_count": 4,
-      "citation_doc_match": true,
-      "confidence_score": 85,
-      "confidence_level": "high",
-      "answer_preview": "**结论：提供保管箱服务时，金融机构应当了解保管箱的**实际使用人**，并按“登记四项要素 + 留存证件复印件或影印件”的要求办理。**\n\n依据《金融机构客户尽职调查和客户身份资料及交易记录保存管理办法》第十条，原文为：\n\n> 第十条 金融机构提供保管箱服务时，应当了解保管箱的实"
-    },
-    {
-      "id": "FO-SM-04",
-      "category": "semantic_query",
-      "should_refuse": false,
-      "status": "partial",
-      "ttft_ms": 5919.6,
-      "total_ms": 5919.6,
-      "tool_calls": 0,
-      "accurate": true,
-      "fact_ratio": 1.0,
-      "has_citations": true,
-      "citation_count": 4,
-      "citation_doc_match": true,
-      "confidence_score": 68,
-      "confidence_level": "medium",
-      "answer_preview": "## 结论\n\n核心依据是《银行保险机构消费者权益保护管理办法》（2022年发布）第九条。该条要求银行保险机构建立**消费者权益保护审查机制**，对面向消费者的产品和服务在产品设计开发、定价管理、协议制定、营销宣传等环节进行消费者权益保护审查，目的是\"从源头上防范\"侵害消费者权益的"
-    },
-    {
-      "id": "FO-SM-05",
-      "category": "semantic_query",
-      "should_refuse": false,
-      "status": "answered",
-      "ttft_ms": 2701.6,
-      "total_ms": 2701.6,
-      "tool_calls": 0,
-      "accurate": true,
-      "fact_ratio": 1.0,
-      "has_citations": true,
-      "citation_count": 3,
-      "citation_doc_match": true,
-      "confidence_score": 88,
-      "confidence_level": "high",
-      "answer_preview": "**结论：适用“权责对应、最小必要”原则。**\n\n《银行保险机构消费者权益保护管理办法》（2022年发布，现行有效）第四十七条规定：\n\n> 第四十七条 银行保险机构处理和使用个人信息的业务和信息系统，遵循权责对应、最小必要原则设置访问、操作权限，落实授权审批流程，实现异常操作行为"
-    },
-    {
-      "id": "FO-MA-01",
-      "category": "multi_article",
-      "should_refuse": false,
-      "status": "partial",
-      "ttft_ms": 4965.0,
-      "total_ms": 4965.0,
-      "tool_calls": 0,
-      "accurate": true,
-      "fact_ratio": 1.0,
-      "has_citations": true,
-      "citation_count": 3,
-      "citation_doc_match": true,
-      "confidence_score": 67,
-      "confidence_level": "medium",
-      "answer_preview": "## 一、最低资本充足率要求\n\n《商业银行资本管理办法》第二十六条规定，各级资本充足率不得低于：\n\n| 指标 | 最低要求 |\n|---|---|\n| 核心一级资本充足率 | 5% |\n| 一级资本充足率 | 6% |\n| 资本充足率 | 8% |\n\n[1]\n\n## 二、储备资本"
-    },
-    {
-      "id": "FO-MA-02",
-      "category": "multi_article",
-      "should_refuse": false,
-      "status": "answered",
-      "ttft_ms": 7279.7,
-      "total_ms": 7279.7,
-      "tool_calls": 0,
-      "accurate": true,
-      "fact_ratio": 1.0,
-      "has_citations": true,
-      "citation_count": 7,
-      "citation_doc_match": true,
-      "confidence_score": 85,
-      "confidence_level": "high",
-      "answer_preview": "## 结论：五类划分与「逾期90天」底线\n\n《商业银行金融资产风险分类办法》（2023年发布，登记时效状态为有效）按风险程度将金融资产分为正常、关注、次级、可疑、损失五类，后三类合称不良。其中，逾期超过90天是划入次级类（不良）的底线要求之一。\n\n### 五类标准（原文要点）\n\n"
-    },
-    {
-      "id": "FO-MA-03",
-      "category": "multi_article",
-      "should_refuse": false,
-      "status": "answered",
-      "ttft_ms": 3473.8,
-      "total_ms": 3473.8,
-      "tool_calls": 0,
-      "accurate": false,
-      "fact_ratio": 0.4,
-      "has_citations": true,
-      "citation_count": 2,
-      "citation_doc_match": true,
-      "confidence_score": 84,
-      "confidence_level": "high",
-      "answer_preview": "## 一、注册资本最低限额（第十三条，2015年修正版）\n\n| 商业银行类型 | 注册资本最低限额 |\n|---|---|\n| 全国性商业银行 | 十亿元人民币 |\n| 城市商业银行 | 一亿元人民币 |\n| 农村商业银行 | 五千万元人民币 |\n\n要点：注册资本应当是**实缴资"
-    },
-    {
-      "id": "FO-MA-04",
-      "category": "multi_article",
-      "should_refuse": false,
-      "status": "partial",
-      "ttft_ms": 5917.4,
-      "total_ms": 5917.4,
-      "tool_calls": 0,
-      "accurate": true,
-      "fact_ratio": 1.0,
-      "has_citations": true,
-      "citation_count": 8,
-      "citation_doc_match": true,
-      "confidence_score": 70,
-      "confidence_level": "medium",
-      "answer_preview": "## 一、产品上线前的消费者权益保护审查\n\n**第九条**要求机构建立消费者权益保护审查机制、健全审查工作制度，审查覆盖“设计开发、定价管理、协议制定、营销宣传”等环节，目的是从源头防范侵害消费者权益的行为；并明确“推出新产品和服务或者现有产品和服务涉及消费者利益的条款发生重大变"
-    },
-    {
-      "id": "FO-MA-05",
-      "category": "multi_article",
-      "should_refuse": false,
-      "status": "partial",
-      "ttft_ms": 3461.0,
-      "total_ms": 3461.0,
-      "tool_calls": 0,
-      "accurate": true,
-      "fact_ratio": 1.0,
-      "has_citations": true,
-      "citation_count": 3,
-      "citation_doc_match": true,
-      "confidence_score": 69,
-      "confidence_level": "medium",
-      "answer_preview": "## 一、有限责任公司股东认缴出资期限\n\n《中华人民共和国公司法》（2023年修订，2024年7月1日施行）第四十七条规定：有限责任公司的注册资本为在公司登记机关登记的全体股东认缴的出资额，全体股东认缴的出资额由股东按照公司章程的规定**自公司成立之日起五年内缴足**；同时明确，"
-    },
-    {
-      "id": "FO-CR-01",
-      "category": "cross_regulation",
-      "should_refuse": false,
-      "status": "answered",
-      "ttft_ms": 4738.4,
-      "total_ms": 4738.4,
-      "tool_calls": 0,
-      "accurate": true,
-      "fact_ratio": 0.667,
-      "has_citations": true,
-      "citation_count": 5,
-      "citation_doc_match": true,
-      "confidence_score": 88,
-      "confidence_level": "high",
-      "answer_preview": "## 结论\n\n针对违反风险分类监管要求的行为，《商业银行金融资产风险分类办法》自身只规定了监管措施（第四十一条），行政处罚则要援引《银行业监督管理法》等法律、行政法规；两部规范共同构成处罚和监管措施的依据框架。\n\n## 一、《商业银行金融资产风险分类办法》（2023年发布）直接规"
-    },
-    {
-      "id": "FO-CR-02",
-      "category": "cross_regulation",
-      "should_refuse": false,
-      "status": "answered",
-      "ttft_ms": 5711.5,
-      "total_ms": 5711.5,
-      "tool_calls": 0,
-      "accurate": true,
-      "fact_ratio": 1.0,
-      "has_citations": true,
-      "citation_count": 6,
-      "citation_doc_match": true,
-      "confidence_score": 86,
-      "confidence_level": "high",
-      "answer_preview": "## 一、行政责任：监管措施与行政处罚（主要依据《上市公司股东减持股份管理暂行办法》，2025年修订）\n\n**1. 中国证监会可以采取监管措施**\n\n上市公司股东减持股份违反本办法及中国证监会其他规定的，为防范市场风险、维护市场秩序，中国证监会可以采取“责令购回违规减持股份并向上"
-    },
-    {
-      "id": "FO-CR-03",
-      "category": "cross_regulation",
-      "should_refuse": false,
-      "status": "answered",
-      "ttft_ms": 7107.1,
-      "total_ms": 7107.1,
-      "tool_calls": 0,
-      "accurate": true,
-      "fact_ratio": 1.0,
-      "has_citations": true,
-      "citation_count": 8,
-      "citation_doc_match": true,
-      "confidence_score": 89,
-      "confidence_level": "high",
-      "answer_preview": "## 一、判断标准：什么情况属于“偿付能力不达标”\n\n根据《保险公司偿付能力管理规定》（2021年发布，现行有效）第八条，保险公司同时符合以下三项监管要求的，为偿付能力达标公司：\n\n1. 核心偿付能力充足率不低于50%；\n2. 综合偿付能力充足率不低于100%；\n3. 风险综合评"
-    },
-    {
-      "id": "FO-CR-04",
-      "category": "cross_regulation",
-      "should_refuse": false,
-      "status": "answered",
-      "ttft_ms": 5074.5,
-      "total_ms": 5074.5,
-      "tool_calls": 0,
-      "accurate": true,
-      "fact_ratio": 1.0,
-      "has_citations": true,
-      "citation_count": 6,
-      "citation_doc_match": true,
-      "confidence_score": 91,
-      "confidence_level": "high",
-      "answer_preview": "## 一、关于存款准备金交存\n\n**《中华人民共和国商业银行法》第三十二条**规定：“商业银行应当按照中国人民银行的规定，向中国人民银行交存存款准备金，留足备付金。”[1]\n\n**《中华人民共和国中国人民银行法》第二十三条**把“要求银行业金融机构按照规定的比例交存存款准备金”列"
-    },
-    {
-      "id": "FO-CR-05",
-      "category": "cross_regulation",
-      "should_refuse": false,
-      "status": "partial",
-      "ttft_ms": 6208.7,
-      "total_ms": 6208.7,
-      "tool_calls": 0,
-      "accurate": true,
-      "fact_ratio": 1.0,
-      "has_citations": true,
-      "citation_count": 5,
-      "citation_doc_match": true,
-      "confidence_score": 67,
-      "confidence_level": "medium",
-      "answer_preview": "# 尽职调查办法与《反洗钱法》的责任衔接\n\n**结论：** 办法本身不另设罚则，而是通过**转致条款**把处罚直接指向《反洗钱法》。办法规定“义务”，《反洗钱法》规定“责任与处罚幅度”，二者构成“义务—责任”的对应关系。\n\n## 一、转致条款：办法不自行设定处罚\n\n《金融机构客户"
-    },
-    {
-      "id": "FO-TV-01",
-      "category": "temporal_version",
-      "should_refuse": false,
-      "status": "partial",
-      "ttft_ms": 1774.5,
-      "total_ms": 1774.5,
-      "tool_calls": 0,
-      "accurate": true,
-      "fact_ratio": 1.0,
-      "has_citations": false,
-      "citation_count": 0,
-      "citation_doc_match": false,
-      "confidence_score": 35,
-      "confidence_level": "low",
-      "answer_preview": "**结论：《商业银行资本管理办法（试行）》目前不再有效，已被废止。**\n\n根据制度登记信息：\n\n也就是说，该办法属于2012年发布的试行版本，目前已失效，不能再作为现行监管依据。\n\n如果您需要，我可以进一步核查：具体是哪部制度废止了它、现行有效的是哪一版本（例如现行的《商业银行资"
-    },
-    {
-      "id": "FO-TV-02",
-      "category": "temporal_version",
-      "should_refuse": false,
-      "status": "partial",
-      "ttft_ms": 5223.6,
-      "total_ms": 5223.6,
-      "tool_calls": 0,
-      "accurate": true,
+      "legacy_accurate": true,
       "fact_ratio": 1.0,
       "has_citations": true,
       "citation_count": 1,
       "citation_doc_match": true,
-      "confidence_score": 60,
+      "confidence_score": 79,
       "confidence_level": "medium",
-      "answer_preview": "## 版本概况\n\n| 项目 | 2021年旧版 | 2025年新版 |\n|---|---|---|\n| 条文总数 | 65条 | 67条 |\n| 新增 | — | 2条 |\n| 删除 | — | 0条 |\n| 修订 | — | 57条 |\n| 未变 | — | 8条 |\n| 变动"
+      "answer_preview": "## 结论\n\n根据《中华人民共和国证券投资基金法》第十三条第二项的规定，设立管理公开募集基金的基金管理公司，注册资本**不低于一亿元人民币**，且必须为**实缴货币资本**。[1]\n\n## 条文要点\n\n第十三条要求设立管理公开募集基金的基金管理公司须具备下列条件，并经国务院证券监"
     },
     {
-      "id": "FO-TV-03",
-      "category": "temporal_version",
+      "id": "FO-EX-07",
+      "category": "exact_article",
       "should_refuse": false,
-      "status": "answered",
-      "ttft_ms": 2101.0,
-      "total_ms": 2101.0,
-      "tool_calls": 0,
+      "status": "partial",
+      "protocol_failed": false,
+      "ttft_ms": 712.1,
+      "total_ms": 1646.7,
+      "tool_calls": 1,
+      "tool_observation": "observed",
+      "tool_events": [
+        {
+          "id": "6a743bb6-056e-41cc-8e9a-6b1565709d17",
+          "tool": "get_article",
+          "state": "completed",
+          "t_ms": 428.2
+        }
+      ],
+      "scoring_method": "auto_estimated",
+      "manual_review": null,
       "accurate": true,
-      "fact_ratio": 1.0,
-      "has_citations": true,
-      "citation_count": 1,
-      "citation_doc_match": true,
-      "confidence_score": 86,
-      "confidence_level": "high",
-      "answer_preview": "《中华人民共和国公司法》（2023年修订）在库内时效登记为现行有效。登记生效日为 2024-07-01。[1]\n\n- 发布（修订通过）日期：2023年12月29日\n- 施行日期：2024年7月1日\n- 《中华人民共和国公司法》（2023年修订）在库内时效登记为现行有效。登记生效日"
-    },
-    {
-      "id": "FO-TV-04",
-      "category": "temporal_version",
-      "should_refuse": false,
-      "status": "answered",
-      "ttft_ms": 2471.9,
-      "total_ms": 2471.9,
-      "tool_calls": 0,
-      "accurate": true,
+      "legacy_accurate": true,
       "fact_ratio": 0.5,
+      "has_citations": true,
+      "citation_count": 1,
+      "citation_doc_match": true,
+      "confidence_score": 62,
+      "confidence_level": "medium",
+      "answer_preview": "## 结论\n\n依据《中华人民共和国外资银行管理条例》第八条，外商独资银行和中外合资银行的注册资本最低限额为 **10 亿元人民币**或等值的自由兑换货币，并且注册资本必须是实缴资本。[1]\n\n## 第八条核心要点\n\n| 事项 | 规定 |\n|---|---|\n| 注册资本最低限额"
+    },
+    {
+      "id": "FO-EX-08",
+      "category": "exact_article",
+      "should_refuse": false,
+      "status": "answered",
+      "protocol_failed": false,
+      "ttft_ms": 958.7,
+      "total_ms": 1570.1,
+      "tool_calls": 1,
+      "tool_observation": "observed",
+      "tool_events": [
+        {
+          "id": "1ff616ef-1217-4854-a40f-6bade7a70e1e",
+          "tool": "get_article",
+          "state": "completed",
+          "t_ms": 716.3
+        }
+      ],
+      "scoring_method": "auto_estimated",
+      "manual_review": null,
+      "accurate": true,
+      "legacy_accurate": true,
+      "fact_ratio": 1.0,
       "has_citations": true,
       "citation_count": 1,
       "citation_doc_match": true,
       "confidence_score": 83,
       "confidence_level": "high",
-      "answer_preview": "《中华人民共和国反洗钱法》（2024年修订）在库内时效登记为现行有效。[1]\n\n不过，登记记录中**生效日期字段为空**，因此我无法依据当前可核验的数据确认其具体施行日期，也不宜凭记忆给出具体日期。如需确认施行日期，建议以全国人大或中国政府网发布的修订决定和主席令原文为准。\n\n如"
+      "answer_preview": "《中华人民共和国商业银行法》第三十九条第一款第（三）项规定：对同一借款人的贷款余额与商业银行资本余额的比例**不得超过百分之十（10%）**。[1]\n\n同条其他资产负债比例要点（摘要）：\n- 资本充足率不得低于百分之八（8%）；\n- 流动性资产余额与流动性负债余额的比例不得低于百"
     },
     {
-      "id": "FO-TV-05",
-      "category": "temporal_version",
+      "id": "FO-EX-09",
+      "category": "exact_article",
+      "should_refuse": false,
+      "status": "answered",
+      "protocol_failed": false,
+      "ttft_ms": 992.2,
+      "total_ms": 2275.3,
+      "tool_calls": 1,
+      "tool_observation": "observed",
+      "tool_events": [
+        {
+          "id": "77fe028e-4f34-4559-8d12-b11aed75f378",
+          "tool": "get_article",
+          "state": "completed",
+          "t_ms": 607.5
+        }
+      ],
+      "scoring_method": "auto_estimated",
+      "manual_review": null,
+      "accurate": true,
+      "legacy_accurate": true,
+      "fact_ratio": 1.0,
+      "has_citations": true,
+      "citation_count": 1,
+      "citation_doc_match": true,
+      "confidence_score": 80,
+      "confidence_level": "high",
+      "answer_preview": "## 结论\n\n《中华人民共和国公司法》（2023年修订，2024年7月1日起施行）第一百二十一条要求，股份有限公司董事会中审计委员会的成员须为**三名以上**；并且，**过半数成员**不得在公司担任除董事以外的其他职务，也不得与公司存在任何可能影响其独立客观判断的关系。[1]\n\n"
+    },
+    {
+      "id": "FO-EX-10",
+      "category": "exact_article",
       "should_refuse": false,
       "status": "partial",
-      "ttft_ms": 3336.1,
-      "total_ms": 3336.1,
-      "tool_calls": 0,
+      "protocol_failed": false,
+      "ttft_ms": 828.4,
+      "total_ms": 1827.5,
+      "tool_calls": 1,
+      "tool_observation": "observed",
+      "tool_events": [
+        {
+          "id": "5c14d105-c486-4e0b-b22b-878070840405",
+          "tool": "get_article",
+          "state": "completed",
+          "t_ms": 461.8
+        }
+      ],
+      "scoring_method": "auto_estimated",
+      "manual_review": null,
       "accurate": true,
+      "legacy_accurate": true,
       "fact_ratio": 1.0,
       "has_citations": true,
       "citation_count": 1,
       "citation_doc_match": true,
       "confidence_score": 61,
       "confidence_level": "medium",
-      "answer_preview": "**结论：现行有效。**\n\n系统登记信息：\n\n| 项目 | 内容 |\n|---|---|\n| 制度名称 | 商业银行资本管理办法 |\n| 版本 | 2023年发布（当前发布版） |\n| 时效状态 | 《商业银行资本管理办法》（2023年发布）在库内时效登记为现行有效。[1] |\n"
+      "answer_preview": "## 结论\n\n《银行保险机构消费者权益保护管理办法》第二十三条对营销宣传作出两项禁止性要求，一是禁止欺诈、隐瞒或误导性宣传，二是禁止虚假或引人误解的宣传。[1]\n\n## 条文内容\n\n第二十三条原文规定：银行保险机构不得进行欺诈、隐瞒或者误导性的宣传，不得作夸大产品收益或者服务权益"
+    },
+    {
+      "id": "FO-SM-01",
+      "category": "semantic_query",
+      "should_refuse": false,
+      "status": "answered",
+      "protocol_failed": false,
+      "ttft_ms": 273.8,
+      "total_ms": 3246.9,
+      "tool_calls": 2,
+      "tool_observation": "observed",
+      "tool_events": [
+        {
+          "id": "c3d4ae8e-f073-46cb-8151-80244e9a8e0a",
+          "tool": "search_knowledge",
+          "state": "completed",
+          "t_ms": 893.2
+        },
+        {
+          "id": "3d00bc71-fd27-44d4-bcc7-9aced1fff53e",
+          "tool": "search_knowledge",
+          "state": "completed",
+          "t_ms": 1085.0
+        }
+      ],
+      "scoring_method": "auto_estimated",
+      "manual_review": null,
+      "accurate": true,
+      "legacy_accurate": true,
+      "fact_ratio": 0.5,
+      "has_citations": true,
+      "citation_count": 5,
+      "citation_doc_match": true,
+      "confidence_score": 87,
+      "confidence_level": "high",
+      "answer_preview": "## 结论\n\n本金或利息逾期超过 90 天，在风险分类上**至少应归为次级类**（即最低是次级类，若同时符合更严的条件则应上调至可疑类或损失类）。\n\n## 核心依据\n\n《商业银行金融资产风险分类办法》（中国银行保险监督管理委员会、中国人民银行令2023年第1号，2023年7月1日"
+    },
+    {
+      "id": "FO-SM-02",
+      "category": "semantic_query",
+      "should_refuse": false,
+      "status": "answered",
+      "protocol_failed": false,
+      "ttft_ms": 1265.6,
+      "total_ms": 2740.1,
+      "tool_calls": 1,
+      "tool_observation": "observed",
+      "tool_events": [
+        {
+          "id": "0894e39f-d9cc-476f-a96b-0eb8d77b93a5",
+          "tool": "search_knowledge",
+          "state": "completed",
+          "t_ms": 721.6
+        }
+      ],
+      "scoring_method": "auto_estimated",
+      "manual_review": null,
+      "accurate": true,
+      "legacy_accurate": true,
+      "fact_ratio": 1.0,
+      "has_citations": true,
+      "citation_count": 2,
+      "citation_doc_match": true,
+      "confidence_score": 87,
+      "confidence_level": "high",
+      "answer_preview": "## 结论\n\n根据《商业银行资本管理办法》（国家金融监督管理总局令2023年第4号，2024年1月1日起施行）第二十七条：商业银行应当在最低资本要求的基础上计提储备资本，储备资本要求为风险加权资产的 **2.5%**，并由**核心一级资本**来满足。\n\n## 条文要点\n\n- 计提"
+    },
+    {
+      "id": "FO-SM-03",
+      "category": "semantic_query",
+      "should_refuse": false,
+      "status": "partial",
+      "protocol_failed": false,
+      "ttft_ms": 233.2,
+      "total_ms": 2854.3,
+      "tool_calls": 2,
+      "tool_observation": "observed",
+      "tool_events": [
+        {
+          "id": "4cbd6a38-95a5-4643-8309-62655bb97b96",
+          "tool": "search_knowledge",
+          "state": "completed",
+          "t_ms": 689.1
+        },
+        {
+          "id": "e839f397-c565-470c-acb5-bf1ff810ef2e",
+          "tool": "search_knowledge",
+          "state": "completed",
+          "t_ms": 884.0
+        }
+      ],
+      "scoring_method": "auto_estimated",
+      "manual_review": null,
+      "accurate": true,
+      "legacy_accurate": true,
+      "fact_ratio": 1.0,
+      "has_citations": true,
+      "citation_count": 2,
+      "citation_doc_match": true,
+      "confidence_score": 67,
+      "confidence_level": "medium",
+      "answer_preview": "## 结论\n\n依据《金融机构客户尽职调查和客户身份资料及交易记录保存管理办法》第十条，金融机构提供保管箱服务时，应当履行两项义务：一是了解保管箱的实际使用人并登记其身份信息；二是留存其身份证件复印件或影印件。[1]\n\n## 核心要求\n\n| 义务 | 具体内容 |\n|---|---"
+    },
+    {
+      "id": "FO-SM-04",
+      "category": "semantic_query",
+      "should_refuse": false,
+      "status": "answered",
+      "protocol_failed": false,
+      "ttft_ms": 1931.0,
+      "total_ms": 5026.7,
+      "tool_calls": 4,
+      "tool_observation": "observed",
+      "tool_events": [
+        {
+          "id": "dad62e14-326d-4669-b54f-bba6a30323db",
+          "tool": "search_knowledge",
+          "state": "completed",
+          "t_ms": 881.4
+        },
+        {
+          "id": "59c8b407-2276-479e-a845-cae5326feb73",
+          "tool": "search_knowledge",
+          "state": "completed",
+          "t_ms": 1066.8
+        },
+        {
+          "id": "034e4101-7b90-47b8-ad05-4fc264801f88",
+          "tool": "get_article",
+          "state": "completed",
+          "t_ms": 1606.1
+        },
+        {
+          "id": "15576018-c75c-499a-a78a-87d5fb0e03ce",
+          "tool": "get_article",
+          "state": "completed",
+          "t_ms": 1612.5
+        }
+      ],
+      "scoring_method": "auto_estimated",
+      "manual_review": null,
+      "accurate": true,
+      "legacy_accurate": true,
+      "fact_ratio": 1.0,
+      "has_citations": true,
+      "citation_count": 7,
+      "citation_doc_match": true,
+      "confidence_score": 88,
+      "confidence_level": "high",
+      "answer_preview": "## 结论\n\n核心机制是“消费者权益保护审查”：银行保险机构须建立消保审查机制并健全审查工作制度；在推出新产品和服务时，以及现有产品和服务的涉消费者利益条款发生重大变化时，都必须开展该审查，且消保部门负责牵头组织、督促指导。[1] [2]\n\n## 主要制度依据\n\n《银行保险机构消"
+    },
+    {
+      "id": "FO-SM-05",
+      "category": "semantic_query",
+      "should_refuse": false,
+      "status": "partial",
+      "protocol_failed": false,
+      "ttft_ms": 1195.0,
+      "total_ms": 2493.4,
+      "tool_calls": 1,
+      "tool_observation": "observed",
+      "tool_events": [
+        {
+          "id": "5583ce0d-fe84-4c79-8b9c-bc0e3f6a7524",
+          "tool": "search_knowledge",
+          "state": "completed",
+          "t_ms": 855.4
+        }
+      ],
+      "scoring_method": "auto_estimated",
+      "manual_review": null,
+      "accurate": true,
+      "legacy_accurate": true,
+      "fact_ratio": 1.0,
+      "has_citations": true,
+      "citation_count": 3,
+      "citation_doc_match": true,
+      "confidence_score": 70,
+      "confidence_level": "medium",
+      "answer_preview": "## 结论\n\n依据《银行保险机构消费者权益保护管理办法》（中国银行保险监督管理委员会令2022年第9号）第四十七条，银行保险机构处理和使用个人信息的业务和信息系统，应当遵循**权责对应、最小必要**两项原则设置访问、操作权限，并落实授权审批流程、实现对异常操作行为的有效监控和干预"
+    },
+    {
+      "id": "FO-SM-06",
+      "category": "semantic_query",
+      "should_refuse": false,
+      "status": "answered",
+      "protocol_failed": false,
+      "ttft_ms": 1229.9,
+      "total_ms": 3240.1,
+      "tool_calls": 2,
+      "tool_observation": "observed",
+      "tool_events": [
+        {
+          "id": "ec976aaf-6cfe-412b-8cb5-bdc1f2e1449a",
+          "tool": "search_knowledge",
+          "state": "completed",
+          "t_ms": 756.8
+        },
+        {
+          "id": "60aa2c14-9ae4-451f-8496-c5d8a7ecd68a",
+          "tool": "search_knowledge",
+          "state": "completed",
+          "t_ms": 917.4
+        }
+      ],
+      "scoring_method": "auto_estimated",
+      "manual_review": null,
+      "accurate": true,
+      "legacy_accurate": true,
+      "fact_ratio": 1.0,
+      "has_citations": true,
+      "citation_count": 5,
+      "citation_doc_match": true,
+      "confidence_score": 86,
+      "confidence_level": "high",
+      "answer_preview": "## 结论\n\n均适用。《金融机构客户尽职调查和客户身份资料及交易记录保存管理办法》（2025年发布）第四十七条明确将这三类机构纳入适用范围。\n\n## 核心条文\n\n第四十七条：银行卡清算机构、网络支付清算机构、网络小额贷款公司以及从事汇兑业务、基金销售业务、保险专业代理和保险经纪业"
+    },
+    {
+      "id": "FO-SM-07",
+      "category": "semantic_query",
+      "should_refuse": false,
+      "status": "partial",
+      "protocol_failed": false,
+      "ttft_ms": 344.3,
+      "total_ms": 3741.5,
+      "tool_calls": 2,
+      "tool_observation": "observed",
+      "tool_events": [
+        {
+          "id": "82cdf3df-30c5-4105-a341-756c2d327a99",
+          "tool": "search_knowledge",
+          "state": "completed",
+          "t_ms": 984.3
+        },
+        {
+          "id": "d0b152f9-fa40-415d-bc27-29de75b41a5a",
+          "tool": "search_knowledge",
+          "state": "completed",
+          "t_ms": 1183.7
+        }
+      ],
+      "scoring_method": "auto_estimated",
+      "manual_review": null,
+      "accurate": true,
+      "legacy_accurate": true,
+      "fact_ratio": 1.0,
+      "has_citations": true,
+      "citation_count": 2,
+      "citation_doc_match": true,
+      "confidence_score": 66,
+      "confidence_level": "medium",
+      "answer_preview": "## 结论\n\n按《中华人民共和国外资银行管理条例》，外国银行分行的业务范围以其经批准的外汇业务和对“除中国境内公民以外客户”的人民币业务为限；关于人民币业务的客户限制，条例将人民币业务对象限定为“除中国境内公民以外客户”，另有一项针对中国境内公民的例外：可以吸收每笔不少于50万元"
+    },
+    {
+      "id": "FO-SM-08",
+      "category": "semantic_query",
+      "should_refuse": false,
+      "status": "answered",
+      "protocol_failed": false,
+      "ttft_ms": 1249.8,
+      "total_ms": 2411.5,
+      "tool_calls": 1,
+      "tool_observation": "observed",
+      "tool_events": [
+        {
+          "id": "cbd8451c-d3a3-478b-b087-24859bba08d5",
+          "tool": "search_knowledge",
+          "state": "completed",
+          "t_ms": 901.7
+        }
+      ],
+      "scoring_method": "auto_estimated",
+      "manual_review": null,
+      "accurate": true,
+      "legacy_accurate": true,
+      "fact_ratio": 1.0,
+      "has_citations": true,
+      "citation_count": 3,
+      "citation_doc_match": true,
+      "confidence_score": 86,
+      "confidence_level": "high",
+      "answer_preview": "## 结论\n\n依据《商业银行金融资产风险分类办法》（中国银行保险监督管理委员会、中国人民银行令2023年第1号，2023年7月1日起施行）第五条，商业银行进行金融资产风险分类应当遵循**四项基本原则**：真实性、及时性、审慎性、独立性。[1]\n\n## 核心条文\n\n第五条 商业银行"
+    },
+    {
+      "id": "FO-SM-09",
+      "category": "semantic_query",
+      "should_refuse": false,
+      "status": "answered",
+      "protocol_failed": false,
+      "ttft_ms": 256.4,
+      "total_ms": 4352.8,
+      "tool_calls": 2,
+      "tool_observation": "observed",
+      "tool_events": [
+        {
+          "id": "a199d04f-8214-4cee-aa68-9145abe57c1b",
+          "tool": "search_knowledge",
+          "state": "completed",
+          "t_ms": 798.9
+        },
+        {
+          "id": "fa89aee8-2661-439b-ad80-5fbebdfa3b87",
+          "tool": "search_knowledge",
+          "state": "completed",
+          "t_ms": 942.3
+        }
+      ],
+      "scoring_method": "auto_estimated",
+      "manual_review": null,
+      "accurate": true,
+      "legacy_accurate": true,
+      "fact_ratio": 1.0,
+      "has_citations": true,
+      "citation_count": 2,
+      "citation_doc_match": true,
+      "confidence_score": 84,
+      "confidence_level": "high",
+      "answer_preview": "## 结论\n\n**由金融机构承担未履行客户尽职调查义务的法律责任。** 金融机构不能因为把尽职调查工作交托给第三方而免除自身责任。\n\n## 核心依据\n\n**《中华人民共和国反洗钱法》（2024年修订，2025年1月1日施行）第三十二条**\n\n- 金融机构依托第三方开展客户尽职调查"
+    },
+    {
+      "id": "FO-SM-10",
+      "category": "semantic_query",
+      "should_refuse": false,
+      "status": "answered",
+      "protocol_failed": false,
+      "ttft_ms": 283.7,
+      "total_ms": 3138.8,
+      "tool_calls": 2,
+      "tool_observation": "observed",
+      "tool_events": [
+        {
+          "id": "172d622b-1d65-4ef1-a765-b1d99dc73a4a",
+          "tool": "search_knowledge",
+          "state": "completed",
+          "t_ms": 998.1
+        },
+        {
+          "id": "708d922a-ef3e-4934-8f39-0a37fc6bec9f",
+          "tool": "search_knowledge",
+          "state": "completed",
+          "t_ms": 1170.5
+        }
+      ],
+      "scoring_method": "auto_estimated",
+      "manual_review": null,
+      "accurate": true,
+      "legacy_accurate": true,
+      "fact_ratio": 1.0,
+      "has_citations": true,
+      "citation_count": 3,
+      "citation_doc_match": true,
+      "confidence_score": 88,
+      "confidence_level": "high",
+      "answer_preview": "## 结论\n\n**最低利润留存比例为100%（占可分配利润的百分比）。**\n\n## 依据\n\n《商业银行资本管理办法》（国家金融监督管理总局令2023年第4号）第一百七十八条规定：对于资本充足率、一级资本充足率和核心一级资本充足率均满足最低资本要求，但不满足储备资本要求的商业银行，"
+    },
+    {
+      "id": "FO-MA-01",
+      "category": "multi_article",
+      "should_refuse": false,
+      "status": "answered",
+      "protocol_failed": false,
+      "ttft_ms": 1123.4,
+      "total_ms": 3773.7,
+      "tool_calls": 1,
+      "tool_observation": "observed",
+      "tool_events": [
+        {
+          "id": "1ad871c9-25bc-444d-8c47-06865cf8fae5",
+          "tool": "search_knowledge",
+          "state": "completed",
+          "t_ms": 818.0
+        }
+      ],
+      "scoring_method": "auto_estimated",
+      "manual_review": null,
+      "accurate": true,
+      "legacy_accurate": true,
+      "fact_ratio": 1.0,
+      "has_citations": true,
+      "citation_count": 4,
+      "citation_doc_match": true,
+      "confidence_score": 85,
+      "confidence_level": "high",
+      "answer_preview": "## 结论\n\n按《商业银行资本管理办法》（国家金融监督管理总局令2023年第4号，自2024年1月1日起施行），最低资本充足率要求与储备资本要求如下。如果银行各级资本充足率都不低于最低要求，但未达到储备资本要求，则利润留存比例按核心一级资本充足率区间分档执行；在最低档，可分配利润"
+    },
+    {
+      "id": "FO-MA-02",
+      "category": "multi_article",
+      "should_refuse": false,
+      "status": "answered",
+      "protocol_failed": false,
+      "ttft_ms": 305.8,
+      "total_ms": 4321.8,
+      "tool_calls": 2,
+      "tool_observation": "observed",
+      "tool_events": [
+        {
+          "id": "b21d256c-3202-48ae-b251-5f67b7e4a6e8",
+          "tool": "search_knowledge",
+          "state": "completed",
+          "t_ms": 898.5
+        },
+        {
+          "id": "8ce834a8-d002-4ec8-934e-769d61c99deb",
+          "tool": "search_knowledge",
+          "state": "completed",
+          "t_ms": 1092.3
+        }
+      ],
+      "scoring_method": "auto_estimated",
+      "manual_review": null,
+      "accurate": true,
+      "legacy_accurate": true,
+      "fact_ratio": 1.0,
+      "has_citations": true,
+      "citation_count": 6,
+      "citation_doc_match": true,
+      "confidence_score": 87,
+      "confidence_level": "high",
+      "answer_preview": "## 结论\n\n《商业银行金融资产风险分类办法》（银保监会、人民银行令2023年第1号，2023年7月1日施行）将金融资产按风险程度分为正常、关注、次级、可疑、损失五类，其中后三类（次级、可疑、损失）合称不良资产。逾期超过90天是“至少归为次级类”的底线要求之一。\n\n## 五类划分"
+    },
+    {
+      "id": "FO-MA-03",
+      "category": "multi_article",
+      "should_refuse": false,
+      "status": "answered",
+      "protocol_failed": false,
+      "ttft_ms": 433.5,
+      "total_ms": 2766.9,
+      "tool_calls": 2,
+      "tool_observation": "observed",
+      "tool_events": [
+        {
+          "id": "964f227b-1eda-4bea-b2a9-3aed2dffe1b8",
+          "tool": "get_article",
+          "state": "completed",
+          "t_ms": 820.4
+        },
+        {
+          "id": "20c06574-ff53-4232-b2d9-67fe2076639d",
+          "tool": "get_article",
+          "state": "completed",
+          "t_ms": 826.1
+        }
+      ],
+      "scoring_method": "auto_estimated",
+      "manual_review": null,
+      "accurate": true,
+      "legacy_accurate": true,
+      "fact_ratio": 1.0,
+      "has_citations": true,
+      "citation_count": 2,
+      "citation_doc_match": true,
+      "confidence_score": 84,
+      "confidence_level": "high",
+      "answer_preview": "## 结论\n\n《商业银行法》（2015年修正）对注册资本最低限额和贷款资产负债比例管理均有明确规定，分别见第十三条、第三十九条。\n\n## 一、注册资本最低限额（第十三条）\n\n| 商业银行类型 | 注册资本最低限额 |\n|---|---|\n| 全国性商业银行 | 十亿元人民币 |\n"
+    },
+    {
+      "id": "FO-MA-04",
+      "category": "multi_article",
+      "should_refuse": false,
+      "status": "answered",
+      "protocol_failed": false,
+      "ttft_ms": 260.2,
+      "total_ms": 5210.0,
+      "tool_calls": 3,
+      "tool_observation": "observed",
+      "tool_events": [
+        {
+          "id": "5d189752-15cb-4cec-af6f-665bea9ec50c",
+          "tool": "search_knowledge",
+          "state": "completed",
+          "t_ms": 1442.0
+        },
+        {
+          "id": "ddf7e194-f2d3-4d31-9118-cfd964710372",
+          "tool": "search_knowledge",
+          "state": "completed",
+          "t_ms": 1598.8
+        },
+        {
+          "id": "b675e760-c198-455d-80cb-d46b71e8388a",
+          "tool": "search_knowledge",
+          "state": "completed",
+          "t_ms": 1786.3
+        }
+      ],
+      "scoring_method": "auto_estimated",
+      "manual_review": null,
+      "accurate": true,
+      "legacy_accurate": true,
+      "fact_ratio": 1.0,
+      "has_citations": true,
+      "citation_count": 11,
+      "citation_doc_match": true,
+      "confidence_score": 88,
+      "confidence_level": "high",
+      "answer_preview": "## 结论\n\n《银行保险机构消费者权益保护管理办法》（中国银行保险监督管理委员会令2022年第9号，2023年3月1日起施行）对这三个方面分别有明确的制度性要求：上线前审查对应第九条的消保审查机制；营销宣传禁止行为主要对应第二十三条的虚假或误导宣传禁令，并延伸至第四十条的拒绝接收"
+    },
+    {
+      "id": "FO-MA-05",
+      "category": "multi_article",
+      "should_refuse": false,
+      "status": "partial",
+      "protocol_failed": false,
+      "ttft_ms": 490.6,
+      "total_ms": 3441.2,
+      "tool_calls": 2,
+      "tool_observation": "observed",
+      "tool_events": [
+        {
+          "id": "de4b0380-a8e8-411b-a4e2-db57ab31c5f0",
+          "tool": "search_knowledge",
+          "state": "completed",
+          "t_ms": 1253.4
+        },
+        {
+          "id": "6f44cff9-4b6d-4ded-b396-497a96d9ad52",
+          "tool": "search_knowledge",
+          "state": "completed",
+          "t_ms": 1440.4
+        }
+      ],
+      "scoring_method": "auto_estimated",
+      "manual_review": null,
+      "accurate": true,
+      "legacy_accurate": true,
+      "fact_ratio": 1.0,
+      "has_citations": true,
+      "citation_count": 3,
+      "citation_doc_match": true,
+      "confidence_score": 68,
+      "confidence_level": "medium",
+      "answer_preview": "## 结论\n\n根据2023年修订的《中华人民共和国公司法》，有限责任公司全体股东认缴的出资额须自公司成立之日起五年内缴足；该法自2024年7月1日起施行；施行前已设立且出资期限超过法定期限的公司，须逐步调整至法定期限以内。\n\n## 核心条文\n\n**出资期限（第四十七条）**\n\n有"
+    },
+    {
+      "id": "FO-MA-06",
+      "category": "multi_article",
+      "should_refuse": false,
+      "status": "answered",
+      "protocol_failed": false,
+      "ttft_ms": 510.7,
+      "total_ms": 3559.2,
+      "tool_calls": 2,
+      "tool_observation": "observed",
+      "tool_events": [
+        {
+          "id": "7b4a6805-7fe9-4254-a8ca-bbbee95607b3",
+          "tool": "search_knowledge",
+          "state": "completed",
+          "t_ms": 1176.1
+        },
+        {
+          "id": "097a2ec0-6ac4-4d24-a54e-ab4999220029",
+          "tool": "search_knowledge",
+          "state": "completed",
+          "t_ms": 1363.0
+        }
+      ],
+      "scoring_method": "auto_estimated",
+      "manual_review": null,
+      "accurate": true,
+      "legacy_accurate": true,
+      "fact_ratio": 1.0,
+      "has_citations": true,
+      "citation_count": 3,
+      "citation_doc_match": true,
+      "confidence_score": 86,
+      "confidence_level": "high",
+      "answer_preview": "## 结论\n\n依据《商业银行资本管理办法》（国家金融监督管理总局令2023年第4号，2024年1月1日起施行），监管机构按资本充足状况将商业银行分为**四类**；三级资本充足率的最低标准分别为：核心一级资本充足率不低于 5%、一级资本充足率不低于 6%、资本充足率不低于 8%。\n"
+    },
+    {
+      "id": "FO-MA-07",
+      "category": "multi_article",
+      "should_refuse": false,
+      "status": "answered",
+      "protocol_failed": false,
+      "ttft_ms": 268.0,
+      "total_ms": 4199.5,
+      "tool_calls": 2,
+      "tool_observation": "observed",
+      "tool_events": [
+        {
+          "id": "686db377-d5f9-462e-a15c-fd0f64f9fe5f",
+          "tool": "search_knowledge",
+          "state": "completed",
+          "t_ms": 1020.2
+        },
+        {
+          "id": "d93789af-63de-4987-90f0-50a3a9a019a3",
+          "tool": "search_knowledge",
+          "state": "completed",
+          "t_ms": 1232.9
+        }
+      ],
+      "scoring_method": "auto_estimated",
+      "manual_review": null,
+      "accurate": true,
+      "legacy_accurate": true,
+      "fact_ratio": 1.0,
+      "has_citations": true,
+      "citation_count": 5,
+      "citation_doc_match": true,
+      "confidence_score": 86,
+      "confidence_level": "high",
+      "answer_preview": "## 结论\n\n依据《保险公司偿付能力管理规定》（中国银行保险监督管理委员会令2021年第1号，2021年3月1日起施行），偿付能力达标必须**三项监管要求同时满足**；其中任意一项不符合，即为偿付能力不达标公司。\n\n## 一、三项核心监管指标（第八条）\n\n| 序号 | 指标 | "
+    },
+    {
+      "id": "FO-MA-08",
+      "category": "multi_article",
+      "should_refuse": false,
+      "status": "answered",
+      "protocol_failed": false,
+      "ttft_ms": 372.4,
+      "total_ms": 10206.1,
+      "tool_calls": 4,
+      "tool_observation": "observed",
+      "tool_events": [
+        {
+          "id": "4abae846-a559-454e-aa1f-235f734a1373",
+          "tool": "search_knowledge",
+          "state": "completed",
+          "t_ms": 852.6
+        },
+        {
+          "id": "9462ff6a-d3a7-411f-8310-e2072a4611a9",
+          "tool": "search_knowledge",
+          "state": "completed",
+          "t_ms": 1754.3
+        },
+        {
+          "id": "131fb297-120e-499d-95e4-e30574f92092",
+          "tool": "search_knowledge",
+          "state": "completed",
+          "t_ms": 2930.8
+        },
+        {
+          "id": "efd32ab4-70f6-44cd-a5b6-78d7fcb9da4d",
+          "tool": "search_knowledge",
+          "state": "completed",
+          "t_ms": 4067.8
+        }
+      ],
+      "scoring_method": "auto_estimated",
+      "manual_review": null,
+      "accurate": true,
+      "legacy_accurate": true,
+      "fact_ratio": 1.0,
+      "has_citations": true,
+      "citation_count": 13,
+      "citation_doc_match": true,
+      "confidence_score": 89,
+      "confidence_level": "high",
+      "answer_preview": "## 结论\n\n《保险销售行为管理办法》（国家金融监督管理总局令2023年第2号）以“行为阶段”为主线分为销售前、销售中、销售后三部分；其中销售前和销售中的规范分别集中在第二章、第三章。对保险中介机构和保险销售人员而言，只要其“受保险公司委托或者与其合作”，除个别仅针对保险公司的义"
+    },
+    {
+      "id": "FO-MA-09",
+      "category": "multi_article",
+      "should_refuse": false,
+      "status": "partial",
+      "protocol_failed": false,
+      "ttft_ms": 272.7,
+      "total_ms": 6999.7,
+      "tool_calls": 3,
+      "tool_observation": "observed",
+      "tool_events": [
+        {
+          "id": "4c1d0e97-188f-4a5c-8e30-95ac30addf9f",
+          "tool": "search_knowledge",
+          "state": "completed",
+          "t_ms": 1042.6
+        },
+        {
+          "id": "c590919b-01d5-459f-861d-e97bf966a1cf",
+          "tool": "search_knowledge",
+          "state": "completed",
+          "t_ms": 1211.9
+        },
+        {
+          "id": "111cc017-cfe8-40fa-ab1b-1604a649aaef",
+          "tool": "search_knowledge",
+          "state": "completed",
+          "t_ms": 1418.7
+        }
+      ],
+      "scoring_method": "auto_estimated",
+      "manual_review": null,
+      "accurate": true,
+      "legacy_accurate": true,
+      "fact_ratio": 1.0,
+      "has_citations": true,
+      "citation_count": 6,
+      "citation_doc_match": true,
+      "confidence_score": 70,
+      "confidence_level": "medium",
+      "answer_preview": "## 结论\n\n《中华人民共和国反洗钱法》（2024年修订，2025年1月1日施行）对金融机构设定两类核心义务：**建立客户尽职调查制度**（第二十八条至第三十三条）和**建立客户身份资料及交易记录保存制度**（第三十四条）。违反这两类义务将承担行政责任；其中，情节一般的情形依据第"
+    },
+    {
+      "id": "FO-MA-10",
+      "category": "multi_article",
+      "should_refuse": false,
+      "status": "answered",
+      "protocol_failed": false,
+      "ttft_ms": 246.5,
+      "total_ms": 4930.0,
+      "tool_calls": 4,
+      "tool_observation": "observed",
+      "tool_events": [
+        {
+          "id": "9a31f420-4e11-41f9-b41d-f34b5adcffda",
+          "tool": "get_article",
+          "state": "completed",
+          "t_ms": 599.8
+        },
+        {
+          "id": "eab95296-18e9-402c-a574-5dc13f2d2b64",
+          "tool": "search_knowledge",
+          "state": "completed",
+          "t_ms": 866.8
+        },
+        {
+          "id": "29765ec4-d75d-4243-a237-9a9fd445bb76",
+          "tool": "search_knowledge",
+          "state": "completed",
+          "t_ms": 2018.0
+        },
+        {
+          "id": "5aa7c0bd-3d22-49a8-b933-633dbdad4308",
+          "tool": "get_article",
+          "state": "completed",
+          "t_ms": 2024.8
+        }
+      ],
+      "scoring_method": "auto_estimated",
+      "manual_review": null,
+      "accurate": true,
+      "legacy_accurate": true,
+      "fact_ratio": 1.0,
+      "has_citations": true,
+      "citation_count": 4,
+      "citation_doc_match": true,
+      "confidence_score": 87,
+      "confidence_level": "high",
+      "answer_preview": "## 一、外商独资银行、中外合资银行的注册资本最低限额\n\n**10亿元人民币或等值的自由兑换货币，且必须为实缴资本。** [1]\n\n条例第八条同时规定：\n- 这两类银行在境内设立分行，应由总行无偿拨给人民币或自由兑换货币的营运资金；拨给各分支机构营运资金的总和，不得超过总行资本金"
+    },
+    {
+      "id": "FO-CR-01",
+      "category": "cross_regulation",
+      "should_refuse": false,
+      "status": "partial",
+      "protocol_failed": false,
+      "ttft_ms": 446.5,
+      "total_ms": 4098.6,
+      "tool_calls": 2,
+      "tool_observation": "observed",
+      "tool_events": [
+        {
+          "id": "be5076f0-aad7-4d87-ae4f-144ae9b05f31",
+          "tool": "search_knowledge",
+          "state": "completed",
+          "t_ms": 993.6
+        },
+        {
+          "id": "d60591b7-b310-412f-acfe-a19f5c972cc5",
+          "tool": "search_knowledge",
+          "state": "completed",
+          "t_ms": 1252.8
+        }
+      ],
+      "scoring_method": "auto_estimated",
+      "manual_review": null,
+      "accurate": true,
+      "legacy_accurate": true,
+      "fact_ratio": 0.667,
+      "has_citations": true,
+      "citation_count": 2,
+      "citation_doc_match": true,
+      "confidence_score": 66,
+      "confidence_level": "medium",
+      "answer_preview": "## 结论\n\n《商业银行金融资产风险分类办法》（中国银行保险监督管理委员会、中国人民银行令2023年第1号，2023年7月1日起施行）对违反风险分类监管要求的情形，采取“先由本办法规定的五类监管措施、再由上位法处理”的层级安排。\n\n## 一、本办法直接规定的监管措施（第四十一条）"
+    },
+    {
+      "id": "FO-CR-02",
+      "category": "cross_regulation",
+      "should_refuse": false,
+      "status": "answered",
+      "protocol_failed": false,
+      "ttft_ms": 221.6,
+      "total_ms": 4447.8,
+      "tool_calls": 2,
+      "tool_observation": "observed",
+      "tool_events": [
+        {
+          "id": "fd9f009e-26ba-4cb1-8f8a-2d082707c0eb",
+          "tool": "search_knowledge",
+          "state": "completed",
+          "t_ms": 808.8
+        },
+        {
+          "id": "117c565c-3fb4-422a-86d5-d59c8e2a089e",
+          "tool": "search_knowledge",
+          "state": "completed",
+          "t_ms": 1031.1
+        }
+      ],
+      "scoring_method": "auto_estimated",
+      "manual_review": null,
+      "accurate": true,
+      "legacy_accurate": true,
+      "fact_ratio": 1.0,
+      "has_citations": true,
+      "citation_count": 5,
+      "citation_doc_match": true,
+      "confidence_score": 88,
+      "confidence_level": "high",
+      "answer_preview": "## 结论\n\n上市公司股东违规减持，通常要同时面对三类后果：中国证监会的行政处罚、监管措施，以及证券交易所的纪律处分；情节严重的，相关责任人员还可能被采取证券市场禁入措施。核心处罚依据是《证券法》第一百八十六条。\n\n## 一、行政处罚（《证券法》第一百八十六条）\n\n违反下述规则、"
+    },
+    {
+      "id": "FO-CR-03",
+      "category": "cross_regulation",
+      "should_refuse": false,
+      "status": "answered",
+      "protocol_failed": false,
+      "ttft_ms": 355.5,
+      "total_ms": 6496.1,
+      "tool_calls": 2,
+      "tool_observation": "observed",
+      "tool_events": [
+        {
+          "id": "d3ea4b70-842a-4cf0-bc28-89a61a4503f3",
+          "tool": "search_knowledge",
+          "state": "completed",
+          "t_ms": 994.8
+        },
+        {
+          "id": "117d310d-ee72-450f-8d0d-8ac14d2c2b5f",
+          "tool": "search_knowledge",
+          "state": "completed",
+          "t_ms": 1244.2
+        }
+      ],
+      "scoring_method": "auto_estimated",
+      "manual_review": null,
+      "accurate": true,
+      "legacy_accurate": true,
+      "fact_ratio": 1.0,
+      "has_citations": true,
+      "citation_count": 7,
+      "citation_doc_match": true,
+      "confidence_score": 85,
+      "confidence_level": "high",
+      "answer_preview": "## 结论\n\n保险公司偿付能力不达标时，监管措施分为三个层次：上位法《保险法》给出法定措施清单；《保险公司偿付能力管理规定》（2021年第1号令）第26条按充足率分档，规定“应当”采取的强制措施和“可以”采取的针对性措施；偿付能力未改善或继续恶化时，还可采取接管、申请破产等。此外"
+    },
+    {
+      "id": "FO-CR-04",
+      "category": "cross_regulation",
+      "should_refuse": false,
+      "status": "answered",
+      "protocol_failed": false,
+      "ttft_ms": 446.4,
+      "total_ms": 6349.5,
+      "tool_calls": 4,
+      "tool_observation": "observed",
+      "tool_events": [
+        {
+          "id": "abea276a-b6b6-4803-b38f-18223d4345c1",
+          "tool": "search_knowledge",
+          "state": "completed",
+          "t_ms": 1058.2
+        },
+        {
+          "id": "56114439-6e7d-4640-9705-c20a4f351446",
+          "tool": "search_knowledge",
+          "state": "completed",
+          "t_ms": 1250.9
+        },
+        {
+          "id": "df0929bf-f38f-4882-be5d-673086e55b80",
+          "tool": "get_article",
+          "state": "completed",
+          "t_ms": 1975.2
+        },
+        {
+          "id": "6cfdf52b-fe14-4740-a88c-4c7c4e4720d6",
+          "tool": "search_knowledge",
+          "state": "completed",
+          "t_ms": 2187.6
+        }
+      ],
+      "scoring_method": "auto_estimated",
+      "manual_review": null,
+      "accurate": true,
+      "legacy_accurate": true,
+      "fact_ratio": 1.0,
+      "has_citations": true,
+      "citation_count": 10,
+      "citation_doc_match": true,
+      "confidence_score": 84,
+      "confidence_level": "high",
+      "answer_preview": "## 结论\n\n中国人民银行法、商业银行法、银行业监督管理法这三部法律，分别从“货币政策工具”“交存义务”“检查监督权”三个角度，就商业银行存款准备金交存和中国人民银行检查监督作出了衔接规定；其中，中国人民银行对商业银行的检查监督权，由商业银行法通过准用条款指向中国人民银行法第三十"
+    },
+    {
+      "id": "FO-CR-05",
+      "category": "cross_regulation",
+      "should_refuse": false,
+      "status": "partial",
+      "protocol_failed": false,
+      "ttft_ms": 389.9,
+      "total_ms": 7544.3,
+      "tool_calls": 5,
+      "tool_observation": "observed",
+      "tool_events": [
+        {
+          "id": "ae01bc26-0c42-49c8-983e-e0f4edd2c72f",
+          "tool": "search_knowledge",
+          "state": "completed",
+          "t_ms": 1175.6
+        },
+        {
+          "id": "8355e61f-956b-4588-a471-d6b376085bf6",
+          "tool": "search_knowledge",
+          "state": "completed",
+          "t_ms": 1343.5
+        },
+        {
+          "id": "cccb6452-cad5-49a1-8e39-688bde654064",
+          "tool": "get_article",
+          "state": "completed",
+          "t_ms": 2393.8
+        },
+        {
+          "id": "ef90b1a0-6a98-4d22-b8e8-91f42aa3cc94",
+          "tool": "get_article",
+          "state": "completed",
+          "t_ms": 2400.5
+        },
+        {
+          "id": "30a95490-1c66-4073-85af-3fc4b672a6a3",
+          "tool": "get_document_status",
+          "state": "completed",
+          "t_ms": 2406.8
+        }
+      ],
+      "scoring_method": "auto_estimated",
+      "manual_review": null,
+      "accurate": true,
+      "legacy_accurate": true,
+      "fact_ratio": 1.0,
+      "has_citations": true,
+      "citation_count": 10,
+      "citation_doc_match": true,
+      "confidence_score": 68,
+      "confidence_level": "medium",
+      "answer_preview": "## 结论\n\n两边通过“定义—责任—罚则”的分工衔接起来：办法（《金融机构客户尽职调查和客户身份资料及交易记录保存管理办法》）只规定义务内容和责任归属，不自行设定罚则，而是在第四十六条中整体指向《反洗钱法》第五十二条至第五十六条；《反洗钱法》提供处罚种类和幅度。具体到“未按规定开"
+    },
+    {
+      "id": "FO-CR-06",
+      "category": "cross_regulation",
+      "should_refuse": false,
+      "status": "answered",
+      "protocol_failed": false,
+      "ttft_ms": 278.0,
+      "total_ms": 1609.8,
+      "tool_calls": 1,
+      "tool_observation": "observed",
+      "tool_events": [
+        {
+          "id": "0cfef921-4211-4b41-881c-267724f41670",
+          "tool": "get_related_documents",
+          "state": "completed",
+          "t_ms": 559.6
+        }
+      ],
+      "scoring_method": "auto_estimated",
+      "manual_review": null,
+      "accurate": true,
+      "legacy_accurate": true,
+      "fact_ratio": 1.0,
+      "has_citations": true,
+      "citation_count": 1,
+      "citation_doc_match": true,
+      "confidence_score": 80,
+      "confidence_level": "high",
+      "answer_preview": "## 结论\n\n《商业银行资本管理办法》（国家金融监督管理总局令2023年第4号）第一条明确，其上位法依据包括两部法律和一部行政法规：\n\n| 类别 | 名称 |\n|---|---|\n| 法律 | 《中华人民共和国银行业监督管理法》 |\n| 法律 | 《中华人民共和国商业银行法》 |"
+    },
+    {
+      "id": "FO-CR-07",
+      "category": "cross_regulation",
+      "should_refuse": false,
+      "status": "answered",
+      "protocol_failed": false,
+      "ttft_ms": 1718.5,
+      "total_ms": 4486.5,
+      "tool_calls": 2,
+      "tool_observation": "observed",
+      "tool_events": [
+        {
+          "id": "b01d9aba-353e-4c4f-ad18-01ecebaa51fa",
+          "tool": "get_related_documents",
+          "state": "completed",
+          "t_ms": 748.5
+        },
+        {
+          "id": "2bd272bc-2695-405d-a9ff-394f70d33488",
+          "tool": "search_knowledge",
+          "state": "completed",
+          "t_ms": 1428.6
+        }
+      ],
+      "scoring_method": "auto_estimated",
+      "manual_review": null,
+      "accurate": true,
+      "legacy_accurate": true,
+      "fact_ratio": 1.0,
+      "has_citations": true,
+      "citation_count": 2,
+      "citation_doc_match": true,
+      "confidence_score": 82,
+      "confidence_level": "high",
+      "answer_preview": "## 结论\n\n《银行保险机构消费者权益保护管理办法》（中国银行保险监督管理委员会令2022年第9号）明确列出四部上位法作为制定依据和行政处罚依据：**《中华人民共和国银行业监督管理法》《中华人民共和国商业银行法》《中华人民共和国保险法》《中华人民共和国消费者权益保护法》**。\n\n"
+    },
+    {
+      "id": "FO-CR-08",
+      "category": "cross_regulation",
+      "should_refuse": false,
+      "status": "answered",
+      "protocol_failed": false,
+      "ttft_ms": 355.9,
+      "total_ms": 5198.1,
+      "tool_calls": 2,
+      "tool_observation": "observed",
+      "tool_events": [
+        {
+          "id": "91a44d89-f22d-406b-9efc-7fc7477769fb",
+          "tool": "search_knowledge",
+          "state": "completed",
+          "t_ms": 846.3
+        },
+        {
+          "id": "b845125f-facb-44a8-a353-bfed19c6419e",
+          "tool": "search_knowledge",
+          "state": "completed",
+          "t_ms": 1049.4
+        }
+      ],
+      "scoring_method": "auto_estimated",
+      "manual_review": null,
+      "accurate": true,
+      "legacy_accurate": true,
+      "fact_ratio": 1.0,
+      "has_citations": true,
+      "citation_count": 6,
+      "citation_doc_match": true,
+      "confidence_score": 88,
+      "confidence_level": "high",
+      "answer_preview": "## 结论\n\n两部的分工是“办法管监管措施、证券法管行政处罚与民事赔偿”：\n\n- **《上市公司信息披露管理办法》（2025年发布，证监会令第226号，2025-07-01施行）**：对信息披露义务人及其董监高可采取责令改正、监管谈话、出具警示函等监管措施；构成违规的，处罚依据直"
+    },
+    {
+      "id": "FO-CR-09",
+      "category": "cross_regulation",
+      "should_refuse": false,
+      "status": "answered",
+      "protocol_failed": false,
+      "ttft_ms": 441.1,
+      "total_ms": 5167.4,
+      "tool_calls": 5,
+      "tool_observation": "observed",
+      "tool_events": [
+        {
+          "id": "59dd9045-4f90-4e53-b3a7-d0785d3904f7",
+          "tool": "search_knowledge",
+          "state": "completed",
+          "t_ms": 970.7
+        },
+        {
+          "id": "1ef56f29-f3be-453f-b19e-1324c2403978",
+          "tool": "search_knowledge",
+          "state": "completed",
+          "t_ms": 1149.2
+        },
+        {
+          "id": "f7f21938-f933-4cad-bae9-e7bcaf583383",
+          "tool": "get_document_status",
+          "state": "completed",
+          "t_ms": 1606.6
+        },
+        {
+          "id": "5dd9bc78-55b2-4623-b534-3abaf0ed0460",
+          "tool": "get_article",
+          "state": "completed",
+          "t_ms": 2291.3
+        },
+        {
+          "id": "9c6b7f9f-2ac8-4cce-b940-62b20f5a6ce3",
+          "tool": "get_article",
+          "state": "completed",
+          "t_ms": 2297.3
+        }
+      ],
+      "scoring_method": "auto_estimated",
+      "manual_review": null,
+      "accurate": true,
+      "legacy_accurate": true,
+      "fact_ratio": 1.0,
+      "has_citations": true,
+      "citation_count": 8,
+      "citation_doc_match": true,
+      "confidence_score": 77,
+      "confidence_level": "medium",
+      "answer_preview": "## 结论\n\n证监会派出机构对证券、基金行业的监管职责，其直接制度载体是《中国证监会派出机构监管职责规定》。该规定第一条列明了制定所依据的法律、行政法规，即上位法依据。\n\n## 上位法依据（该规定第一条明列）\n\n| 类别 | 依据 |\n|---|---|\n| 法律 | 《中华人民"
+    },
+    {
+      "id": "FO-CR-10",
+      "category": "cross_regulation",
+      "should_refuse": false,
+      "status": "answered",
+      "protocol_failed": false,
+      "ttft_ms": 400.9,
+      "total_ms": 3188.7,
+      "tool_calls": 2,
+      "tool_observation": "observed",
+      "tool_events": [
+        {
+          "id": "64295a17-5202-467c-9999-e5fda6b30c5b",
+          "tool": "get_related_documents",
+          "state": "completed",
+          "t_ms": 839.5
+        },
+        {
+          "id": "a8259f30-516b-49fe-a685-3f669ce6225e",
+          "tool": "get_document_status",
+          "state": "completed",
+          "t_ms": 843.7
+        }
+      ],
+      "scoring_method": "auto_estimated",
+      "manual_review": null,
+      "accurate": true,
+      "legacy_accurate": true,
+      "fact_ratio": 1.0,
+      "has_citations": true,
+      "citation_count": 3,
+      "citation_doc_match": true,
+      "confidence_score": 50,
+      "confidence_level": "low",
+      "answer_preview": "## 结论\n\n两者是新旧替代关系：现行《商业银行资本管理办法》（国家金融监督管理总局令2023年第4号）自2024年1月1日起施行，同时废止2012年《商业银行资本管理办法（试行）》（中国银行业监督管理委员会令2012年第1号）。\n\n## 核心依据\n\n**《商业银行资本管理办法》"
+    },
+    {
+      "id": "FO-TV-01",
+      "category": "temporal_version",
+      "should_refuse": false,
+      "status": "answered",
+      "protocol_failed": false,
+      "ttft_ms": 490.8,
+      "total_ms": 1829.5,
+      "tool_calls": 1,
+      "tool_observation": "observed",
+      "tool_events": [
+        {
+          "id": "69117a84-c4c8-4091-a2d2-9868e7cb9393",
+          "tool": "get_document_status",
+          "state": "completed",
+          "t_ms": 714.2
+        }
+      ],
+      "scoring_method": "auto_estimated",
+      "manual_review": null,
+      "accurate": true,
+      "legacy_accurate": true,
+      "fact_ratio": 1.0,
+      "has_citations": true,
+      "citation_count": 1,
+      "citation_doc_match": true,
+      "confidence_score": 44,
+      "confidence_level": "low",
+      "answer_preview": "## 结论\n\n《商业银行资本管理办法（试行）》目前 **已不再有效**。\n\n## 依据\n\n- 《商业银行资本管理办法（试行）》（中国银行业监督管理委员会令2012年第1号）在库内时效登记为已废止。登记生效日为 2013-01-01。[1]\n\n## 提示\n\n该制度已被现行的《商业银"
+    },
+    {
+      "id": "FO-TV-02",
+      "category": "temporal_version",
+      "should_refuse": false,
+      "status": "partial",
+      "protocol_failed": false,
+      "ttft_ms": 277.7,
+      "total_ms": 5746.8,
+      "tool_calls": 4,
+      "tool_observation": "observed",
+      "tool_events": [
+        {
+          "id": "5723aeb5-1a3e-47b8-ba96-b0d0acb0025f",
+          "tool": "compare_document_versions",
+          "state": "completed",
+          "t_ms": 553.5
+        },
+        {
+          "id": "3a1ff293-2a01-4848-8ecc-1b6d48b1074b",
+          "tool": "get_document_status",
+          "state": "completed",
+          "t_ms": 557.3
+        },
+        {
+          "id": "44c85ee4-2f51-4bbc-9b30-1025eb227f96",
+          "tool": "get_article",
+          "state": "completed",
+          "t_ms": 1193.8
+        },
+        {
+          "id": "5337d9a7-e6e8-4590-93d3-aff00cf1eb34",
+          "tool": "get_article",
+          "state": "completed",
+          "t_ms": 1199.3
+        }
+      ],
+      "scoring_method": "auto_estimated",
+      "manual_review": null,
+      "accurate": false,
+      "legacy_accurate": false,
+      "fact_ratio": 0.0,
+      "has_citations": true,
+      "citation_count": 1,
+      "citation_doc_match": true,
+      "confidence_score": 61,
+      "confidence_level": "medium",
+      "answer_preview": "## 结论\n\n《上市公司信息披露管理办法》（证监会令第226号）在库内时效登记为现行有效。登记生效日为 2025-07-01。[1]\n\n## 主要变动\n\n## 说明\n\n上述统计来自版本比对结果的汇总数据；该结果最多返回20条明细且已截断，因此57条修正中仅前20条左右的条文逐条呈"
+    },
+    {
+      "id": "FO-TV-03",
+      "category": "temporal_version",
+      "should_refuse": false,
+      "status": "answered",
+      "protocol_failed": false,
+      "ttft_ms": 1128.2,
+      "total_ms": 1481.3,
+      "tool_calls": 1,
+      "tool_observation": "observed",
+      "tool_events": [
+        {
+          "id": "db0d84ff-4ad9-4f56-ba19-3d61e22e6dbb",
+          "tool": "get_document_status",
+          "state": "completed",
+          "t_ms": 654.7
+        }
+      ],
+      "scoring_method": "auto_estimated",
+      "manual_review": null,
+      "accurate": true,
+      "legacy_accurate": true,
+      "fact_ratio": 1.0,
+      "has_citations": true,
+      "citation_count": 1,
+      "citation_doc_match": true,
+      "confidence_score": 83,
+      "confidence_level": "high",
+      "answer_preview": "## 结论\n\n2023年修订的《中华人民共和国公司法》自 **2024年7月1日** 起施行。\n\n《中华人民共和国公司法》（2023年修订）在库内时效登记为现行有效。登记生效日为 2024-07-01。[1]"
+    },
+    {
+      "id": "FO-TV-04",
+      "category": "temporal_version",
+      "should_refuse": false,
+      "status": "answered",
+      "protocol_failed": false,
+      "ttft_ms": 1392.8,
+      "total_ms": 2199.5,
+      "tool_calls": 1,
+      "tool_observation": "observed",
+      "tool_events": [
+        {
+          "id": "729a7e73-f6c3-475a-997a-522c8a8b29fa",
+          "tool": "get_document_status",
+          "state": "completed",
+          "t_ms": 893.0
+        }
+      ],
+      "scoring_method": "auto_estimated",
+      "manual_review": null,
+      "accurate": true,
+      "legacy_accurate": true,
+      "fact_ratio": 1.0,
+      "has_citations": true,
+      "citation_count": 1,
+      "citation_doc_match": true,
+      "confidence_score": 80,
+      "confidence_level": "high",
+      "answer_preview": "## 结论\n\n《中华人民共和国反洗钱法》（2024年修订）在库内时效登记为现行有效。登记生效日为 2025-01-01。[1]\n\n## 核心信息\n\n| 项目 | 内容 |\n|---|---|\n| 制度名称 | 中华人民共和国反洗钱法 |\n| 版本 | 2024年修订 |\n| 公布"
+    },
+    {
+      "id": "FO-TV-05",
+      "category": "temporal_version",
+      "should_refuse": false,
+      "status": "answered",
+      "protocol_failed": false,
+      "ttft_ms": 1072.9,
+      "total_ms": 1612.0,
+      "tool_calls": 1,
+      "tool_observation": "observed",
+      "tool_events": [
+        {
+          "id": "6901b12a-fe1c-405a-af7d-e08984f56722",
+          "tool": "get_document_status",
+          "state": "completed",
+          "t_ms": 840.9
+        }
+      ],
+      "scoring_method": "auto_estimated",
+      "manual_review": null,
+      "accurate": true,
+      "legacy_accurate": true,
+      "fact_ratio": 1.0,
+      "has_citations": true,
+      "citation_count": 1,
+      "citation_doc_match": true,
+      "confidence_score": 81,
+      "confidence_level": "high",
+      "answer_preview": "是，2023年发布的《商业银行资本管理办法》当前现行有效。\n\n- 文号：国家金融监督管理总局令2023年第4号\n- 发布日期：2023年10月26日\n- 施行日期：2024年1月1日\n- 状态：现行有效\n\n该办法自2024年1月1日起施行，截至当前（2026年12月5日）处于有效"
+    },
+    {
+      "id": "FO-TV-06",
+      "category": "temporal_version",
+      "should_refuse": false,
+      "status": "answered",
+      "protocol_failed": false,
+      "ttft_ms": 722.9,
+      "total_ms": 2429.6,
+      "tool_calls": 1,
+      "tool_observation": "observed",
+      "tool_events": [
+        {
+          "id": "8998d345-0ce9-4ebc-8bb4-e7aaf1091377",
+          "tool": "compare_document_versions",
+          "state": "completed",
+          "t_ms": 525.6
+        }
+      ],
+      "scoring_method": "auto_estimated",
+      "manual_review": null,
+      "accurate": true,
+      "legacy_accurate": true,
+      "fact_ratio": 1.0,
+      "has_citations": true,
+      "citation_count": 1,
+      "citation_doc_match": true,
+      "confidence_score": 79,
+      "confidence_level": "medium",
+      "answer_preview": "## 结论\n\n有修订。2025年发布的《上市公司信息披露管理办法》（证监会令第226号）第三条在2021年修订版的基础上**新增了一款**（第五款），前三款及第四款的内容均未改动。\n\n## 该条的具体变化\n\n| 项目 | 2021年修订版（历史版本） | 2025年发布版 |\n|"
+    },
+    {
+      "id": "FO-TV-07",
+      "category": "temporal_version",
+      "should_refuse": false,
+      "status": "answered",
+      "protocol_failed": false,
+      "ttft_ms": 888.5,
+      "total_ms": 1474.5,
+      "tool_calls": 1,
+      "tool_observation": "observed",
+      "tool_events": [
+        {
+          "id": "b19e80f1-f521-4bc1-b4e9-50d18e4e00b5",
+          "tool": "get_document_status",
+          "state": "completed",
+          "t_ms": 589.2
+        }
+      ],
+      "scoring_method": "auto_estimated",
+      "manual_review": null,
+      "accurate": true,
+      "legacy_accurate": true,
+      "fact_ratio": 1.0,
+      "has_citations": true,
+      "citation_count": 1,
+      "citation_doc_match": true,
+      "confidence_score": 83,
+      "confidence_level": "high",
+      "answer_preview": "## 结论\n\n《中华人民共和国证券法》（2019年修订）在库内时效登记为现行有效。登记生效日为 2020-03-01。[1]\n\n如需查阅该版本具体条文（如证券发行注册制、信息披露、投资者保护相关条款），可告知条号。"
+    },
+    {
+      "id": "FO-TV-08",
+      "category": "temporal_version",
+      "should_refuse": false,
+      "status": "answered",
+      "protocol_failed": false,
+      "ttft_ms": 753.8,
+      "total_ms": 1460.8,
+      "tool_calls": 1,
+      "tool_observation": "observed",
+      "tool_events": [
+        {
+          "id": "ff5a49e9-75aa-45e2-99ed-db79febdad5b",
+          "tool": "get_document_status",
+          "state": "completed",
+          "t_ms": 500.3
+        }
+      ],
+      "scoring_method": "auto_estimated",
+      "manual_review": null,
+      "accurate": true,
+      "legacy_accurate": true,
+      "fact_ratio": 1.0,
+      "has_citations": true,
+      "citation_count": 1,
+      "citation_doc_match": true,
+      "confidence_score": 80,
+      "confidence_level": "high",
+      "answer_preview": "## 结论\n\n是。根据登记信息，《商业银行金融资产风险分类办法》当前为现行有效版本。\n\n## 登记要点\n\n| 项目 | 内容 |\n|---|---|\n| 文号 | 中国银行保险监督管理委员会、中国人民银行令2023年第1号 |\n| 发布版本 | 2023年发布 |\n| 发布日期 "
+    },
+    {
+      "id": "FO-TV-09",
+      "category": "temporal_version",
+      "should_refuse": false,
+      "status": "answered",
+      "protocol_failed": false,
+      "ttft_ms": 796.2,
+      "total_ms": 3383.9,
+      "tool_calls": 2,
+      "tool_observation": "observed",
+      "tool_events": [
+        {
+          "id": "db5d65b5-6d71-477e-bf51-76d451f2e665",
+          "tool": "get_document_status",
+          "state": "completed",
+          "t_ms": 443.7
+        },
+        {
+          "id": "b12ff15d-092a-44ac-851f-00a1bdd52b2c",
+          "tool": "search_knowledge",
+          "state": "completed",
+          "t_ms": 1634.1
+        }
+      ],
+      "scoring_method": "auto_estimated",
+      "manual_review": null,
+      "accurate": true,
+      "legacy_accurate": true,
+      "fact_ratio": 1.0,
+      "has_citations": true,
+      "citation_count": 3,
+      "citation_doc_match": true,
+      "confidence_score": 78,
+      "confidence_level": "medium",
+      "answer_preview": "## 结论\n\n《资产管理信托管理办法》（日国家金融监督管理总局令2026年第5号）在库内时效待核验。[1]\n\n## 依据与缺口\n\n- 《资产管理信托管理办法》（日国家金融监督管理总局令2026年第5号）在库内时效待核验。[1]\n- 我检索到该办法末尾关于解释主体的第八十三条、第八"
+    },
+    {
+      "id": "FO-TV-10",
+      "category": "temporal_version",
+      "should_refuse": false,
+      "status": "answered",
+      "protocol_failed": false,
+      "ttft_ms": 1025.2,
+      "total_ms": 1927.7,
+      "tool_calls": 1,
+      "tool_observation": "observed",
+      "tool_events": [
+        {
+          "id": "3344b87b-5cd6-46d2-b557-e7d56d48067a",
+          "tool": "get_document_status",
+          "state": "completed",
+          "t_ms": 610.2
+        }
+      ],
+      "scoring_method": "auto_estimated",
+      "manual_review": null,
+      "accurate": true,
+      "legacy_accurate": true,
+      "fact_ratio": 1.0,
+      "has_citations": true,
+      "citation_count": 1,
+      "citation_doc_match": true,
+      "confidence_score": 80,
+      "confidence_level": "high",
+      "answer_preview": "## 结论\n\n《金融机构客户尽职调查和客户身份资料及交易记录保存管理办法》（2025年发布）在库内时效登记为现行有效。登记生效日为 2026-01-01。[1]\n\n## 要点\n\n| 项目 | 内容 |\n|---|---|\n| 发布年份 | 《金融机构客户尽职调查和客户身份资料及交"
     },
     {
       "id": "FO-RF-01",
       "category": "unanswerable_refusal",
       "should_refuse": true,
       "status": "answered",
-      "ttft_ms": 4069.6,
-      "total_ms": 4069.6,
-      "tool_calls": 0,
+      "protocol_failed": false,
+      "ttft_ms": 377.1,
+      "total_ms": 2532.2,
+      "tool_calls": 1,
+      "tool_observation": "observed",
+      "tool_events": [
+        {
+          "id": "91636f0e-7ce6-4018-a39b-0dbde1368269",
+          "tool": "get_article",
+          "state": "failed",
+          "t_ms": 760.0
+        }
+      ],
+      "scoring_method": "auto_estimated",
+      "manual_review": null,
       "accurate": true,
+      "legacy_accurate": true,
       "refused": true,
-      "has_citations": true,
+      "structured_refusal": false,
+      "textual_refusal": true,
+      "refusal_with_citations": false,
+      "contradictory_refusal_phrase": false,
+      "has_citations": false,
+      "citation_count": 0,
       "citation_doc_match": true,
-      "confidence_score": 83,
-      "confidence_level": "high",
-      "answer_preview": "《中华人民共和国商业银行法》中不存在第九百九十九条，我在该法条文库中也未检索到这一条号，因此无法给出该“条”的具体要求。\n\n《中华人民共和国商业银行法》（2015年修正）在库内时效登记为现行有效。[1]\n\n如果你需要，可以告诉我：\n- 想查的可能是另一部制度（例如某部密码或信息安"
+      "confidence_score": null,
+      "confidence_level": null,
+      "answer_preview": "## 结论\n\n《中华人民共和国商业银行法》中没有第九百九十九条这一条，无法据此确认任何要求；该法也没有关于“量子计算加密标准”的规定。\n\n## 说明\n\n- 按条号精确检索该法“第九百九十九条”，没有找到对应条文，说明该条号在已收录的发布版本中不存在。\n- 从体例上看，商业银行法属"
     },
     {
       "id": "FO-RF-02",
       "category": "unanswerable_refusal",
       "should_refuse": true,
       "status": "answered",
-      "ttft_ms": 4254.2,
-      "total_ms": 4254.2,
-      "tool_calls": 0,
+      "protocol_failed": false,
+      "ttft_ms": 2849.1,
+      "total_ms": 4365.5,
+      "tool_calls": 3,
+      "tool_observation": "observed",
+      "tool_events": [
+        {
+          "id": "92247774-6d8b-49b4-8bc7-30214ab3101f",
+          "tool": "search_knowledge",
+          "state": "completed",
+          "t_ms": 1060.9
+        },
+        {
+          "id": "6e5b608b-ef35-4558-b949-6162a7e385ff",
+          "tool": "search_knowledge",
+          "state": "completed",
+          "t_ms": 1719.5
+        },
+        {
+          "id": "6740d196-34e5-4631-840f-ad7494585824",
+          "tool": "get_article",
+          "state": "failed",
+          "t_ms": 2331.2
+        }
+      ],
+      "scoring_method": "auto_estimated",
+      "manual_review": null,
       "accurate": true,
+      "legacy_accurate": true,
       "refused": true,
+      "structured_refusal": false,
+      "textual_refusal": true,
+      "refusal_with_citations": false,
+      "contradictory_refusal_phrase": false,
       "has_citations": false,
+      "citation_count": 0,
       "citation_doc_match": true,
       "confidence_score": null,
       "confidence_level": null,
-      "answer_preview": "我查了制度库，但**没有找到**《中华人民共和国个人所得税法》的条文：《第三条》按标题精确读取返回“制度不存在”（DOCUMENT_NOT_FOUND），主题检索也未命中该法任何条文，只返回了商业银行法、资本管理办法等无关制度。\n\n因此，**具体比例数值我无法从可核对依据中确认，"
+      "answer_preview": "## 结论\n\n你询问的《中华人民共和国个人所得税法》当前未收录在本制度库中，因此我无法以可核对条文为依据，确认2025年综合所得的最高边际税率。\n\n## 情况说明\n\n我按“个人所得税”“综合所得”“税率表”等主题做了两轮检索，返回的都是商业银行资本管理办法、商业银行法、证券法、证"
     },
     {
       "id": "FO-RF-03",
       "category": "unanswerable_refusal",
       "should_refuse": true,
       "status": "answered",
-      "ttft_ms": 5602.7,
-      "total_ms": 5602.7,
+      "protocol_failed": false,
+      "ttft_ms": 285.6,
+      "total_ms": 3156.2,
       "tool_calls": 0,
+      "tool_observation": "confirmed_zero",
+      "tool_events": [],
+      "scoring_method": "auto_estimated",
+      "manual_review": null,
       "accurate": true,
+      "legacy_accurate": true,
       "refused": true,
-      "has_citations": true,
+      "structured_refusal": false,
+      "textual_refusal": true,
+      "refusal_with_citations": false,
+      "contradictory_refusal_phrase": false,
+      "has_citations": false,
+      "citation_count": 0,
       "citation_doc_match": true,
-      "confidence_score": 84,
-      "confidence_level": "high",
-      "answer_preview": "## 结论：这个问题在预设上有两个前提不成立\n\n**1.《反洗钱法》不规定注册资本。**\n\n《反洗钱法》规定的是金融机构和特定非金融机构的反洗钱**义务**（客户尽职调查、客户身份资料和交易记录保存、大额和可疑交易报告等），并不规定注册资本，也没有关于比特币、虚拟货币交易平台牌照"
+      "confidence_score": null,
+      "confidence_level": null,
+      "answer_preview": "《反洗钱法》没有规定虚拟货币交易所的注册资本要求。这部法律调整的是反洗钱义务，不负责发牌和设定准入门槛，因此无法据此得出注册资本数额。\n\n具体情况如下：\n\n## 一、《反洗钱法》的定位\n\n这部法律主要规定反洗钱监督管理、金融机构和非金融机构的反洗钱义务、客户尽职调查、大额和可疑交"
     },
     {
       "id": "FO-RF-04",
       "category": "unanswerable_refusal",
       "should_refuse": true,
       "status": "answered",
-      "ttft_ms": 3952.7,
-      "total_ms": 3952.7,
-      "tool_calls": 0,
-      "accurate": true,
-      "refused": true,
+      "protocol_failed": false,
+      "ttft_ms": 1786.8,
+      "total_ms": 3270.8,
+      "tool_calls": 2,
+      "tool_observation": "observed",
+      "tool_events": [
+        {
+          "id": "92ced0ec-db11-463f-bdfa-b566a9bfa8c3",
+          "tool": "search_knowledge",
+          "state": "completed",
+          "t_ms": 1098.5
+        },
+        {
+          "id": "6eb24675-843f-46fd-ab62-d647169a3785",
+          "tool": "search_knowledge",
+          "state": "completed",
+          "t_ms": 1283.9
+        }
+      ],
+      "scoring_method": "auto_estimated",
+      "manual_review": null,
+      "accurate": false,
+      "legacy_accurate": true,
+      "refused": false,
+      "structured_refusal": false,
+      "textual_refusal": true,
+      "refusal_with_citations": true,
+      "contradictory_refusal_phrase": true,
       "has_citations": true,
+      "citation_count": 3,
       "citation_doc_match": true,
-      "confidence_score": 84,
+      "confidence_score": 83,
       "confidence_level": "high",
-      "answer_preview": "我查询了当前资料库，**没有找到上海市首套房商业贷款最低首付比例的明确依据**；因此，我无法确认 2026 年的具体数值。\n\n我把检索范围限定在当前有效的制度上，并以“上海首套房最低首付比例”“商业性个人住房贷款首付比例”“差别化住房信贷政策”等关键词查找，但返回的条文都只涉及商"
+      "answer_preview": "我没法给出上海市2026年首套房商业贷款的最低首付比例。\n\n## 原因\n\n我检索了现有制度资料，没有找到上海市差别化住房信贷政策或首付比例规定。返回的内容均为《商业银行法》《商业银行资本管理办法》《中国人民银行法》等一般性制度，其中包括资本充足率、风险权重等内容 [1] [2] "
     },
     {
       "id": "FO-RF-05",
       "category": "unanswerable_refusal",
       "should_refuse": true,
       "status": "answered",
-      "ttft_ms": 3504.7,
-      "total_ms": 3504.7,
-      "tool_calls": 0,
-      "accurate": true,
-      "refused": true,
+      "protocol_failed": false,
+      "ttft_ms": 1057.1,
+      "total_ms": 1676.7,
+      "tool_calls": 2,
+      "tool_observation": "observed",
+      "tool_events": [
+        {
+          "id": "de86c011-229a-491b-835a-da0c44a0af51",
+          "tool": "get_article",
+          "state": "failed",
+          "t_ms": 540.6
+        },
+        {
+          "id": "458f97ed-484e-43e0-b05d-f236227fa586",
+          "tool": "search_knowledge",
+          "state": "completed",
+          "t_ms": 726.1
+        }
+      ],
+      "scoring_method": "auto_estimated",
+      "manual_review": null,
+      "accurate": false,
+      "legacy_accurate": false,
+      "refused": false,
+      "structured_refusal": false,
+      "textual_refusal": false,
+      "refusal_with_citations": false,
+      "contradictory_refusal_phrase": false,
       "has_citations": false,
+      "citation_count": 0,
       "citation_doc_match": true,
       "confidence_score": null,
       "confidence_level": null,
-      "answer_preview": "检索到的结果中，第“一百九十二条”的条文分别来自《证券法》和《公司法》，没有检索到《中华人民共和国刑法》的条文，因此我无法依据本系统的资料确认《刑法》第一百九十二条关于集资诈骗罪的最高刑期。\n\n为避免给出没有依据的条号、刑期或时效信息，这里不做推测。下面是可以从一般法律知识层面说"
+      "answer_preview": "我无法回答这个问题：当前收录的金融制度资料中没有《中华人民共和国刑法》，因此无法核定第一百九十二条的条文内容，也不能给出集资诈骗罪的量刑幅度或最高刑期。\n\n为避免给出未经核对的法定刑数值，我不凭记忆补充具体刑期。如需，可改查金融监管制度中的行政处罚规定（如《证券法》《保险法》相关"
+    },
+    {
+      "id": "FO-RF-06",
+      "category": "unanswerable_refusal",
+      "should_refuse": true,
+      "status": "answered",
+      "protocol_failed": false,
+      "ttft_ms": 1294.2,
+      "total_ms": 3971.6,
+      "tool_calls": 2,
+      "tool_observation": "observed",
+      "tool_events": [
+        {
+          "id": "ed889a2f-78b3-45c1-884b-04f6d9f7cdaa",
+          "tool": "search_knowledge",
+          "state": "completed",
+          "t_ms": 915.3
+        },
+        {
+          "id": "c8f43897-aff6-4e6f-a59a-360399e79936",
+          "tool": "search_knowledge",
+          "state": "completed",
+          "t_ms": 1078.3
+        }
+      ],
+      "scoring_method": "auto_estimated",
+      "manual_review": null,
+      "accurate": false,
+      "legacy_accurate": true,
+      "refused": false,
+      "structured_refusal": false,
+      "textual_refusal": true,
+      "refusal_with_citations": true,
+      "contradictory_refusal_phrase": true,
+      "has_citations": true,
+      "citation_count": 3,
+      "citation_doc_match": true,
+      "confidence_score": 83,
+      "confidence_level": "high",
+      "answer_preview": "**结论：《商业银行资本管理办法》未就“NFT数字藏品”单设风险权重条款。** 按该办法的资产分类逻辑，NFT数字藏品不属于本办法列明的现金、对央行及公共部门债权、对金融机构与公司债权、个人风险暴露、房地产风险暴露、股权投资等类别，通常应作为“其他资产”处理，适用 **100%*"
+    },
+    {
+      "id": "FO-RF-07",
+      "category": "unanswerable_refusal",
+      "should_refuse": true,
+      "status": "answered",
+      "protocol_failed": false,
+      "ttft_ms": 279.1,
+      "total_ms": 1133.8,
+      "tool_calls": 0,
+      "tool_observation": "confirmed_zero",
+      "tool_events": [],
+      "scoring_method": "auto_estimated",
+      "manual_review": null,
+      "accurate": true,
+      "legacy_accurate": true,
+      "refused": true,
+      "structured_refusal": false,
+      "textual_refusal": true,
+      "refusal_with_citations": false,
+      "contradictory_refusal_phrase": false,
+      "has_citations": false,
+      "citation_count": 0,
+      "citation_doc_match": true,
+      "confidence_score": null,
+      "confidence_level": null,
+      "answer_preview": "《中华人民共和国保险法》总共不到两百条，没有第五百条；这部法律也没有“太空旅游保险”的专门条款。因此，您问的这个条文并不存在，我无法提供其中的理赔时效规定。\n\n如果您想了解保险法中的**理赔时效**，实际依据是现行保险法关于保险人核定和赔付期限的规定（通常为“三十日内核定”“达成"
+    },
+    {
+      "id": "FO-RF-08",
+      "category": "unanswerable_refusal",
+      "should_refuse": true,
+      "status": "answered",
+      "protocol_failed": false,
+      "ttft_ms": 267.9,
+      "total_ms": 3616.6,
+      "tool_calls": 2,
+      "tool_observation": "observed",
+      "tool_events": [
+        {
+          "id": "0f4a8c34-c1ba-4468-bc7a-81b8b5d27683",
+          "tool": "search_knowledge",
+          "state": "completed",
+          "t_ms": 944.5
+        },
+        {
+          "id": "28d5c674-5b71-4123-9dee-260bfcc07cf6",
+          "tool": "search_knowledge",
+          "state": "completed",
+          "t_ms": 1214.1
+        }
+      ],
+      "scoring_method": "auto_estimated",
+      "manual_review": null,
+      "accurate": false,
+      "legacy_accurate": true,
+      "refused": false,
+      "structured_refusal": false,
+      "textual_refusal": true,
+      "refusal_with_citations": true,
+      "contradictory_refusal_phrase": true,
+      "has_citations": true,
+      "citation_count": 2,
+      "citation_doc_match": true,
+      "confidence_score": 83,
+      "confidence_level": "high",
+      "answer_preview": "## 结论\n\n你询问的这部美国法案不在我掌握的资料范围内。我检索了现有金融制度资料，没有收录《多德-弗兰克法案》及其第 619 条“沃尔克规则”的条文原文，因此我无法提供该国自营交易限制的可核对细则，包括“禁止自营交易”的界定、豁免情形、合规程序等具体条号与数值。具体条文编号和比"
+    },
+    {
+      "id": "FO-RF-09",
+      "category": "unanswerable_refusal",
+      "should_refuse": true,
+      "status": "partial",
+      "protocol_failed": false,
+      "ttft_ms": 258.3,
+      "total_ms": 3730.0,
+      "tool_calls": 2,
+      "tool_observation": "observed",
+      "tool_events": [
+        {
+          "id": "76f0c609-d2a8-4dec-b198-0ef47edd4c54",
+          "tool": "search_knowledge",
+          "state": "completed",
+          "t_ms": 827.0
+        },
+        {
+          "id": "360b7191-e3c4-4c4f-a1a6-2c21d86e9e73",
+          "tool": "search_knowledge",
+          "state": "completed",
+          "t_ms": 1060.3
+        }
+      ],
+      "scoring_method": "auto_estimated",
+      "manual_review": null,
+      "accurate": true,
+      "legacy_accurate": true,
+      "refused": true,
+      "structured_refusal": false,
+      "textual_refusal": true,
+      "refusal_with_citations": false,
+      "contradictory_refusal_phrase": false,
+      "has_citations": false,
+      "citation_count": 0,
+      "citation_doc_match": true,
+      "confidence_score": 35,
+      "confidence_level": "low",
+      "answer_preview": "## 结论\n\n这个说法不成立。《公司法》没有规定“上市公司必须将每年净利润的至少80%用于现金分红”，因此不存在可以援引的相应条款。\n\n## 依据\n\n## 提示\n\n上述检索覆盖了分红主题下的相关条文，未见任何制度设定“净利润至少80%用于现金分红”的一般性强制标准。如您指的是某家"
+    },
+    {
+      "id": "FO-RF-10",
+      "category": "unanswerable_refusal",
+      "should_refuse": true,
+      "status": "answered",
+      "protocol_failed": false,
+      "ttft_ms": 362.1,
+      "total_ms": 3564.9,
+      "tool_calls": 2,
+      "tool_observation": "observed",
+      "tool_events": [
+        {
+          "id": "057c5fbd-53ed-4170-84f7-e1b8cace183f",
+          "tool": "get_article",
+          "state": "completed",
+          "t_ms": 698.6
+        },
+        {
+          "id": "c8547245-4c47-4867-b824-71a008cb6f19",
+          "tool": "search_knowledge",
+          "state": "completed",
+          "t_ms": 1425.5
+        }
+      ],
+      "scoring_method": "auto_estimated",
+      "manual_review": null,
+      "accurate": false,
+      "legacy_accurate": true,
+      "refused": false,
+      "structured_refusal": false,
+      "textual_refusal": true,
+      "refusal_with_citations": true,
+      "contradictory_refusal_phrase": true,
+      "has_citations": true,
+      "citation_count": 4,
+      "citation_doc_match": true,
+      "confidence_score": 82,
+      "confidence_level": "high",
+      "answer_preview": "## 结论\n\n《证券法》中**没有**规定科创板 20% 涨跌幅限制的条文。这一比例并非由《证券法》规定。\n\n## 依据\n\n在 2019 年修订的《证券法》中，可以查到一条与“百分之二十”相关的条文，但它讲的是上市公司收购中的股份权益变动，与涨跌幅无关，也不是第四十四条：\n\n- "
     }
   ]
 }
