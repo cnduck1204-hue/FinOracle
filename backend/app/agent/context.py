@@ -1,8 +1,10 @@
 import json
 from collections.abc import Sequence
 from dataclasses import dataclass, field
+from datetime import date
 from uuid import UUID
 
+from app.db.base import business_today
 from app.schemas.chat import (
     ChatChunkCitation,
     ChatReference,
@@ -98,6 +100,37 @@ class ChatContext:
     version_evidence: dict[str, VersionEvidence] = field(default_factory=dict)
     truncated_ids: set[int] = field(default_factory=set)
     remaining_chars: int = MAX_EVIDENCE_CHARS
+    as_of: date = field(default_factory=business_today)
+
+    def _temporal_annotations(
+        self, validity_status: str, effective_date: date | None
+    ) -> dict:
+        extra: dict = {}
+        is_future_date = effective_date is not None and effective_date > self.as_of
+        if validity_status == "not_yet_effective":
+            eff = (
+                f"（预计生效日期：{effective_date.isoformat()}）"
+                if effective_date
+                else ""
+            )
+            if effective_date is not None and effective_date <= self.as_of:
+                extra["date_status_conflict"] = True
+                extra["validity_warning"] = (
+                    f"该制度登记仍为尚未生效{eff}，与当前日期存在冲突，不可直接作为现行有效依据，须提示待核验。"
+                )
+            else:
+                extra["validity_warning"] = (
+                    f"该制度尚未生效{eff}，不可作为当前现行有效依据。"
+                )
+        elif is_future_date:
+            extra["date_status_conflict"] = True
+            extra["validity_warning"] = (
+                f"该制度生效日期（{effective_date.isoformat()}）晚于当前日期（{self.as_of.isoformat()}），"
+                f"与登记状态（{validity_status}）存在冲突，不可作为当前现行有效依据，须提示待核验。"
+            )
+        elif validity_status == "unknown":
+            extra["validity_note"] = "该制度时效状态为待核验，答复时须标明时效待核验。"
+        return extra
 
     def add_version_evidence(
         self, source: ChatVersionReference, *, requested_version_found: bool
@@ -113,6 +146,9 @@ class ChatContext:
             "document_id": str(source.document.id),
             "version_id": str(source.version.id),
             "requested_version_found": requested_version_found,
+            **self._temporal_annotations(
+                source.version.validity_status, source.version.effective_date
+            ),
         }
 
     def add_evidence(
@@ -148,15 +184,11 @@ class ChatContext:
                 "content": excerpt,
                 "truncated": len(content) > len(excerpt),
             }
-            if result.version.validity_status == "not_yet_effective":
-                eff = (
-                    f"（预计生效日期：{result.version.effective_date.isoformat()}）"
-                    if result.version.effective_date
-                    else ""
+            item.update(
+                self._temporal_annotations(
+                    result.version.validity_status, result.version.effective_date
                 )
-                item["validity_warning"] = (
-                    f"该制度尚未生效{eff}，不可作为当前现行有效依据。"
-                )
+            )
             evidence.append(item)
             self.evidence_ids.add(result.chunk_id)
             if len(content) > len(excerpt):

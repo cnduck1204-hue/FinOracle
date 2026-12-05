@@ -7,6 +7,7 @@
 import logging
 import time
 from collections.abc import Iterator
+from datetime import date
 
 import httpx
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -15,6 +16,7 @@ from starlette.concurrency import run_in_threadpool
 from app.cache.search_cache import SearchCache, get_search_cache
 from app.core.config import get_rerank_settings
 from app.core.exceptions import AppException
+from app.db.base import business_today
 from app.rag.pipelines import (
     GRAPH_RERANK_PIPELINE,
     PipelineRegistry,
@@ -108,6 +110,7 @@ async def search(
     *,
     reranker: RerankerProvider | None = None,
     cache: SearchCache | None = None,
+    as_of: date | None = None,
 ) -> SearchResponse:
     started = time.perf_counter()
     pipeline = pipelines.get(payload.pipeline)
@@ -138,6 +141,12 @@ async def search(
         else payload.top_k
     )
 
+    effective_as_of = (
+        (as_of if as_of is not None else business_today())
+        if (not payload.include_not_yet_effective and payload.validity_status is None)
+        else None
+    )
+
     async with session.begin():
         version_ids = await DocumentVersionRepository(session).published_ids(
             payload.document_ids,
@@ -145,6 +154,7 @@ async def search(
             include_repealed=payload.include_repealed,
             include_not_yet_effective=payload.include_not_yet_effective,
             validity_status=payload.validity_status,
+            as_of=effective_as_of,
         )
 
     # 检索结果缓存：仅在有可见版本且非测试假对象（或显式注入 cache）时启用，键绑定 kb_version 与可见版本集
@@ -178,6 +188,7 @@ async def search(
             use_rerank=use_rerank,
             embed_model_id=embed_model_id,
             rerank_model=rerank_model,
+            as_of=effective_as_of,
         )
         cached = await active_cache.get_search(cache_key)
         if cached is not None:

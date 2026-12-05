@@ -33,7 +33,7 @@ class SearchArguments(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     query: QueryText
-    include_not_yet_effective: bool = True
+    include_not_yet_effective: bool = False
 
 
 class ReuseEvidenceArguments(BaseModel):
@@ -56,7 +56,8 @@ _TOOL_SCHEMAS = {
     SEARCH_TOOL: (
         SearchArguments,
         "在用户可见的金融制度资料中检索条文，返回正文及引用 ID。"
-        "用户询问当前/现行有效规定时将 include_not_yet_effective 设为 false 以过滤尚未生效的新规。",
+        "默认按当前现行口径排除尚未生效或生效日晚于当日的新规；"
+        "仅当用户明确询问最新已发布但尚未生效的未来新规时，将 include_not_yet_effective 设为 true。",
     ),
     ARTICLE_TOOL: (
         ArticleArguments,
@@ -221,6 +222,7 @@ class ChatTools:
             ),
             self.session,
             self.pipelines,
+            as_of=context.as_of,
         )
         return {"evidence": context.add_evidence(response.results)}
 

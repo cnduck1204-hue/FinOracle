@@ -12,6 +12,7 @@ import json
 import logging
 import re
 from collections.abc import Sequence
+from datetime import date
 from hashlib import sha256
 from typing import Any
 from uuid import UUID
@@ -144,6 +145,7 @@ class SearchCache:
         use_rerank: bool,
         embed_model_id: str | None = None,
         rerank_model: str | None = None,
+        as_of: date | None = None,
     ) -> str:
         payload_dict: dict[str, Any] = {
             "v": kb_version,
@@ -160,6 +162,8 @@ class SearchCache:
             payload_dict["em"] = embed_model_id
         if rerank_model is not None:
             payload_dict["rm"] = rerank_model
+        if as_of is not None:
+            payload_dict["as_of"] = as_of.isoformat()
         payload = json.dumps(
             payload_dict,
             sort_keys=True,

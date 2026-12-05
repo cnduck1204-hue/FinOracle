@@ -1,6 +1,7 @@
 """制度、版本与切片的数据库访问。事务由服务层管理，这里只 flush，不提交。"""
 
 from collections.abc import Sequence
+from datetime import date
 from typing import Any
 from uuid import UUID
 
@@ -151,10 +152,12 @@ class DocumentVersionRepository:
         include_repealed: bool = True,
         include_not_yet_effective: bool = True,
         validity_status: str | None = None,
+        as_of: date | None = None,
     ) -> list[UUID]:
         """已发布版本的 ID，可限定在指定制度与时效状态内；检索只在这些版本中进行。
 
         附加方案只包含该方案索引已就绪的版本；默认方案的就绪状态就是版本状态。
+        当 include_not_yet_effective=False 且提供 as_of 时，同时排除 effective_date > as_of 的未来新规。
         """
         statement = select(DocumentVersion.id).where(
             DocumentVersion.status == "published"
@@ -172,6 +175,13 @@ class DocumentVersionRepository:
                 statement = statement.where(
                     DocumentVersion.validity_status != "not_yet_effective"
                 )
+                if as_of is not None:
+                    statement = statement.where(
+                        or_(
+                            DocumentVersion.effective_date.is_(None),
+                            DocumentVersion.effective_date <= as_of,
+                        )
+                    )
         if ingest != DEFAULT_INGEST:
             statement = statement.join(
                 VersionIndex, VersionIndex.version_id == DocumentVersion.id

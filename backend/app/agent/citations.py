@@ -1,10 +1,12 @@
 from collections.abc import Callable
+from datetime import date
 from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agent.context import ChatContext
 from app.core.exceptions import AppException
+from app.db.base import business_today
 from app.models.document import Document, DocumentChunk, DocumentVersion
 from app.rag import DEFAULT_INGEST
 from app.repositories.documents import (
@@ -175,8 +177,12 @@ async def get_version_reference(
 
 
 def _version_statement(
-    source: ChatVersionReference, *, requested_version_found: bool
+    source: ChatVersionReference,
+    *,
+    requested_version_found: bool,
+    as_of: date | None = None,
 ) -> str:
+    today = as_of if as_of is not None else business_today()
     version = source.version
     identity = version.document_number or version.version_note
     if not identity and version.published_date:
@@ -191,9 +197,12 @@ def _version_statement(
     text = f"{prefix}{title}在库内{statement}。"
     if version.effective_date:
         if version.validity_status == "not_yet_effective":
-            text += (
-                f"预计生效日为 {version.effective_date}（尚未生效，非现行有效规定）。"
-            )
+            if version.effective_date <= today:
+                text += f"预计生效日为 {version.effective_date}（登记仍为尚未生效，与当前日期存在冲突，待核验）。"
+            else:
+                text += f"预计生效日为 {version.effective_date}（尚未生效，非现行有效规定）。"
+        elif version.effective_date > today:
+            text += f"登记生效日为 {version.effective_date}（晚于当前日期，与登记状态存在冲突，不可作为现行有效依据，待核验）。"
         else:
             text += f"登记生效日为 {version.effective_date}。"
     elif version.validity_status == "not_yet_effective":
@@ -286,7 +295,9 @@ class CitationBuilder:
                 self.reported_versions.add((key, requested))
                 self.partial |= not requested
                 statement = _version_statement(
-                    source, requested_version_found=requested
+                    source,
+                    requested_version_found=requested,
+                    as_of=self.context.as_of,
                 )
                 versions[marker] = statement
                 statements.append(statement)

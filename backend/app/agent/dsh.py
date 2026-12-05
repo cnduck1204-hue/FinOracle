@@ -221,7 +221,9 @@ async def _run_turn(
                 "question": request.question,
                 "contract": {
                     "system_prompt": (
-                        f"{SYSTEM_PROMPT}\n本轮最多查询 {max_tools} 次。"
+                        f"{SYSTEM_PROMPT}\n"
+                        f"当前业务日期（Asia/Shanghai）：{context.as_of.isoformat()}。"
+                        f"本轮最多查询 {max_tools} 次。"
                     ),
                     "tools": TOOL_DEFINITIONS,
                     "max_model_calls": max_models,
