@@ -24,6 +24,8 @@ class EmbeddingProvider(ABC):
     dimension: int
     # 单次请求的最多文本数
     max_batch_size: int
+    # 真实在线提供方开启查询向量与检索结果缓存，测试替身默认关闭
+    cacheable: bool = False
 
     @property
     def model_id(self) -> str:
@@ -48,6 +50,7 @@ class DashScopeEmbedding(EmbeddingProvider):
     """阿里云百炼（DashScope）的 OpenAI 兼容接口，默认 text-embedding-v4。"""
 
     name = "dashscope"
+    cacheable = True
 
     def __init__(
         self, settings: EmbeddingSettings, client: httpx.AsyncClient | None = None

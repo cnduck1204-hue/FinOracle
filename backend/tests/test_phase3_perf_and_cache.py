@@ -196,3 +196,155 @@ def test_search_cache_serialization_roundtrip():
         assert loaded == resp
 
     asyncio.run(run())
+
+
+def test_dashscope_provider_cacheable_and_two_tier_bypass(tmp_path, monkeypatch):
+    from app.core.config import EmbeddingSettings
+    from app.rag.indexing.embedding import DashScopeEmbedding, EmbeddingProvider
+    from app.schemas.ingestion import VersionUpdate
+    from app.services.document_library import update_version
+
+    assert EmbeddingProvider.cacheable is False
+    provider = DashScopeEmbedding(EmbeddingSettings())
+    assert provider.cacheable is True
+
+    async def scenario(env):
+        doc_id, ver_id = uuid4(), uuid4()
+        async with env.sessions() as session, session.begin():
+            session.add(Document(id=doc_id, title="测试缓存办法"))
+            await session.flush()
+            session.add(
+                DocumentVersion(
+                    id=ver_id,
+                    document_id=doc_id,
+                    file_name="cache.md",
+                    file_type="md",
+                    size_bytes=10,
+                    sha256="c" * 64,
+                    object_key="k_cache",
+                    status="published",
+                    validity_status="effective",
+                    parse_options={},
+                )
+            )
+            await session.flush()
+            chunk = DocumentChunk(
+                version_id=ver_id,
+                document_id=doc_id,
+                ingest=DEFAULT_INGEST,
+                ordinal=1,
+                chapter="",
+                section="",
+                article="第一条",
+                heading="",
+                part=1,
+                part_count=1,
+                content="商业银行流动性比例应当不低于百分之二十五。",
+                content_sha256="2" * 64,
+                sources=[],
+            )
+            session.add(chunk)
+            await session.flush()
+            chunk_id = chunk.id
+
+        fakes = make_registry()
+        fakes.embedding.cacheable = True
+        embed_calls = 0
+        dense_calls = 0
+        orig_embed = fakes.embedding.embed_query
+
+        async def counting_embed(text: str):
+            nonlocal embed_calls
+            embed_calls += 1
+            return await orig_embed(text)
+
+        def fake_dense(vec, *, version_ids, limit):
+            nonlocal dense_calls
+            dense_calls += 1
+            return [SearchHit(chunk_id, 0.9)]
+
+        fakes.embedding.embed_query = counting_embed
+        fakes.store.search_dense = fake_dense
+        fakes.store.search_keywords = lambda q, *, version_ids, limit: [
+            SearchHit(chunk_id, 7.0)
+        ]
+
+        redis = _MemoryAsyncRedis()
+        shared_cache = SearchCache(
+            redis, SearchCacheSettings(search_cache_enabled=True)
+        )
+        monkeypatch.setattr(
+            "app.services.search.get_search_cache", lambda: shared_cache
+        )
+        monkeypatch.setattr(
+            "app.rag.retrieval.hybrid.get_search_cache", lambda: shared_cache
+        )
+        monkeypatch.setattr(
+            "app.cache.search_cache.get_search_cache", lambda: shared_cache
+        )
+
+        req = SearchRequest(
+            query="流动性比例要求", top_k=5, pipeline=STRUCTURED_PIPELINE
+        )
+        # 1. 默认路径首次冷查：触发向量化与稠密检索，写入两层缓存
+        async with env.sessions() as session:
+            res1 = await search_service(req, session, fakes.registry)
+        assert [r.chunk_id for r in res1.results] == [chunk_id]
+        assert embed_calls == 1
+        assert dense_calls == 1
+
+        # 2. 相同请求第二次：命中 L2 结果缓存
+        async with env.sessions() as session:
+            res2 = await search_service(req, session, fakes.registry)
+        assert [r.chunk_id for r in res2.results] == [chunk_id]
+        assert embed_calls == 1
+        assert dense_calls == 1
+
+        # 3. 改变 top_k 保留查询：跳过结果缓存但命中 L1 向量缓存
+        req_k3 = SearchRequest(
+            query="流动性比例要求", top_k=3, pipeline=STRUCTURED_PIPELINE
+        )
+        async with env.sessions() as session:
+            res3 = await search_service(req_k3, session, fakes.registry)
+        assert [r.chunk_id for r in res3.results] == [chunk_id]
+        assert embed_calls == 1
+        assert dense_calls == 2
+
+        # 4. 显式传入禁用实例：同时绕过两层缓存
+        disabled = SearchCache(redis, SearchCacheSettings(search_cache_enabled=False))
+        async with env.sessions() as session:
+            await search_service(req, session, fakes.registry, cache=disabled)
+        assert embed_calls == 2
+        assert dense_calls == 3
+
+        # 5. 修改已发布版本元数据后失效结果缓存；失败事务不推进 kb_version
+        kb_before = await shared_cache.get_kb_version()
+        async with env.sessions() as session:
+            await update_version(
+                ver_id, VersionUpdate(validity_status="amended"), session
+            )
+        kb_after = await shared_cache.get_kb_version()
+        assert kb_after == kb_before + 1
+
+        async with env.sessions() as session:
+            res4 = await search_service(req, session, fakes.registry)
+        assert res4.results[0].version.validity_status == "amended"
+        assert dense_calls == 4
+
+        # 失败/回滚的更新不推进 kb_version
+        try:
+            async with env.sessions() as session:
+                await update_version(
+                    uuid4(), VersionUpdate(validity_status="repealed"), session
+                )
+        except Exception:
+            pass
+        assert await shared_cache.get_kb_version() == kb_after
+
+        # 6. Redis 故障时请求正常回退
+        redis.fail = True
+        async with env.sessions() as session:
+            res5 = await search_service(req, session, fakes.registry)
+        assert [r.chunk_id for r in res5.results] == [chunk_id]
+
+    run_with_database(tmp_path, scenario)

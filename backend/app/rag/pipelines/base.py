@@ -10,8 +10,11 @@
 import logging
 from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Protocol
+from typing import TYPE_CHECKING, Protocol
 from uuid import UUID
+
+if TYPE_CHECKING:
+    from app.cache.search_cache import SearchCache
 
 from app.core.exceptions import AppException
 from app.rag.models import (
@@ -89,6 +92,7 @@ class RetrievalPipeline(Protocol):
         limit: int,
         page_units: PageUnits | None = None,
         graph_lookup: GraphLookup | None = None,
+        search_cache: "SearchCache | None" = None,
     ) -> list[RetrievedChunk]: ...
 
 

@@ -13,7 +13,11 @@ import logging
 import time
 from collections.abc import Sequence
 from dataclasses import replace
+from typing import TYPE_CHECKING
 from uuid import UUID
+
+if TYPE_CHECKING:
+    from app.cache.search_cache import SearchCache
 
 from app.rag.indexing import EmbeddingProvider, SearchHit, VectorStore
 from app.rag.models import GraphExpansion, GraphLookup, PageUnits
@@ -71,13 +75,14 @@ class GraphHybridRetriever(HybridRetriever):
         limit: int,
         page_units: PageUnits | None = None,
         graph_lookup: GraphLookup | None = None,
+        search_cache: "SearchCache | None" = None,
     ) -> list[RetrievedChunk]:
         if not version_ids or limit <= 0:
             return []
 
         started = time.perf_counter()
         dense, keywords, query_vector = await self._text_channels_with_vector(
-            query, version_ids
+            query, version_ids, search_cache=search_cache
         )
         primary = reciprocal_rank_fusion(dense, keywords, limit=limit, k=self.rrf_k)
         stage1_ms = (time.perf_counter() - started) * 1000

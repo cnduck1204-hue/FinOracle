@@ -142,19 +142,26 @@ class SearchCache:
         include_not_yet_effective: bool,
         validity_status: str | None,
         use_rerank: bool,
+        embed_model_id: str | None = None,
+        rerank_model: str | None = None,
     ) -> str:
+        payload_dict: dict[str, Any] = {
+            "v": kb_version,
+            "p": pipeline,
+            "q": normalize_cache_query(query),
+            "vids": sorted(str(vid) for vid in version_ids),
+            "k": top_k,
+            "rep": include_repealed,
+            "fut": include_not_yet_effective,
+            "vs": validity_status,
+            "rr": use_rerank,
+        }
+        if embed_model_id is not None:
+            payload_dict["em"] = embed_model_id
+        if rerank_model is not None:
+            payload_dict["rm"] = rerank_model
         payload = json.dumps(
-            {
-                "v": kb_version,
-                "p": pipeline,
-                "q": normalize_cache_query(query),
-                "vids": sorted(str(vid) for vid in version_ids),
-                "k": top_k,
-                "rep": include_repealed,
-                "fut": include_not_yet_effective,
-                "vs": validity_status,
-                "rr": use_rerank,
-            },
+            payload_dict,
             sort_keys=True,
             separators=(",", ":"),
             ensure_ascii=False,

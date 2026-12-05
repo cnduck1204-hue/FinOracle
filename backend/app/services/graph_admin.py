@@ -9,6 +9,7 @@ from uuid import UUID
 from sqlalchemy import Row
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.cache.search_cache import invalidate_search_cache
 from app.db.base import utc_now
 from app.graph import canonical_key
 from app.models.document import Document
@@ -146,7 +147,11 @@ async def review_relation(
         else:
             relation.reviewed_by, relation.reviewed_at = user.id, utc_now()
         await session.flush()
-        return await _one(session, relation_id)
+        affects_search = relation.method != "semantic"
+        result = await _one(session, relation_id)
+    if affects_search:
+        await invalidate_search_cache()
+    return result
 
 
 async def create_relation(
@@ -184,7 +189,11 @@ async def create_relation(
         )
         session.add(relation)
         await session.flush()
-        return await _one(session, relation.id)
+        affects_search = relation.relation_type != "related"
+        result = await _one(session, relation.id)
+    if affects_search:
+        await invalidate_search_cache()
+    return result
 
 
 async def delete_relation(relation_id: int, session: AsyncSession) -> None:
@@ -194,7 +203,10 @@ async def delete_relation(relation_id: int, session: AsyncSession) -> None:
             raise relation_not_found()
         if relation.method != "manual":
             raise relation_not_deletable()
+        affects_search = relation.method != "semantic"
         await session.delete(relation)
+    if affects_search:
+        await invalidate_search_cache()
 
 
 async def _duplicate_groups(session: AsyncSession) -> list[DuplicateGroup]:

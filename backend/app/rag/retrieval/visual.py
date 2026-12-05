@@ -2,7 +2,11 @@
 
 import asyncio
 from collections.abc import Sequence
+from typing import TYPE_CHECKING
 from uuid import UUID
+
+if TYPE_CHECKING:
+    from app.cache.search_cache import SearchCache
 
 from app.rag.indexing import EmbeddingProvider, SearchHit, VectorStore
 from app.rag.indexing.page_store import PageVectorStore
@@ -69,6 +73,7 @@ class VisualHybridRetriever(HybridRetriever):
         limit: int,
         page_units: PageUnits | None = None,
         graph_lookup: GraphLookup | None = None,
+        search_cache: "SearchCache | None" = None,
     ) -> list[RetrievedChunk]:
         if not version_ids:
             return []
@@ -78,7 +83,9 @@ class VisualHybridRetriever(HybridRetriever):
             self._visual_hits(query, version_ids, page_units)
         )
         try:
-            dense, keywords = await self._text_channels(query, version_ids)
+            dense, keywords = await self._text_channels(
+                query, version_ids, search_cache=search_cache
+            )
             visual = await visual_task
         finally:
             if not visual_task.done():
@@ -125,6 +132,7 @@ class VisualOnlyRetriever:
         limit: int,
         page_units: PageUnits | None = None,
         graph_lookup: GraphLookup | None = None,
+        search_cache: "SearchCache | None" = None,
     ) -> list[RetrievedChunk]:
         if not version_ids:
             return []

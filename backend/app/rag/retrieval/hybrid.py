@@ -126,16 +126,25 @@ class HybridRetriever:
         limit: int,
         page_units: PageUnits | None = None,
         graph_lookup: GraphLookup | None = None,
+        search_cache: SearchCache | None = None,
     ) -> list[RetrievedChunk]:
         if not version_ids:
             return []
-        dense, keywords = await self._text_channels(query, version_ids)
+        dense, keywords = await self._text_channels(
+            query, version_ids, search_cache=search_cache
+        )
         return reciprocal_rank_fusion(dense, keywords, limit=limit, k=self.rrf_k)
 
     async def _text_channels(
-        self, query: str, version_ids: Sequence[UUID]
+        self,
+        query: str,
+        version_ids: Sequence[UUID],
+        *,
+        search_cache: SearchCache | None = None,
     ) -> tuple[list[SearchHit], list[SearchHit]]:
-        dense, keywords, _ = await self._text_channels_with_vector(query, version_ids)
+        dense, keywords, _ = await self._text_channels_with_vector(
+            query, version_ids, search_cache=search_cache
+        )
         return dense, keywords
 
     async def _text_channels_with_vector(

@@ -12,6 +12,7 @@ from sqlalchemy import Row
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.concurrency import run_in_threadpool
 
+from app.cache.search_cache import invalidate_search_cache
 from app.db.base import utc_now
 from app.models.document import Document, DocumentVersion
 from app.rag.parsing.errors import file_missing
@@ -205,7 +206,11 @@ async def update_document(
             setattr(document, name, getattr(payload, name))
         document.updated_at = utc_now()
         await session.flush()
-        return document_response(document, versions)
+        has_published = any(v.status == "published" for v in versions)
+        response = document_response(document, versions)
+    if has_published:
+        await invalidate_search_cache()
+    return response
 
 
 async def list_versions(
@@ -242,8 +247,12 @@ async def update_version(
         for name in payload.model_fields_set:
             setattr(version, name, getattr(payload, name))
         await session.flush()
+        is_published = version.status == "published"
         latest = await ImportJobRepository(session).latest_for_version(version_id)
-        return version_response(version, latest)
+        response = version_response(version, latest)
+    if is_published:
+        await invalidate_search_cache()
+    return response
 
 
 async def list_chunks(

@@ -160,6 +160,10 @@ async def search(
         )
     )
     cache_key: str | None = None
+    embed_model_id = getattr(
+        getattr(pipeline.retrieval, "embedding", None), "model_id", None
+    )
+    rerank_model = rerank_settings.rerank_model if use_rerank else None
     if active_cache is not None and active_cache.enabled and version_ids:
         kb_version = await active_cache.get_kb_version()
         cache_key = active_cache.search_key(
@@ -172,6 +176,8 @@ async def search(
             include_not_yet_effective=payload.include_not_yet_effective,
             validity_status=payload.validity_status,
             use_rerank=use_rerank,
+            embed_model_id=embed_model_id,
+            rerank_model=rerank_model,
         )
         cached = await active_cache.get_search(cache_key)
         if cached is not None:
@@ -205,6 +211,7 @@ async def search(
             limit=fetch_limit,
             page_units=page_units,
             graph_lookup=graph_lookup,
+            search_cache=active_cache,
         )
     except AppException as error:
         if error.code not in _DEPENDENCY_FAILURES:

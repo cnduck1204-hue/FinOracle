@@ -14,6 +14,7 @@ from uuid import UUID
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from app.cache.search_cache import invalidate_search_cache
 from app.core.config import GraphLlmSettings
 from app.graph import ChunkText, TitleIndex, canonical_key, extract_number
 from app.graph.extract import extract_relations, is_repeal_notice
@@ -261,4 +262,5 @@ async def rebuild_relations(
             result.by_type[relation_type] += count
             if unresolved:
                 result.unresolved += count
+    await invalidate_search_cache()
     return result
