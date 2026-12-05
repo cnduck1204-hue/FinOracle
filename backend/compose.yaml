@@ -174,7 +174,7 @@ services:
       EMBEDDING_DIMENSION: "${EMBEDDING_DIMENSION:-1024}"
       # 未设置时检索返回 503，其余接口不受影响
       DASHSCOPE_API_KEY: "${DASHSCOPE_API_KEY:-}"
-      CHAT_TIMEOUT_SECONDS: "${CHAT_TIMEOUT_SECONDS:-10}"
+      CHAT_TIMEOUT_SECONDS: "${CHAT_TIMEOUT_SECONDS:-30}"
       CHAT_DSH_URL: "${CHAT_DSH_URL:-http://dsh:8091}"
       CHAT_DSH_TOKEN: "${CHAT_DSH_TOKEN:?Run python3 backend/scripts/init_env.py first}"
       # 视觉通道方案；未设置时该方案显示为不可用
