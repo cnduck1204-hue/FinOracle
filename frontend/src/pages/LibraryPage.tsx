@@ -152,6 +152,8 @@ function ClauseReaderDialog({
   const [favBusyKey, setFavBusyKey] = useState<string | null>(null)
   const [saveTarget, setSaveTarget] = useState<SaveFavoriteTarget | null>(null)
   const [favError, setFavError] = useState<unknown>(null)
+  const [readerTab, setReaderTab] = useState<'clauses' | 'diff'>('clauses')
+  const [diffFilter, setDiffFilter] = useState<'all' | 'added' | 'removed' | 'modified'>('all')
 
   const { data, error, loading, reload } = useResource(
     () =>
@@ -167,6 +169,19 @@ function ClauseReaderDialog({
   const clauses = useResource(
     () => client.getGraphClauses(document.id).catch(() => null),
     [client, document.id],
+  )
+
+  const comparableVersions = useResource(
+    () => client.listLibraryVersions(document.id).catch(() => null),
+    [client, document.id],
+  )
+  const canDiff = (comparableVersions.data?.items.length ?? 0) >= 2
+  const versionDiff = useResource(
+    () =>
+      readerTab === 'diff' && canDiff
+        ? client.diffLibraryVersions(document.id)
+        : Promise.resolve(null),
+    [client, document.id, readerTab, canDiff],
   )
 
   useEffect(() => {
@@ -227,9 +242,34 @@ function ClauseReaderDialog({
           {document.issuer && <span>{document.issuer}</span>}
           {document.version.document_number && <span>{document.version.document_number}</span>}
           {document.version.effective_date && (
-            <span>生效：{formatDate(document.version.effective_date)}</span>
+            <span>
+              {document.version.validity_status === 'not_yet_effective' ? '预计生效：' : '生效：'}
+              {formatDate(document.version.effective_date)}
+            </span>
           )}
           <ValidityTag status={document.version.validity_status} />
+          {canDiff && (
+            <div className="lib-diff-tabs" role="tablist" aria-label="阅读模式">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={readerTab === 'clauses'}
+                className={`btn btn-sm${readerTab === 'clauses' ? ' btn-primary' : ' btn-ghost'}`}
+                onClick={() => setReaderTab('clauses')}
+              >
+                条文阅读
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={readerTab === 'diff'}
+                className={`btn btn-sm${readerTab === 'diff' ? ' btn-primary' : ' btn-ghost'}`}
+                onClick={() => setReaderTab('diff')}
+              >
+                新旧版本对比
+              </button>
+            </div>
+          )}
           {document.version.source_url && (
             <a
               className="chat-source-link"
@@ -242,102 +282,187 @@ function ClauseReaderDialog({
           )}
         </div>
 
-        <form className="lib-reader-search" onSubmit={submitSearch}>
-          <div className="input-wrap">
-            <Search size={14} aria-hidden="true" />
-            <input
-              type="search"
-              value={input}
-              placeholder="在本制度条文中搜索关键词或条号…"
-              onChange={(event) => setInput(event.target.value)}
-            />
-          </div>
-          <button type="submit" className="btn btn-sm btn-primary">
-            定位条文
-          </button>
-          {query && (
-            <button
-              type="button"
-              className="text-button"
-              onClick={() => {
-                setInput('')
-                setQuery('')
-                setPage(1)
-              }}
-            >
-              清除
-            </button>
-          )}
-        </form>
-
-        {Boolean(favError) && (
-          <Notice kind="error" error={favError}>
-            {errorMessage(favError)}
-          </Notice>
-        )}
-
-        {loading && <LoadingState>正在读取条文…</LoadingState>}
-        {Boolean(error) && <LoadFailure error={error} onRetry={reload} />}
-
-        {data && (
-          <>
-            {data.items.length === 0 ? (
-              <div className="admin-state">没有找到匹配的条文内容。</div>
-            ) : (
-              <ol className="lib-clause-list">
-                {data.items.map((chunk) => {
-                  const key = `chunk:${chunk.id}`
-                  const saved = savedMap[key]
-                  return (
-                    <li key={chunk.id} className="lib-clause">
-                      <div className="lib-clause-head">
-                        <div>
-                          <strong>{articlePath(chunk)}</strong>
-                          <small>{pageLabel(chunk.page_start, chunk.page_end)}</small>
-                        </div>
-                        <button
-                          type="button"
-                          className={`fav-action-btn${saved ? ' saved' : ''}`}
-                          disabled={favBusyKey === key}
-                          aria-pressed={Boolean(saved)}
-                          onClick={() =>
-                            saved
-                              ? void handleUnfavorite(saved.id, key)
-                              : setSaveTarget({
-                                  kind: 'chunk',
-                                  chunkId: chunk.id,
-                                  defaultTitle: `${document.title} · ${articlePath(chunk)}`,
-                                })
-                          }
-                        >
-                          <Star
-                            size={12}
-                            fill={saved ? 'currentColor' : 'none'}
-                            aria-hidden="true"
-                          />
-                          {saved ? '已收藏' : '收藏条文'}
-                        </button>
-                      </div>
-                      <p className="lib-clause-content">{chunk.content}</p>
-                      <ClauseRelations
-                        documentId={document.id}
-                        chunkId={chunk.id}
-                        article={chunk.article}
-                        part={chunk.part ?? 1}
-                        clauses={clauses.data}
-                      />
-                    </li>
-                  )
-                })}
-              </ol>
+        {readerTab === 'diff' && canDiff ? (
+          <div className="lib-diff-panel">
+            {versionDiff.loading && <LoadingState>正在对比新旧版本条文…</LoadingState>}
+            {Boolean(versionDiff.error) && (
+              <LoadFailure error={versionDiff.error} onRetry={versionDiff.reload} />
             )}
-            <Pagination
-              total={data.total}
-              page={data.page}
-              pageSize={data.page_size}
-              unit="条内容"
-              onPage={setPage}
-            />
+            {versionDiff.data && (
+              <>
+                <div className="lib-diff-summary">
+                  <div>
+                    <strong>
+                      {versionDiff.data.base_version.version_note || '历史版本'} →{' '}
+                      {versionDiff.data.target_version.version_note || '当前发布版'}
+                    </strong>
+                    <small>
+                      旧版 {versionDiff.data.summary.total_base} 条 · 新版{' '}
+                      {versionDiff.data.summary.total_target} 条
+                    </small>
+                  </div>
+                  <div className="lib-diff-counts">
+                    {(
+                      [
+                        ['all', `全部变动 (${versionDiff.data.items.length})`],
+                        ['added', `新增 +${versionDiff.data.summary.added_count}`],
+                        ['modified', `修订 ${versionDiff.data.summary.modified_count}`],
+                        ['removed', `删除 -${versionDiff.data.summary.removed_count}`],
+                      ] as const
+                    ).map(([key, label]) => (
+                      <button
+                        key={key}
+                        type="button"
+                        className={`lib-diff-pill${diffFilter === key ? ' active' : ''}`}
+                        onClick={() => setDiffFilter(key)}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <ol className="lib-diff-list">
+                  {versionDiff.data.items
+                    .filter((item) => diffFilter === 'all' || item.change_type === diffFilter)
+                    .map((item) => (
+                      <li
+                        key={item.article}
+                        className={`lib-diff-item lib-diff-${item.change_type}`}
+                      >
+                        <div className="lib-diff-item-head">
+                          <strong>{item.article}</strong>
+                          <span className="lib-diff-badge">
+                            {item.change_type === 'added'
+                              ? '新增'
+                              : item.change_type === 'removed'
+                                ? '删除'
+                                : '修订'}
+                          </span>
+                        </div>
+                        {item.change_type === 'added' && item.target_content && (
+                          <p className="lib-diff-added-text">{item.target_content}</p>
+                        )}
+                        {item.change_type === 'removed' && item.base_content && (
+                          <p className="lib-diff-removed-text">{item.base_content}</p>
+                        )}
+                        {item.change_type === 'modified' && (
+                          <div className="lib-diff-columns">
+                            <div className="lib-diff-col">
+                              <small>旧版本</small>
+                              <p>{item.base_content}</p>
+                            </div>
+                            <div className="lib-diff-col">
+                              <small>新版本</small>
+                              <p>{item.target_content}</p>
+                            </div>
+                          </div>
+                        )}
+                      </li>
+                    ))}
+                </ol>
+              </>
+            )}
+          </div>
+        ) : (
+          <>
+            <form className="lib-reader-search" onSubmit={submitSearch}>
+              <div className="input-wrap">
+                <Search size={14} aria-hidden="true" />
+                <input
+                  type="search"
+                  value={input}
+                  placeholder="在本制度条文中搜索关键词或条号…"
+                  onChange={(event) => setInput(event.target.value)}
+                />
+              </div>
+              <button type="submit" className="btn btn-sm btn-primary">
+                定位条文
+              </button>
+              {query && (
+                <button
+                  type="button"
+                  className="text-button"
+                  onClick={() => {
+                    setInput('')
+                    setQuery('')
+                    setPage(1)
+                  }}
+                >
+                  清除
+                </button>
+              )}
+            </form>
+
+            {Boolean(favError) && (
+              <Notice kind="error" error={favError}>
+                {errorMessage(favError)}
+              </Notice>
+            )}
+
+            {loading && <LoadingState>正在读取条文…</LoadingState>}
+            {Boolean(error) && <LoadFailure error={error} onRetry={reload} />}
+
+            {data && (
+              <>
+                {data.items.length === 0 ? (
+                  <div className="admin-state">没有找到匹配的条文内容。</div>
+                ) : (
+                  <ol className="lib-clause-list">
+                    {data.items.map((chunk) => {
+                      const key = `chunk:${chunk.id}`
+                      const saved = savedMap[key]
+                      return (
+                        <li key={chunk.id} className="lib-clause">
+                          <div className="lib-clause-head">
+                            <div>
+                              <strong>{articlePath(chunk)}</strong>
+                              <small>{pageLabel(chunk.page_start, chunk.page_end)}</small>
+                            </div>
+                            <button
+                              type="button"
+                              className={`fav-action-btn${saved ? ' saved' : ''}`}
+                              disabled={favBusyKey === key}
+                              aria-pressed={Boolean(saved)}
+                              onClick={() =>
+                                saved
+                                  ? void handleUnfavorite(saved.id, key)
+                                  : setSaveTarget({
+                                      kind: 'chunk',
+                                      chunkId: chunk.id,
+                                      defaultTitle: `${document.title} · ${articlePath(chunk)}`,
+                                    })
+                              }
+                            >
+                              <Star
+                                size={12}
+                                fill={saved ? 'currentColor' : 'none'}
+                                aria-hidden="true"
+                              />
+                              {saved ? '已收藏' : '收藏条文'}
+                            </button>
+                          </div>
+                          <p className="lib-clause-content">{chunk.content}</p>
+                          <ClauseRelations
+                            documentId={document.id}
+                            chunkId={chunk.id}
+                            article={chunk.article}
+                            part={chunk.part ?? 1}
+                            clauses={clauses.data}
+                          />
+                        </li>
+                      )
+                    })}
+                  </ol>
+                )}
+                <Pagination
+                  total={data.total}
+                  page={data.page}
+                  pageSize={data.page_size}
+                  unit="条内容"
+                  onPage={setPage}
+                />
+              </>
+            )}
           </>
         )}
 

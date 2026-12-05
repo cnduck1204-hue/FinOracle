@@ -28,7 +28,7 @@
   disabled: true
 - id: agent-loop
   config:
-    maxParallelToolCalls: 1
+    maxParallelToolCalls: 3
 - id: compaction-basic
   disabled: true
 - id: system-prompt

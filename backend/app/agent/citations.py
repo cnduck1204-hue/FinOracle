@@ -190,7 +190,14 @@ def _version_statement(
     )
     text = f"{prefix}{title}在库内{statement}。"
     if version.effective_date:
-        text += f"登记生效日为 {version.effective_date}。"
+        if version.validity_status == "not_yet_effective":
+            text += (
+                f"预计生效日为 {version.effective_date}（尚未生效，非现行有效规定）。"
+            )
+        else:
+            text += f"登记生效日为 {version.effective_date}。"
+    elif version.validity_status == "not_yet_effective":
+        text += "尚未生效，非现行有效规定。"
     if version.validity_checked_at:
         text += f"最近核验日期为 {version.validity_checked_at}。"
     return text

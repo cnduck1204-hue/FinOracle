@@ -1,0 +1,176 @@
+{
+  "question_count": 42,
+  "pipelines": {
+    "structured-hybrid": {
+      "doc_recall@5": 0.8909,
+      "doc_recall@8": 0.9028,
+      "all_docs_hit@8": 0.8333,
+      "art_recall@5": 0.8274,
+      "art_recall@8": 0.879,
+      "mrr@8": 0.8591,
+      "latency_ms": {
+        "mean": 214.9,
+        "p50": 182.4,
+        "p95": 393.4
+      },
+      "by_category": {
+        "exact_article": {
+          "count": 10,
+          "doc_recall@8": 1.0,
+          "all_docs_hit@8": 1.0,
+          "multi_doc_hit@8": 0.0,
+          "art_recall@8": 1.0,
+          "mrr@8": 1.0
+        },
+        "semantic_query": {
+          "count": 10,
+          "doc_recall@8": 1.0,
+          "all_docs_hit@8": 1.0,
+          "multi_doc_hit@8": 0.0,
+          "art_recall@8": 1.0,
+          "mrr@8": 0.95
+        },
+        "multi_article": {
+          "count": 10,
+          "doc_recall@8": 1.0,
+          "all_docs_hit@8": 1.0,
+          "multi_doc_hit@8": 0.0,
+          "art_recall@8": 0.8583,
+          "mrr@8": 0.85
+        },
+        "cross_regulation": {
+          "count": 10,
+          "doc_recall@8": 0.5917,
+          "all_docs_hit@8": 0.3,
+          "multi_doc_hit@8": 0.4,
+          "art_recall@8": 0.6333,
+          "mrr@8": 0.7083
+        },
+        "temporal_version": {
+          "count": 2,
+          "doc_recall@8": 1.0,
+          "all_docs_hit@8": 1.0,
+          "multi_doc_hit@8": 0.0,
+          "art_recall@8": 1.0,
+          "mrr@8": 0.5
+        }
+      }
+    },
+    "graph-hybrid": {
+      "doc_recall@5": 0.9028,
+      "doc_recall@8": 0.9821,
+      "all_docs_hit@8": 0.9524,
+      "art_recall@5": 0.8393,
+      "art_recall@8": 0.9127,
+      "mrr@8": 0.8631,
+      "latency_ms": {
+        "mean": 15.5,
+        "p50": 14.4,
+        "p95": 21.6
+      },
+      "by_category": {
+        "exact_article": {
+          "count": 10,
+          "doc_recall@8": 1.0,
+          "all_docs_hit@8": 1.0,
+          "multi_doc_hit@8": 0.0,
+          "art_recall@8": 1.0,
+          "mrr@8": 1.0
+        },
+        "semantic_query": {
+          "count": 10,
+          "doc_recall@8": 1.0,
+          "all_docs_hit@8": 1.0,
+          "multi_doc_hit@8": 0.0,
+          "art_recall@8": 1.0,
+          "mrr@8": 0.95
+        },
+        "multi_article": {
+          "count": 10,
+          "doc_recall@8": 1.0,
+          "all_docs_hit@8": 1.0,
+          "multi_doc_hit@8": 0.0,
+          "art_recall@8": 0.7667,
+          "mrr@8": 0.85
+        },
+        "cross_regulation": {
+          "count": 10,
+          "doc_recall@8": 0.925,
+          "all_docs_hit@8": 0.8,
+          "multi_doc_hit@8": 1.0,
+          "art_recall@8": 0.8667,
+          "mrr@8": 0.725
+        },
+        "temporal_version": {
+          "count": 2,
+          "doc_recall@8": 1.0,
+          "all_docs_hit@8": 1.0,
+          "multi_doc_hit@8": 0.0,
+          "art_recall@8": 1.0,
+          "mrr@8": 0.5
+        }
+      }
+    },
+    "graph-hybrid-rerank": {
+      "doc_recall@5": 0.9087,
+      "doc_recall@8": 0.9087,
+      "all_docs_hit@8": 0.8571,
+      "art_recall@5": 0.8135,
+      "art_recall@8": 0.871,
+      "mrr@8": 0.847,
+      "latency_ms": {
+        "mean": 208.0,
+        "p50": 191.5,
+        "p95": 280.8
+      },
+      "by_category": {
+        "exact_article": {
+          "count": 10,
+          "doc_recall@8": 1.0,
+          "all_docs_hit@8": 1.0,
+          "multi_doc_hit@8": 0.0,
+          "art_recall@8": 1.0,
+          "mrr@8": 1.0
+        },
+        "semantic_query": {
+          "count": 10,
+          "doc_recall@8": 1.0,
+          "all_docs_hit@8": 1.0,
+          "multi_doc_hit@8": 0.0,
+          "art_recall@8": 1.0,
+          "mrr@8": 0.95
+        },
+        "multi_article": {
+          "count": 10,
+          "doc_recall@8": 1.0,
+          "all_docs_hit@8": 1.0,
+          "multi_doc_hit@8": 0.0,
+          "art_recall@8": 0.7917,
+          "mrr@8": 0.7617
+        },
+        "cross_regulation": {
+          "count": 10,
+          "doc_recall@8": 0.6167,
+          "all_docs_hit@8": 0.4,
+          "multi_doc_hit@8": 0.4,
+          "art_recall@8": 0.6667,
+          "mrr@8": 0.7458
+        },
+        "temporal_version": {
+          "count": 2,
+          "doc_recall@8": 1.0,
+          "all_docs_hit@8": 1.0,
+          "multi_doc_hit@8": 0.0,
+          "art_recall@8": 1.0,
+          "mrr@8": 0.5
+        }
+      }
+    }
+  },
+  "warm_cache_graph_hybrid_ms": {
+    "samples": 15,
+    "mean": 3.48,
+    "p50": 3.04,
+    "p95": 4.88
+  }
+}

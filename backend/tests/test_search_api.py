@@ -305,7 +305,9 @@ def test_rejected_queries_keep_their_own_error(search):
 def test_chunks_withdrawn_during_retrieval_are_dropped(search, monkeypatch):
     kept = search.ids.payment_chunks[0]
 
-    async def retrieve(query, *, version_ids, limit, page_units=None):
+    async def retrieve(
+        query, *, version_ids, limit, page_units=None, graph_lookup=None
+    ):
         return [RetrievedChunk(90, 0.5, 1, 0.9), RetrievedChunk(kept, 0.4, 2, 0.8)]
 
     monkeypatch.setattr(search.pipelines.default.retrieval, "retrieve", retrieve)

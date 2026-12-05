@@ -119,5 +119,45 @@
     "download_url": "https://www.pbc.gov.cn/zhengwugongkai/attachDir/2025/12/2025122909264498909.pdf",
     "bytes": 250905,
     "sha256": "b304b78dca6ccf44fe076866cda884fcee16a9dc687394ecdc7d7b11a3b84f85"
+  },
+  {
+    "id": "B05",
+    "title": "中华人民共和国银行业监督管理法（2006年修正）",
+    "file": "B05_中华人民共和国银行业监督管理法_2006年修正.md",
+    "source_url": "https://www.nfra.gov.cn/cn/view/pages/ItemDetail.html?docId=879932&itemId=927",
+    "bytes": 18765,
+    "sha256": "15b67d0cdcdde7d974e85a0c7eb4ed76fb0939f35aa2cf0a287695f4a0da72b9"
+  },
+  {
+    "id": "B06",
+    "title": "中华人民共和国外资银行管理条例（2019年修订）",
+    "file": "B06_中华人民共和国外资银行管理条例_2019年修订.md",
+    "source_url": "https://www.nfra.gov.cn/cn/view/pages/ItemDetail.html?docId=879937&itemId=927",
+    "bytes": 26684,
+    "sha256": "4bb0e59bd45b99a621db5fa3be06323aeb94d707f19ad01755d3daf625d61008"
+  },
+  {
+    "id": "G04",
+    "title": "中华人民共和国公司法（2023年修订）",
+    "file": "G04_中华人民共和国公司法_2023年修订.md",
+    "source_url": "https://paper.people.com.cn/rmrb/html/2024-01/02/nw.D110000renmrb_20240102_1-14.htm",
+    "bytes": 95446,
+    "sha256": "5389f13bbbfe5aaf3562fbf4832ee03b125a5b0fd1eaeb654489ffd40929b332"
+  },
+  {
+    "id": "G05",
+    "title": "中华人民共和国中国人民银行法（2003年修正）",
+    "file": "G05_中华人民共和国中国人民银行法_2003年修正.pdf",
+    "source_url": "https://www.safe.gov.cn/heilongjiang/file/file/20190426/882cfe623eb6446a829a3829aa442a64.pdf",
+    "bytes": 171693,
+    "sha256": "4514b9c203265f85b2d3668eedd14bbe287a1674353b7906eadf4f66d60d4fa3"
+  },
+  {
+    "id": "S05",
+    "title": "中华人民共和国证券投资基金法（2015年修正）",
+    "file": "S05_中华人民共和国证券投资基金法_2015年修正.md",
+    "source_url": "http://www.sipf.com.cn/flfg/2016/01/3844.shtml",
+    "bytes": 64371,
+    "sha256": "524ef376b005c34de11f9d30dd44fd2d06455cb8d434918c95bb585f7edc069e"
   }
 ]

@@ -7,7 +7,7 @@ from uuid import UUID
 from app.rag.indexing import EmbeddingProvider, SearchHit, VectorStore
 from app.rag.indexing.page_store import PageVectorStore
 from app.rag.indexing.visual_embedding import VisualEmbeddingProvider
-from app.rag.models import PageUnits
+from app.rag.models import GraphLookup, PageUnits
 from app.rag.retrieval.hybrid import (
     CANDIDATES_PER_PATH,
     RRF_K,
@@ -68,6 +68,7 @@ class VisualHybridRetriever(HybridRetriever):
         version_ids: Sequence[UUID],
         limit: int,
         page_units: PageUnits | None = None,
+        graph_lookup: GraphLookup | None = None,
     ) -> list[RetrievedChunk]:
         if not version_ids:
             return []
@@ -123,6 +124,7 @@ class VisualOnlyRetriever:
         version_ids: Sequence[UUID],
         limit: int,
         page_units: PageUnits | None = None,
+        graph_lookup: GraphLookup | None = None,
     ) -> list[RetrievedChunk]:
         if not version_ids:
             return []

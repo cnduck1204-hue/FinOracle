@@ -56,6 +56,7 @@ function Result({
   index,
   saved,
   busy,
+  unique,
   onFavorite,
   onUnfavorite,
 }: {
@@ -63,18 +64,23 @@ function Result({
   index: number
   saved: FavoriteSourceMatch | undefined
   busy: boolean
+  unique?: boolean
   onFavorite: (hit: SearchHit) => void
   onUnfavorite: (favoriteId: string, sourceKey: string) => void
 }) {
   const { document, version } = hit
+  const isGraphExpanded =
+    hit.graph_rank != null && hit.dense_rank === null && hit.keyword_rank === null
   const channels = [
     hit.dense_rank !== null && `语义第 ${hit.dense_rank}`,
     hit.keyword_rank !== null && `关键词第 ${hit.keyword_rank}`,
     hit.visual_rank !== null && `视觉第 ${hit.visual_rank}`,
+    hit.graph_rank != null && `图谱扩展第 ${hit.graph_rank}`,
+    hit.rerank_rank != null && `精排第 ${hit.rerank_rank}`,
   ].filter(Boolean)
   const sourceKey = `chunk:${hit.chunk_id}`
   return (
-    <li className="search-result">
+    <li className={`search-result${unique ? ' search-result-unique' : ''}`}>
       <div className="search-result-head">
         <span className="search-rank">{String(index + 1).padStart(2, '0')}</span>
         <div className="search-result-title">
@@ -82,6 +88,8 @@ function Result({
           <p>{hit.has_image ? '页面图片' : articlePath(hit)}</p>
         </div>
         <div className="search-result-right">
+          {isGraphExpanded && <span className="search-graph-badge">图谱补入</span>}
+          {unique && !isGraphExpanded && <span className="search-graph-badge">本方案独有</span>}
           <ValidityTag status={version.validity_status} />
           <button
             type="button"
@@ -115,7 +123,7 @@ function Result({
         )}
         {version.effective_date && (
           <div>
-            <dt>生效</dt>
+            <dt>{version.validity_status === 'not_yet_effective' ? '预计生效' : '生效'}</dt>
             <dd>{formatDate(version.effective_date)}</dd>
           </div>
         )}
@@ -153,9 +161,18 @@ export function SearchPage() {
   const [query, setQuery] = useState('')
   const [topK, setTopK] = useState(8)
   const [includeRepealed, setIncludeRepealed] = useState(false)
+  const [includeNotYetEffective, setIncludeNotYetEffective] = useState(true)
   const pipelines = useResource(() => client.listPipelines(), [client])
   const [chosen, setChosen] = useState('')
+  const [compareMode, setCompareMode] = useState(false)
+  const [compareRight, setCompareRight] = useState('graph-hybrid')
   const [outcome, setOutcome] = useState<SearchOutcome | null>(null)
+  const [compareOutcome, setCompareOutcome] = useState<{
+    left: SearchOutcome
+    leftMs: number
+    right: SearchOutcome
+    rightMs: number
+  } | null>(null)
   const [searching, setSearching] = useState(false)
   const [error, setError] = useState<unknown>(null)
   const [savedMap, setSavedMap] = useState<Record<string, FavoriteSourceMatch>>({})
@@ -163,17 +180,24 @@ export function SearchPage() {
   const [favBusyKey, setFavBusyKey] = useState<string | null>(null)
   const latest = useRef(0)
   const options = pipelines.data ?? []
+  const availableOptions = options.filter((item) => item.available)
   const selected = options.find((item) => item.name === chosen) ?? options.find((p) => p.default)
+  const rightSelected =
+    availableOptions.find((item) => item.name === compareRight) ??
+    availableOptions.find((item) => item.name !== selected?.name) ??
+    selected
   const usedLabel = options.find((item) => item.name === outcome?.pipeline)?.label
 
   useEffect(() => {
-    const hits = outcome?.results ?? []
+    const hits = compareOutcome
+      ? [...compareOutcome.left.results, ...compareOutcome.right.results]
+      : (outcome?.results ?? [])
     if (!hits.length) {
       setSavedMap({})
       return
     }
     const controller = new AbortController()
-    const keys = hits.map((hit) => `chunk:${hit.chunk_id}`)
+    const keys = Array.from(new Set(hits.map((hit) => `chunk:${hit.chunk_id}`)))
     client
       .lookupFavorites(keys, controller.signal)
       .then((res) => {
@@ -183,7 +207,7 @@ export function SearchPage() {
         // Non-blocking: search results remain usable even if lookup fails.
       })
     return () => controller.abort()
-  }, [client, outcome])
+  }, [client, outcome, compareOutcome])
 
   async function handleUnfavorite(favoriteId: string, sourceKey: string) {
     if (favBusyKey) return
@@ -208,19 +232,48 @@ export function SearchPage() {
     const request = ++latest.current
     setSearching(true)
     setError(null)
+    const basePayload = {
+      query: text,
+      top_k: topK,
+      include_repealed: includeRepealed,
+      include_not_yet_effective: includeNotYetEffective,
+      ...(scopedDocId ? { document_ids: [scopedDocId] } : {}),
+    }
     try {
-      const result = await client.search({
-        query: text,
-        top_k: topK,
-        pipeline: selected?.name,
-        include_repealed: includeRepealed,
-        ...(scopedDocId ? { document_ids: [scopedDocId] } : {}),
-      })
-      if (request === latest.current) setOutcome(result)
+      if (compareMode && selected && rightSelected) {
+        const timed = async (pipelineName: string) => {
+          const t0 = performance.now()
+          const res = await client.search({ ...basePayload, pipeline: pipelineName })
+          return { res, ms: Math.round(performance.now() - t0) }
+        }
+        const [leftRun, rightRun] = await Promise.all([
+          timed(selected.name),
+          timed(rightSelected.name),
+        ])
+        if (request === latest.current) {
+          setOutcome(null)
+          setCompareOutcome({
+            left: leftRun.res,
+            leftMs: leftRun.ms,
+            right: rightRun.res,
+            rightMs: rightRun.ms,
+          })
+        }
+      } else {
+        const result = await client.search({
+          ...basePayload,
+          pipeline: selected?.name,
+        })
+        if (request === latest.current) {
+          setCompareOutcome(null)
+          setOutcome(result)
+        }
+      }
     } catch (caught) {
       if (request === latest.current) {
         setError(caught)
         setOutcome(null)
+        setCompareOutcome(null)
       }
     } finally {
       if (request === latest.current) setSearching(false)
@@ -280,7 +333,7 @@ export function SearchPage() {
           <div className="composer-scope">
             {options.length > 1 && selected && (
               <>
-                <label htmlFor="search-pipeline">检索方案</label>
+                <label htmlFor="search-pipeline">{compareMode ? '方案 A' : '检索方案'}</label>
                 <Select
                   id="search-pipeline"
                   size="sm"
@@ -293,7 +346,34 @@ export function SearchPage() {
                   }))}
                   onChange={setChosen}
                 />
+                {compareMode && rightSelected && (
+                  <>
+                    <label htmlFor="search-pipeline-b">方案 B</label>
+                    <Select
+                      id="search-pipeline-b"
+                      size="sm"
+                      inline
+                      value={rightSelected.name}
+                      options={options.map((item) => ({
+                        value: item.name,
+                        label: `${item.label}${item.available ? '' : '（不可用）'}`,
+                        disabled: !item.available,
+                      }))}
+                      onChange={setCompareRight}
+                    />
+                  </>
+                )}
               </>
+            )}
+            {availableOptions.length > 1 && (
+              <label className="lib-toggle search-repealed-toggle">
+                <input
+                  type="checkbox"
+                  checked={compareMode}
+                  onChange={(event) => setCompareMode(event.target.checked)}
+                />
+                <span>横向对比</span>
+              </label>
             )}
             <label htmlFor="search-top-k">返回条数</label>
             <Select
@@ -315,6 +395,14 @@ export function SearchPage() {
               />
               <span>包含已废止</span>
             </label>
+            <label className="lib-toggle search-repealed-toggle">
+              <input
+                type="checkbox"
+                checked={includeNotYetEffective}
+                onChange={(event) => setIncludeNotYetEffective(event.target.checked)}
+              />
+              <span>包含尚未生效</span>
+            </label>
           </div>
           <button className="btn btn-primary" type="submit" disabled={searching || !query.trim()}>
             {searching ? (
@@ -331,6 +419,78 @@ export function SearchPage() {
         <Notice kind="error" error={error}>
           {errorMessage(error)}
         </Notice>
+      )}
+
+      {compareOutcome && (
+        <section className="search-results-section" aria-labelledby="search-compare-heading">
+          <div className="search-summary">
+            <h2 id="search-compare-heading">
+              <FileSearch size={17} aria-hidden="true" />
+              方案横向对比
+            </h2>
+            <small>高亮标出各方案独有命中与图谱补入条文</small>
+          </div>
+          <div className="search-compare-grid">
+            {(
+              [
+                {
+                  side: 'left',
+                  data: compareOutcome.left,
+                  ms: compareOutcome.leftMs,
+                  otherIds: new Set(compareOutcome.right.results.map((r) => r.chunk_id)),
+                },
+                {
+                  side: 'right',
+                  data: compareOutcome.right,
+                  ms: compareOutcome.rightMs,
+                  otherIds: new Set(compareOutcome.left.results.map((r) => r.chunk_id)),
+                },
+              ] as const
+            ).map(({ side, data, ms, otherIds }) => {
+              const label =
+                options.find((item) => item.name === data.pipeline)?.label ?? data.pipeline
+              return (
+                <div key={side} className="search-compare-col">
+                  <div className="search-compare-head">
+                    <strong>{label}</strong>
+                    <small>
+                      {data.results.length} 条 · {ms} ms
+                    </small>
+                  </div>
+                  {data.results.length ? (
+                    <ol className="search-list">
+                      {data.results.map((hit, index) => {
+                        const sourceKey = `chunk:${hit.chunk_id}`
+                        return (
+                          <Result
+                            key={`${side}-${hit.chunk_id}`}
+                            hit={hit}
+                            index={index}
+                            saved={savedMap[sourceKey]}
+                            busy={favBusyKey === sourceKey}
+                            unique={!otherIds.has(hit.chunk_id)}
+                            onFavorite={(targetHit) =>
+                              setSaveTarget({
+                                kind: 'chunk',
+                                chunkId: targetHit.chunk_id,
+                                defaultTitle: `${targetHit.document.title} · ${articlePath(targetHit)}`,
+                              })
+                            }
+                            onUnfavorite={(favoriteId, key) =>
+                              void handleUnfavorite(favoriteId, key)
+                            }
+                          />
+                        )
+                      })}
+                    </ol>
+                  ) : (
+                    <div className="surface-card admin-state">该方案未命中任何条文。</div>
+                  )}
+                </div>
+              )
+            })}
+          </div>
+        </section>
       )}
 
       {outcome && (

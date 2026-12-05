@@ -34,6 +34,11 @@ _VALIDITY = re.compile(
     r"effective (?:from|on|as of))\b",
     re.IGNORECASE,
 )
+_STATUS_ASSERTION = re.compile(
+    r"现行有效|仍(?:然)?有效|继续有效|尚未生效|"
+    r"\b(?:in force|currently effective)\b",
+    re.IGNORECASE,
+)
 _EXCLUSIVE = re.compile(
     r"只有[^。\n]{0,55}才|仅限|唯有[^。\n]{0,55}才|"
     r"\b(?:only if|exclusively)\b",
@@ -101,6 +106,11 @@ class TurnEvidence:
                     for item in result["relations"]
                 ],
             }
+        if result.get("version_evidence_id") is not None:
+            result = {
+                **result,
+                "version_evidence_id": self._alias(result["version_evidence_id"]),
+            }
         return result
 
 
@@ -122,15 +132,18 @@ class CandidateBlock:
         def number(text: str) -> str:
             return _MARKER.sub(lambda match: f"[{numbers[match[1]]}]", text)
 
+        used_versions: set[str] = set()
+
         def version_text(text: str) -> str:
             markers = dict.fromkeys(
                 _MARKER.findall(_prose(text, lambda value: value, keep_code=False))
             )
-            return " ".join(
-                f"{versions[marker]}[{numbers[marker]}]"
-                for marker in markers
-                if marker in versions
-            )
+            parts = []
+            for marker in markers:
+                if marker in versions and marker not in used_versions:
+                    used_versions.add(marker)
+                    parts.append(f"{versions[marker]}[{numbers[marker]}]")
+            return " ".join(parts)
 
         def table_cell(cell: str) -> str:
             if statement := version_text(cell):
@@ -259,6 +272,14 @@ def _candidate_blocks(
     return blocks, rejected
 
 
+def _validity_supported(claim: str, sources: list[dict]) -> bool:
+    if any("requested_version_found" in source for source in sources):
+        return True
+    if _STATUS_ASSERTION.search(claim):
+        return False
+    return any(_VALIDITY.search(source.get("content", "")) for source in sources)
+
+
 def _matches_source(block: CandidateBlock, evidence: TurnEvidence) -> bool:
     table = block.is_table
     structured = block.preserves_structure
@@ -272,16 +293,19 @@ def _matches_source(block: CandidateBlock, evidence: TurnEvidence) -> bool:
         sources = attached or [
             evidence.sources[marker] for marker in block.evidence_ids
         ]
-        if _VALIDITY.search(claim) and not any(
-            "requested_version_found" in source
-            for source in (attached if structured else sources)
-        ):
+        validity_sources = (
+            attached
+            if (structured and (_STATUS_ASSERTION.search(claim) or attached))
+            else sources
+        )
+        if _VALIDITY.search(claim) and not _validity_supported(claim, validity_sources):
             return False
         if table and any(
             _VALIDITY.search(cell)
-            and not any(
-                "requested_version_found" in evidence.sources[marker]
-                for marker in _MARKER.findall(cell)
+            and not _validity_supported(
+                cell,
+                [evidence.sources[marker] for marker in _MARKER.findall(cell)]
+                or ([] if _STATUS_ASSERTION.search(cell) else sources),
             )
             for cell in _CELL_SEPARATOR.split(prose)
         ):
@@ -294,7 +318,13 @@ def _matches_source(block: CandidateBlock, evidence: TurnEvidence) -> bool:
         articles = {
             article_label(label)
             for source, excerpt in zip(sources, excerpts, strict=True)
-            for label in _ARTICLE.findall(excerpt + "\n" + source.get("article", ""))
+            for label in _ARTICLE.findall(
+                excerpt
+                + "\n"
+                + source.get("article", "")
+                + "\n"
+                + "\n".join(source.get("diff_articles", ()))
+            )
         }
         if any(
             article_label(label) not in articles for label in _ARTICLE.findall(claim)
@@ -325,10 +355,16 @@ async def deliver(
 ) -> tuple[list[ChatParagraph], ChatResponse]:
     blocks, missing = _candidate_blocks(text, evidence)
     citations = CitationBuilder(context, session, request.document_ids)
+    matched_version_ids = {
+        entry.version_id
+        for entry in context.version_evidence.values()
+        if entry.requested_version_found
+    }
     fallback_editions = {
         ref
         for ref, entry in context.version_evidence.items()
         if not entry.requested_version_found
+        and entry.version_id not in matched_version_ids
     }
     source_ids = fallback_editions | {
         evidence.by_alias[marker] for block in blocks for marker in block.evidence_ids

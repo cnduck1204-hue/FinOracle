@@ -15,6 +15,7 @@ from uuid import UUID
 
 from app.core.exceptions import AppException
 from app.rag.models import (
+    GraphLookup,
     IndexTarget,
     IngestRun,
     PageUnits,
@@ -87,6 +88,7 @@ class RetrievalPipeline(Protocol):
         version_ids: Sequence[UUID],
         limit: int,
         page_units: PageUnits | None = None,
+        graph_lookup: GraphLookup | None = None,
     ) -> list[RetrievedChunk]: ...
 
 

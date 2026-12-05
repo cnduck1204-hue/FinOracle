@@ -30,8 +30,17 @@ class SearchRequest(BaseModel):
         default=False,
         description="是否包含已废止的制度条文；默认过滤已废止信息并优先返回现行有效条文",
     )
+    include_not_yet_effective: bool = Field(
+        default=True,
+        description="是否包含尚未生效的新规条文；查询当前现行有效规定时设为 false 可显式过滤",
+    )
     validity_status: ValidityStatus | None = Field(
-        default=None, description="限定单一时效状态；填写时覆盖 include_repealed"
+        default=None,
+        description="限定单一时效状态；填写时覆盖 include_repealed 与 include_not_yet_effective",
+    )
+    rerank: bool | None = Field(
+        default=None,
+        description="是否启用条文级 Cross-Encoder 精排；不填时按检索方案或系统配置决定",
     )
 
 
@@ -63,6 +72,10 @@ class SearchResult(BaseModel):
     keyword_score: float | None
     visual_rank: int | None = None
     visual_score: float | None = None
+    graph_rank: int | None = None
+    graph_score: float | None = None
+    rerank_rank: int | None = None
+    rerank_score: float | None = None
     document: SearchDocument
     version: SearchVersion
     ordinal: int

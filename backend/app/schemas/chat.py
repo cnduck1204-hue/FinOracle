@@ -84,6 +84,7 @@ ChatToolName = Literal[
     "get_article",
     "get_document_status",
     "get_related_documents",
+    "compare_document_versions",
     "reuse_answer_evidence",
 ]
 ChatStepState = Literal["running", "completed", "failed", "interrupted"]

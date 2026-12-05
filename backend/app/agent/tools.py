@@ -8,9 +8,10 @@ from app.agent.citations import EvidenceId, reference_from_chunk, reference_from
 from app.agent.context import ChatContext
 from app.agent.regulations import StatusArguments, get_document_status
 from app.agent.relations import RelatedArguments, get_related_documents
+from app.agent.version_diff import CompareVersionsArguments, compare_versions_tool
 from app.rag import DEFAULT_INGEST
 from app.rag.pipelines import PipelineRegistry
-from app.rag.pipelines.registry import STRUCTURED_PIPELINE
+from app.rag.pipelines.registry import GRAPH_HYBRID_PIPELINE, STRUCTURED_PIPELINE
 from app.repositories.documents import (
     DocumentChunkRepository,
     DocumentVersionRepository,
@@ -19,11 +20,12 @@ from app.schemas.chat import ChatChunkCitation, ChatRequest, ChatTurn
 from app.schemas.search import QueryText, SearchRequest
 from app.services.search import search
 
-MAX_TOOL_EXECUTIONS = 4
+MAX_TOOL_EXECUTIONS = 6
 SEARCH_TOOL = "search_knowledge"
 ARTICLE_TOOL = "get_article"
 STATUS_TOOL = "get_document_status"
 RELATED_TOOL = "get_related_documents"
+COMPARE_VERSIONS_TOOL = "compare_document_versions"
 REUSE_TOOL = "reuse_answer_evidence"
 
 
@@ -31,6 +33,7 @@ class SearchArguments(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     query: QueryText
+    include_not_yet_effective: bool = True
 
 
 class ReuseEvidenceArguments(BaseModel):
@@ -44,6 +47,7 @@ ToolArguments = (
     | ArticleArguments
     | StatusArguments
     | RelatedArguments
+    | CompareVersionsArguments
     | ReuseEvidenceArguments
 )
 
@@ -51,7 +55,8 @@ ToolArguments = (
 _TOOL_SCHEMAS = {
     SEARCH_TOOL: (
         SearchArguments,
-        "在用户可见的金融制度资料中检索条文，返回正文及引用 ID。",
+        "在用户可见的金融制度资料中检索条文，返回正文及引用 ID。"
+        "用户询问当前/现行有效规定时将 include_not_yet_effective 设为 false 以过滤尚未生效的新规。",
     ),
     ARTICLE_TOOL: (
         ArticleArguments,
@@ -66,6 +71,10 @@ _TOOL_SCHEMAS = {
         "查询一部已发布制度与其他制度的关系：它废止、修订、依据、引用了谁，"
         "以及谁废止、修订、依据、引用了它。每条关系附原文依据。"
         "只含条文写明的关系，没有记录不代表没有。",
+    ),
+    COMPARE_VERSIONS_TOOL: (
+        CompareVersionsArguments,
+        "对比同一制度的新旧版本（当前发布版与历史归档版）条文差异，返回新增、删除与修订条文摘要。",
     ),
     REUSE_TOOL: (
         ReuseEvidenceArguments,
@@ -94,6 +103,7 @@ _TOOL_ERRORS = {
     "ARTICLE_NOT_FOUND": "未找到指定条文",
     "ARTICLE_AMBIGUOUS": "匹配到多个条文位置",
     "VERSION_NOT_FOUND": "未找到指定版本",
+    "VERSION_DIFF_UNAVAILABLE": "该制度暂无可对比的历史版本",
     "HISTORY_EVIDENCE_UNAVAILABLE": "原答复的出处当前不可复核",
 }
 
@@ -115,6 +125,8 @@ def tool_target(args: ToolArguments | None) -> str | None:
         return " · ".join(part for part in (args.document, args.version_hint) if part)
     if isinstance(args, RelatedArguments):
         return args.document
+    if isinstance(args, CompareVersionsArguments):
+        return f"{args.document} · {args.article}" if args.article else args.document
     return None
 
 
@@ -124,6 +136,9 @@ def tool_summary(name: str, result: dict) -> str:
     if name == RELATED_TOOL:
         count = len(result.get("relations", []))
         return f"返回 {count} 条关系" if count else "没有记录到相关关系"
+    if name == COMPARE_VERSIONS_TOOL:
+        total = result.get("total_changes", 0)
+        return f"发现 {total} 条变动" if total else "两个版本条文无实质差异"
     matches = result.get("evidence_ids", result.get("evidence", []))
     if not matches:
         return "未取得可引用的依据"
@@ -144,16 +159,21 @@ class ChatTools:
         session: AsyncSession,
         pipelines: PipelineRegistry,
         approved_turns: dict[UUID, ChatTurn],
+        *,
+        search_pipeline: str = GRAPH_HYBRID_PIPELINE,
+        max_tool_executions: int = MAX_TOOL_EXECUTIONS,
     ) -> None:
         self.request = request
         self.session = session
         self.pipelines = pipelines
         self.approved_turns = approved_turns
+        self.search_pipeline = search_pipeline
+        self.max_tool_executions = max_tool_executions
         self.executed: set[tuple[str, str]] = set()
 
     @property
     def remaining_calls(self) -> int:
-        return MAX_TOOL_EXECUTIONS - len(self.executed)
+        return self.max_tool_executions - len(self.executed)
 
     async def execute(
         self, name: str, args: ToolArguments | None, context: ChatContext
@@ -179,13 +199,24 @@ class ChatTools:
             return await get_related_documents(
                 args, self.request.document_ids, self.session, context
             )
+        if isinstance(args, CompareVersionsArguments):
+            return await compare_versions_tool(
+                args, self.request.document_ids, self.session, context
+            )
         if isinstance(args, ReuseEvidenceArguments):
             return await self._reuse_evidence(args.turn_id, context)
+        available_names = {p.name for p in self.pipelines.all()}
+        chosen_pipeline = (
+            self.search_pipeline
+            if self.search_pipeline in available_names
+            else STRUCTURED_PIPELINE
+        )
         response = await search(
             SearchRequest(
                 query=args.query,
                 document_ids=self.request.document_ids,
-                pipeline=STRUCTURED_PIPELINE,
+                pipeline=chosen_pipeline,
+                include_not_yet_effective=args.include_not_yet_effective,
                 top_k=5,
             ),
             self.session,

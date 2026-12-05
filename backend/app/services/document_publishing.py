@@ -8,6 +8,7 @@ from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.cache.search_cache import invalidate_search_cache
 from app.core.concurrency import run_sync_to_completion
 from app.db.base import utc_now
 from app.models.user import User
@@ -45,6 +46,7 @@ async def publish_version(
         response = version_response(version, latest)
     if replaced is not None:
         await _delete_archived_vectors(replaced, session, store)
+    await invalidate_search_cache()
     return response
 
 
@@ -61,6 +63,7 @@ async def withdraw_version(
         latest = await ImportJobRepository(session).latest_for_version(version_id)
         response = version_response(version, latest)
     await _delete_archived_vectors(version_id, session, store)
+    await invalidate_search_cache()
     return response
 
 

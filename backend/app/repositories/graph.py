@@ -1,5 +1,6 @@
 """制度关系的数据库访问。只有来源为已发布版本的关系对用户可见。"""
 
+import re
 from collections.abc import Collection, Iterable, Sequence
 from typing import TypeVar
 from uuid import UUID
@@ -11,6 +12,8 @@ from sqlalchemy.orm import aliased
 from app.models.document import Document, DocumentChunk, DocumentVersion
 from app.models.graph import DocumentRelation, RelationMention
 from app.rag import DEFAULT_INGEST
+from app.rag.models import DirectCitationHit, GraphExpansion
+from app.rag.parsing.text_utils import compact
 
 T = TypeVar("T")
 # 自动生成、置信度低于它的关系建议优先复核
@@ -575,3 +578,234 @@ class GraphRepository:
             "attention": int(attention or 0),
         }
         return counts
+
+    # —— 图谱增强检索（1 跳扩展） ——
+
+    async def expansion_for_chunks(
+        self,
+        seed_chunk_ids: Sequence[int],
+        allowed_version_ids: Sequence[UUID],
+        *,
+        max_related_versions: int = 8,
+    ) -> GraphExpansion:
+        """基于一阶段种子切片查 1 跳图谱扩展：直接被引用的目标条文 + 1 跳关联制度版本。
+
+        仅采用来源为已发布版本、未被驳回、且非语义推断（method != 'semantic'，
+        relation_type != 'related'）的关系；所有目标严格限定在 allowed_version_ids 内。
+        """
+        if not seed_chunk_ids or not allowed_version_ids:
+            return GraphExpansion()
+
+        seed_order = {chunk_id: idx for idx, chunk_id in enumerate(seed_chunk_ids)}
+        seed_rows = (
+            await self.session.execute(
+                select(
+                    DocumentChunk.id,
+                    DocumentChunk.document_id,
+                    DocumentChunk.version_id,
+                ).where(
+                    DocumentChunk.id.in_(seed_chunk_ids),
+                    DocumentChunk.ingest == DEFAULT_INGEST,
+                )
+            )
+        ).all()
+        if not seed_rows:
+            return GraphExpansion()
+
+        seed_doc_ids = {doc_id for _, doc_id, _ in seed_rows}
+        seed_version_ids = {ver_id for _, _, ver_id in seed_rows}
+
+        allowed_set = set(allowed_version_ids)
+        allowed_rows = (
+            await self.session.execute(
+                select(DocumentVersion.document_id, DocumentVersion.id).where(
+                    DocumentVersion.id.in_(allowed_set),
+                    DocumentVersion.status == "published",
+                )
+            )
+        ).all()
+        allowed_doc_to_version = {doc_id: ver_id for doc_id, ver_id in allowed_rows}
+        if not allowed_doc_to_version:
+            return GraphExpansion()
+
+        explicit_types = ("repeals", "amends", "based_on", "cites")
+        priority = {"repeals": 0, "amends": 1, "based_on": 2, "cites": 3}
+
+        # 1. 种子切片直接提及的具体对方条文（RelationMention.cited_article）
+        mention_rows = (
+            await self.session.execute(
+                select(
+                    RelationMention.chunk_id,
+                    RelationMention.relation_type,
+                    RelationMention.cited_article,
+                    DocumentRelation.target_document_id,
+                )
+                .join(
+                    DocumentRelation,
+                    DocumentRelation.id == RelationMention.relation_id,
+                )
+                .join(
+                    DocumentVersion,
+                    DocumentVersion.id == DocumentRelation.source_version_id,
+                )
+                .where(
+                    RelationMention.chunk_id.in_(seed_chunk_ids),
+                    RelationMention.cited_article.is_not(None),
+                    DocumentVersion.status == "published",
+                    DocumentRelation.review_status != "rejected",
+                    DocumentRelation.method != "semantic",
+                    DocumentRelation.relation_type.in_(explicit_types),
+                    DocumentRelation.target_document_id.is_not(None),
+                )
+            )
+        ).all()
+
+        wanted_articles: list[tuple[int, int, str, UUID, str]] = []
+        target_versions_needed: set[UUID] = set()
+        for chunk_id, rel_type, cited_article, target_doc_id in mention_rows:
+            if chunk_id is None or target_doc_id not in allowed_doc_to_version:
+                continue
+            head = _article_head(cited_article)
+            if not head:
+                continue
+            target_ver_id = allowed_doc_to_version[target_doc_id]
+            target_versions_needed.add(target_ver_id)
+            wanted_articles.append(
+                (
+                    seed_order.get(chunk_id, 999),
+                    priority.get(rel_type, 9),
+                    rel_type,
+                    target_ver_id,
+                    head,
+                )
+            )
+
+        direct_citations: list[DirectCitationHit] = []
+        if wanted_articles and target_versions_needed:
+            chunk_rows = (
+                await self.session.execute(
+                    select(
+                        DocumentChunk.id,
+                        DocumentChunk.version_id,
+                        DocumentChunk.article,
+                    )
+                    .where(
+                        DocumentChunk.version_id.in_(target_versions_needed),
+                        DocumentChunk.ingest == DEFAULT_INGEST,
+                    )
+                    .order_by(DocumentChunk.ordinal)
+                )
+            ).all()
+            article_chunks: dict[tuple[UUID, str], list[int]] = {}
+            for c_id, v_id, art in chunk_rows:
+                head = _article_head(art)
+                if head:
+                    article_chunks.setdefault((v_id, head), []).append(c_id)
+
+            # 映射回触发的 seed_chunk_id（按种子排名与关系优先级排序）
+            seed_by_order = {idx: cid for cid, idx in seed_order.items()}
+            wanted_articles.sort(key=lambda item: (item[0], item[1]))
+            seen_targets: set[int] = set()
+            for s_ord, _, rel_type, target_ver_id, head in wanted_articles:
+                s_chunk_id = seed_by_order.get(s_ord)
+                if s_chunk_id is None:
+                    continue
+                for target_chunk_id in article_chunks.get((target_ver_id, head), ()):
+                    if target_chunk_id in seen_targets:
+                        continue
+                    seen_targets.add(target_chunk_id)
+                    direct_citations.append(
+                        DirectCitationHit(
+                            seed_chunk_id=s_chunk_id,
+                            target_chunk_id=target_chunk_id,
+                            relation_type=rel_type,
+                        )
+                    )
+
+        # 2. 1 跳关联制度的已发布版本（出边全部显式关系 + 入边强关系 repeals/amends/based_on）
+        outgoing = (
+            await self.session.execute(
+                select(
+                    DocumentRelation.target_document_id,
+                    DocumentRelation.relation_type,
+                    DocumentRelation.confidence,
+                )
+                .join(
+                    DocumentVersion,
+                    DocumentVersion.id == DocumentRelation.source_version_id,
+                )
+                .where(
+                    DocumentRelation.source_version_id.in_(seed_version_ids),
+                    DocumentVersion.status == "published",
+                    DocumentRelation.review_status != "rejected",
+                    DocumentRelation.method != "semantic",
+                    DocumentRelation.relation_type.in_(explicit_types),
+                    DocumentRelation.target_document_id.is_not(None),
+                )
+            )
+        ).all()
+
+        incoming = (
+            await self.session.execute(
+                select(
+                    DocumentRelation.source_version_id,
+                    DocumentRelation.relation_type,
+                    DocumentRelation.confidence,
+                )
+                .join(
+                    DocumentVersion,
+                    DocumentVersion.id == DocumentRelation.source_version_id,
+                )
+                .where(
+                    DocumentRelation.target_document_id.in_(seed_doc_ids),
+                    DocumentRelation.source_version_id.in_(allowed_set),
+                    DocumentVersion.status == "published",
+                    DocumentRelation.review_status != "rejected",
+                    DocumentRelation.method != "semantic",
+                    DocumentRelation.relation_type.in_(
+                        ("repeals", "amends", "based_on")
+                    ),
+                )
+            )
+        ).all()
+
+        ranked_versions: dict[UUID, tuple[int, int]] = {}
+        for target_doc_id, rel_type, confidence in outgoing:
+            ver_id = allowed_doc_to_version.get(target_doc_id)
+            if ver_id is None or ver_id in seed_version_ids:
+                continue
+            rank_key = (priority.get(rel_type, 9), -int(confidence or 0))
+            if ver_id not in ranked_versions or rank_key < ranked_versions[ver_id]:
+                ranked_versions[ver_id] = rank_key
+
+        for source_ver_id, rel_type, confidence in incoming:
+            if source_ver_id in seed_version_ids or source_ver_id not in allowed_set:
+                continue
+            # 入边优先级略低于同类型出边，优先回溯上位法与直接援引
+            rank_key = (priority.get(rel_type, 9) + 1, -int(confidence or 0))
+            if (
+                source_ver_id not in ranked_versions
+                or rank_key < ranked_versions[source_ver_id]
+            ):
+                ranked_versions[source_ver_id] = rank_key
+
+        related_version_ids = tuple(
+            ver_id
+            for ver_id, _ in sorted(
+                ranked_versions.items(), key=lambda item: (item[1], str(item[0]))
+            )[:max_related_versions]
+        )
+        return GraphExpansion(
+            direct_citations=tuple(direct_citations),
+            related_version_ids=related_version_ids,
+        )
+
+
+_ARTICLE_HEAD_RE = re.compile(r"^第[^条]+条")
+
+
+def _article_head(article: str | None) -> str | None:
+    if not article:
+        return None
+    match = _ARTICLE_HEAD_RE.match(compact(article))
+    return match[0] if match else None

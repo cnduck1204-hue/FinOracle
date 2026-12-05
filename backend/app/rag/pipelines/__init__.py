@@ -7,6 +7,8 @@ from app.rag.pipelines.base import (
 from app.rag.pipelines.errors import pipeline_unavailable
 from app.rag.pipelines.registry import (
     BLOCK_INGEST,
+    GRAPH_HYBRID_PIPELINE,
+    GRAPH_RERANK_PIPELINE,
     IMAGE_INGEST,
     IMAGE_PIPELINE,
     STRUCTURED_PIPELINE,
@@ -19,6 +21,8 @@ from app.rag.pipelines.registry import (
 
 __all__ = [
     "BLOCK_INGEST",
+    "GRAPH_HYBRID_PIPELINE",
+    "GRAPH_RERANK_PIPELINE",
     "IMAGE_INGEST",
     "IMAGE_PIPELINE",
     "STRUCTURED_PIPELINE",

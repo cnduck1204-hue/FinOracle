@@ -5,12 +5,45 @@
 """
 
 import asyncio
+import time
 from collections.abc import Sequence
+from contextvars import ContextVar
 from dataclasses import dataclass
 from uuid import UUID
 
+from app.cache.search_cache import SearchCache, get_search_cache
 from app.rag.indexing import EmbeddingProvider, SearchHit, VectorStore
-from app.rag.models import PageUnits
+from app.rag.models import GraphLookup, PageUnits
+
+
+@dataclass(slots=True)
+class RetrievalTrace:
+    """单次检索请求的分阶段耗时与缓存命中埋点（由 ContextVar 传递，不侵入返回类型）。"""
+
+    embed_ms: float = 0.0
+    dense_ms: float = 0.0
+    keyword_ms: float = 0.0
+    graph_lookup_ms: float = 0.0
+    graph_expand_ms: float = 0.0
+    embed_cache_hit: bool = False
+
+
+_CURRENT_TRACE: ContextVar[RetrievalTrace | None] = ContextVar(
+    "finoracle_retrieval_trace", default=None
+)
+
+
+def current_retrieval_trace() -> RetrievalTrace | None:
+    return _CURRENT_TRACE.get()
+
+
+def bind_retrieval_trace(trace: RetrievalTrace | None):
+    return _CURRENT_TRACE.set(trace)
+
+
+def reset_retrieval_trace(token) -> None:
+    _CURRENT_TRACE.reset(token)
+
 
 # 每路检索的候选数与 RRF 常数 k（常用值 60）；属于算法参数，随代码调整与测试
 CANDIDATES_PER_PATH = 30
@@ -28,6 +61,8 @@ class RetrievedChunk:
     keyword_score: float | None = None
     visual_rank: int | None = None
     visual_score: float | None = None
+    graph_rank: int | None = None
+    graph_score: float | None = None
 
 
 def reciprocal_rank_fusion(
@@ -90,6 +125,7 @@ class HybridRetriever:
         version_ids: Sequence[UUID],
         limit: int,
         page_units: PageUnits | None = None,
+        graph_lookup: GraphLookup | None = None,
     ) -> list[RetrievedChunk]:
         if not version_ids:
             return []
@@ -99,26 +135,67 @@ class HybridRetriever:
     async def _text_channels(
         self, query: str, version_ids: Sequence[UUID]
     ) -> tuple[list[SearchHit], list[SearchHit]]:
-        # 关键词检索不依赖查询向量，与向量化同时进行，缩短首次响应时间
-        keyword_task = asyncio.create_task(
-            asyncio.to_thread(
+        dense, keywords, _ = await self._text_channels_with_vector(query, version_ids)
+        return dense, keywords
+
+    async def _text_channels_with_vector(
+        self,
+        query: str,
+        version_ids: Sequence[UUID],
+        *,
+        search_cache: SearchCache | None = None,
+    ) -> tuple[list[SearchHit], list[SearchHit], list[float]]:
+        trace = current_retrieval_trace()
+
+        async def run_keywords() -> list[SearchHit]:
+            t0 = time.perf_counter()
+            res = await asyncio.to_thread(
                 self.store.search_keywords,
                 query,
                 version_ids=version_ids,
                 limit=self.candidates,
             )
-        )
+            if trace is not None:
+                trace.keyword_ms += (time.perf_counter() - t0) * 1000
+            return res
+
+        # 关键词检索不依赖查询向量，与向量化同时进行，缩短首次响应时间
+        keyword_task = asyncio.create_task(run_keywords())
         try:
-            vector = await self.embedding.embed_query(query)
+            embed_t0 = time.perf_counter()
+            vector: list[float] | None = None
+            cache = (
+                search_cache
+                if search_cache is not None
+                else (
+                    get_search_cache()
+                    if getattr(self.embedding, "cacheable", False)
+                    else None
+                )
+            )
+            if cache is not None and cache.enabled:
+                vector = await cache.get_embedding(self.embedding.model_id, query)
+                if vector is not None and trace is not None:
+                    trace.embed_cache_hit = True
+            if vector is None:
+                vector = await self.embedding.embed_query(query)
+                if cache is not None and cache.enabled:
+                    await cache.set_embedding(self.embedding.model_id, query, vector)
+            if trace is not None:
+                trace.embed_ms += (time.perf_counter() - embed_t0) * 1000
+
+            dense_t0 = time.perf_counter()
             dense = await asyncio.to_thread(
                 self.store.search_dense,
                 vector,
                 version_ids=version_ids,
                 limit=self.candidates,
             )
+            if trace is not None:
+                trace.dense_ms += (time.perf_counter() - dense_t0) * 1000
             keywords = await keyword_task
         finally:
             if not keyword_task.done():
                 keyword_task.cancel()
                 await asyncio.gather(keyword_task, return_exceptions=True)
-        return dense, keywords
+        return dense, keywords, vector

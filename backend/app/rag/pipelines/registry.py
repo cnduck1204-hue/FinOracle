@@ -6,6 +6,7 @@ from app.core.config import (
     ParsingSettings,
     get_embedding_settings,
     get_parsing_settings,
+    get_rerank_settings,
     get_vector_store_settings,
     get_visual_settings,
 )
@@ -23,6 +24,7 @@ from app.rag.indexing.visual_embedding import VisualEmbeddingProvider
 from app.rag.indexing.visual_index import StoredPageIndexer, VisualIndexer
 from app.rag.pipelines.base import IngestPipeline, Pipeline
 from app.rag.pipelines.errors import pipeline_not_found
+from app.rag.pipelines.graph_hybrid import GraphHybridRetriever
 from app.rag.pipelines.page_images import PageImageParser
 from app.rag.pipelines.pdf_blocks import PdfBlockParser
 from app.rag.pipelines.structured import StructuredParser
@@ -30,6 +32,8 @@ from app.rag.retrieval import HybridRetriever
 from app.rag.retrieval.visual import VisualHybridRetriever, VisualOnlyRetriever
 
 STRUCTURED_PIPELINE = "structured-hybrid"
+GRAPH_HYBRID_PIPELINE = "graph-hybrid"
+GRAPH_RERANK_PIPELINE = "graph-hybrid-rerank"
 VISUAL_PIPELINE = "pdf-block-visual"
 BLOCK_INGEST = "pdf-block"
 IMAGE_PIPELINE = "page-image-visual"
@@ -73,17 +77,34 @@ def build_pipelines(
     visual: VisualEmbeddingProvider,
     pages: PageVectorStore,
     image_pages: PageVectorStore,
+    rerank_configured: bool = False,
 ) -> PipelineRegistry:
+    structured_ingest = IngestPipeline(
+        DEFAULT_INGEST,
+        StructuredParser(parsing),
+        (TextIndexer(embedding, store),),
+    )
     structured = Pipeline(
         name=STRUCTURED_PIPELINE,
         label="条文结构化检索",
         description="按条文切片，支持 OCR 和多种格式，向量与关键词两路融合；引用精确到条号。",
-        ingest=IngestPipeline(
-            DEFAULT_INGEST,
-            StructuredParser(parsing),
-            (TextIndexer(embedding, store),),
-        ),
+        ingest=structured_ingest,
         retrieval=HybridRetriever(embedding, store),
+    )
+    graph_hybrid = Pipeline(
+        name=GRAPH_HYBRID_PIPELINE,
+        label="图谱增强检索",
+        description="在条文混合检索基础上沿制度关系图谱做 1 跳扩展，自动补入直接援引条文及上位法/修订关联条文。",
+        ingest=structured_ingest,
+        retrieval=GraphHybridRetriever(embedding, store),
+    )
+    graph_rerank = Pipeline(
+        name=GRAPH_RERANK_PIPELINE,
+        label="图谱增强 + 精排",
+        description="在图谱增强检索基础上接入条文级 Cross-Encoder 精排，用于高精度对照与消融验证。",
+        ingest=structured_ingest,
+        retrieval=GraphHybridRetriever(embedding, store),
+        unavailable_reason=None if rerank_configured else "未配置精排服务",
     )
     block_visual = Pipeline(
         name=VISUAL_PIPELINE,
@@ -113,7 +134,8 @@ def build_pipelines(
         unavailable_reason=None if visual.configured else "未配置视觉编码服务",
     )
     return PipelineRegistry(
-        [structured, block_visual, page_image], default=STRUCTURED_PIPELINE
+        [structured, graph_hybrid, graph_rerank, block_visual, page_image],
+        default=STRUCTURED_PIPELINE,
     )
 
 
@@ -124,6 +146,7 @@ def create_pipelines(
     vector_settings = get_vector_store_settings()
     embedding_settings = get_embedding_settings()
     visual_settings = get_visual_settings()
+    rerank_settings = get_rerank_settings()
     return build_pipelines(
         parsing=get_parsing_settings(),
         embedding=embedding,
@@ -147,6 +170,7 @@ def create_pipelines(
             model=visual_settings.visual_model,
             dimension=visual_settings.visual_dimension,
         ),
+        rerank_configured=rerank_settings.configured,
     )
 
 

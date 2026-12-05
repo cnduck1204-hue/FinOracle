@@ -149,6 +149,7 @@ class DocumentVersionRepository:
         *,
         ingest: str = DEFAULT_INGEST,
         include_repealed: bool = True,
+        include_not_yet_effective: bool = True,
         validity_status: str | None = None,
     ) -> list[UUID]:
         """已发布版本的 ID，可限定在指定制度与时效状态内；检索只在这些版本中进行。
@@ -162,8 +163,15 @@ class DocumentVersionRepository:
             statement = statement.where(
                 DocumentVersion.validity_status == validity_status
             )
-        elif not include_repealed:
-            statement = statement.where(DocumentVersion.validity_status != "repealed")
+        else:
+            if not include_repealed:
+                statement = statement.where(
+                    DocumentVersion.validity_status != "repealed"
+                )
+            if not include_not_yet_effective:
+                statement = statement.where(
+                    DocumentVersion.validity_status != "not_yet_effective"
+                )
         if ingest != DEFAULT_INGEST:
             statement = statement.join(
                 VersionIndex, VersionIndex.version_id == DocumentVersion.id

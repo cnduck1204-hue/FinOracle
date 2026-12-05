@@ -217,11 +217,24 @@ class EmbeddingSettings(BaseSettings):
 
 
 class ChatSettings(BaseSettings):
-    chat_timeout_seconds: float = Field(default=10, gt=0, le=15)
+    chat_timeout_seconds: float = Field(default=30, gt=0, le=180)
     chat_dsh_url: AnyHttpUrl = AnyHttpUrl("http://127.0.0.1:8091")
     chat_dsh_token: SecretStr | None = Field(default=None, repr=False)
+    chat_search_pipeline: str = Field(default="graph-hybrid", max_length=64)
+    chat_max_tool_executions: int = Field(default=6, ge=1, le=12)
+    chat_max_model_calls: int = Field(default=8, ge=2, le=16)
 
     model_config = SettingsConfigDict(**_ENV_SOURCE, env_ignore_empty=True)
+
+
+class SearchCacheSettings(BaseSettings):
+    """检索与查询向量 Redis 缓存配置。"""
+
+    search_cache_enabled: bool = True
+    search_cache_ttl_seconds: int = Field(default=300, ge=10, le=86400)
+    embed_cache_ttl_seconds: int = Field(default=3600, ge=60, le=604800)
+
+    model_config = _ENV_SOURCE
 
 
 class GraphLlmSettings(BaseSettings):
@@ -300,6 +313,59 @@ class VisualSettings(BaseSettings):
     model_config = _ENV_SOURCE
 
 
+class RerankSettings(BaseSettings):
+    """条文级 Cross-Encoder 精排配置。支持 DashScope 原生精排与标准 /rerank 接口（本地 BGE-Reranker / SiliconFlow / Jina）。"""
+
+    rerank_enabled: bool = False
+    rerank_base_url: str = (
+        "https://dashscope.aliyuncs.com/api/v1/services/rerank/text-rerank/text-rerank"
+    )
+    rerank_model: str = "gte-rerank-v2"
+    rerank_api_key: SecretStr | None = Field(default=None, repr=False)
+    # 未单独设置 RERANK_API_KEY 且目标为 DashScope 时复用 DASHSCOPE_API_KEY
+    dashscope_api_key: SecretStr | None = Field(default=None, repr=False)
+    rerank_timeout_seconds: float = Field(default=10, gt=0)
+    rerank_candidate_multiplier: int = Field(default=3, ge=1, le=5)
+
+    @field_validator("rerank_base_url")
+    @classmethod
+    def validate_rerank_url(cls, value: str) -> str:
+        value = value.strip().rstrip("/")
+        if value and not value.startswith(("http://", "https://")):
+            raise ValueError("RERANK_BASE_URL 必须以 http:// 或 https:// 开头")
+        return value
+
+    @field_validator("rerank_api_key", "dashscope_api_key")
+    @classmethod
+    def blank_rerank_key_as_none(cls, value: SecretStr | None) -> SecretStr | None:
+        return value if value and value.get_secret_value().strip() else None
+
+    @property
+    def effective_api_key(self) -> str | None:
+        if self.rerank_api_key is not None:
+            return self.rerank_api_key.get_secret_value()
+        if (
+            self.dashscope_api_key is not None
+            and "dashscope.aliyuncs.com" in self.rerank_base_url
+        ):
+            return self.dashscope_api_key.get_secret_value()
+        return None
+
+    @property
+    def configured(self) -> bool:
+        if not self.rerank_base_url:
+            return False
+        if self.effective_api_key is not None:
+            return True
+        # 本地/内网自托管 BGE-Reranker 服务无需 API Key
+        return any(
+            host in self.rerank_base_url
+            for host in ("http://127.0.0.1", "http://localhost", "http://rerank")
+        )
+
+    model_config = _ENV_SOURCE
+
+
 @lru_cache
 def get_settings() -> Settings:
     return Settings()
@@ -333,3 +399,13 @@ def get_vector_store_settings() -> VectorStoreSettings:
 @lru_cache
 def get_visual_settings() -> VisualSettings:
     return VisualSettings()
+
+
+@lru_cache
+def get_rerank_settings() -> RerankSettings:
+    return RerankSettings()
+
+
+@lru_cache
+def get_search_cache_settings() -> SearchCacheSettings:
+    return SearchCacheSettings()

@@ -19,6 +19,8 @@ from app.rag.indexing.page_store import PageHit
 from app.rag.indexing.visual_embedding import VisualEmbeddingProvider
 from app.rag.pipelines import (
     BLOCK_INGEST,
+    GRAPH_HYBRID_PIPELINE,
+    GRAPH_RERANK_PIPELINE,
     IMAGE_INGEST,
     IMAGE_PIPELINE,
     STRUCTURED_PIPELINE,
@@ -319,6 +321,8 @@ def test_non_pdf_sources_are_rejected_when_building(tmp_path):
             )
         assert {item.pipeline.name: item.supported for item in states} == {
             STRUCTURED_PIPELINE: True,
+            GRAPH_HYBRID_PIPELINE: True,
+            GRAPH_RERANK_PIPELINE: True,
             VISUAL_PIPELINE: False,
             IMAGE_PIPELINE: True,
         }
@@ -386,6 +390,8 @@ def test_build_index_validates_state_and_queues_one_job(tmp_path):
             )
         assert {item.pipeline.name: item.status for item in states} == {
             STRUCTURED_PIPELINE: "not_built",
+            GRAPH_HYBRID_PIPELINE: "not_built",
+            GRAPH_RERANK_PIPELINE: "not_built",
             VISUAL_PIPELINE: "building",
             IMAGE_PIPELINE: "not_built",
         }

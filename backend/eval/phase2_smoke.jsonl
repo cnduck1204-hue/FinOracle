@@ -1,0 +1,4 @@
+{"id": "p2-rerank-01", "category": "rerank_precision", "query": "商业银行金融资产风险分类违反规定有哪些行政处罚和监管措施", "expected_documents": ["商业银行金融资产风险分类办法", "中华人民共和国银行业监督管理法", "中华人民共和国商业银行法"], "notes": "验证 graph-hybrid-rerank 在 1 跳补入上位法后，Cross-Encoder 能否将最直接的罚则条文（如银监法第四十五条/商业银行法第七十四条）精排至前排"}
+{"id": "p2-rerank-02", "category": "rerank_precision", "query": "商业银行核心一级资本充足率和一级资本充足率的最低监管标准分别是多少", "expected_documents": ["商业银行资本管理办法"], "notes": "验证数值类精确查询在精排后 Top-1 命中精准度与额外耗时"}
+{"id": "p2-temporal-01", "category": "temporal_constraint", "query": "当前现行有效的金融机构客户尽职调查义务有哪些规定", "expected_behavior": "include_not_yet_effective=false 过滤尚未生效制度；如结果含 not_yet_effective 必须明确标出预计生效日期且不得作为现行依据"}
+{"id": "p2-diff-01", "category": "version_diff", "query": "《上市公司信息披露管理办法》2025年新版相比2021年旧版有哪些主要变化，新增了哪些条文？", "expected_documents": ["上市公司信息披露管理办法"], "notes": "验证 compare_document_versions 工具与 /library/{id}/diff 接口（2021 archived vs 2025 published：新增2条、修订57条、未变8条）"}

@@ -1333,7 +1333,9 @@ def test_tool_budget_exhaustion_and_duplicate_search_fallback(search, mock_bridg
             call_id="article-dup",
         )
         assert results["article-dup"]["error"] == "ALREADY_SEARCHED"
-        for index, article in enumerate(("第二条", "第三条", "第四条", "第六条"), 1):
+        for index, article in enumerate(
+            ("第二条", "第三条", "第四条", "第六条", "第七条", "第八条"), 1
+        ):
             call_id = f"article-{index}"
             yield tool_frame(
                 "get_article",
@@ -1341,7 +1343,7 @@ def test_tool_budget_exhaustion_and_duplicate_search_fallback(search, mock_bridg
                 call_id=call_id,
             )
             assert "remaining_tool_calls" not in results[call_id]
-        assert results["article-4"]["error"] == "TOOL_BUDGET_EXHAUSTED"
+        assert results["article-6"]["error"] == "TOOL_BUDGET_EXHAUSTED"
         yield {"type": "done", "text": "我只能概括本轮已经核到的条文。"}
 
     mock_bridge(frames)

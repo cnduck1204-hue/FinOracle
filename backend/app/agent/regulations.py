@@ -74,14 +74,16 @@ def _matches_version(version: ChatVersionMetadata, hint: str | None) -> bool:
         return True
     requested = _normalize(hint)
     number = _normalize(version.document_number or "")
-    if requested == number or requested == _normalize(version.version_note or ""):
+    note = _normalize(version.version_note or "")
+    if requested == number or requested == note:
         return True
     year = _YEAR_HINT.fullmatch(requested)
     if not year:
         return False
     if version.published_date:
         return version.published_date.year == int(year[1])
-    return set(_YEAR_IN_NUMBER.findall(number)) == {year[1]}
+    years = set(_YEAR_IN_NUMBER.findall(number)) | set(_YEAR_IN_NUMBER.findall(note))
+    return years == {year[1]}
 
 
 async def get_document_status(

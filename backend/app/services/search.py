@@ -8,15 +8,29 @@ import logging
 import time
 from collections.abc import Iterator
 
+import httpx
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.concurrency import run_in_threadpool
 
+from app.cache.search_cache import SearchCache, get_search_cache
+from app.core.config import get_rerank_settings
 from app.core.exceptions import AppException
-from app.rag.pipelines import PipelineRegistry, pipeline_unavailable
+from app.rag.pipelines import (
+    GRAPH_RERANK_PIPELINE,
+    PipelineRegistry,
+    pipeline_unavailable,
+)
+from app.rag.retrieval.hybrid import (
+    RetrievalTrace,
+    bind_retrieval_trace,
+    reset_retrieval_trace,
+)
+from app.rag.retrieval.rerank import RerankerProvider, get_reranker
 from app.repositories.documents import (
     DocumentChunkRepository,
     DocumentVersionRepository,
 )
+from app.repositories.graph import GraphRepository
 from app.schemas.search import (
     SearchDocument,
     SearchRequest,
@@ -73,50 +87,135 @@ async def open_page_image(
     return info.size, chunks
 
 
-# 时效性排序加权：默认过滤已废止条文；检索结果中优先返回现行有效条文
+# 时效性排序加权：默认过滤已废止条文；检索结果中优先返回现行有效条文，尚未生效略低于现行有效
 _VALIDITY_WEIGHT = {
     "effective": 1.15,
-    "not_yet_effective": 1.02,
     "unknown": 1.0,
+    "not_yet_effective": 0.92,
     "amended": 0.9,
     "repealed": 0.75,
 }
 
+# 传给 Cross-Encoder 精排的单条文最大字符数，控制延迟与 Token 开销
+_RERANK_MAX_CHARS = 1500
+_RERANK_MAX_CANDIDATES = 30
+
 
 async def search(
-    payload: SearchRequest, session: AsyncSession, pipelines: PipelineRegistry
+    payload: SearchRequest,
+    session: AsyncSession,
+    pipelines: PipelineRegistry,
+    *,
+    reranker: RerankerProvider | None = None,
+    cache: SearchCache | None = None,
 ) -> SearchResponse:
     started = time.perf_counter()
     pipeline = pipelines.get(payload.pipeline)
     if pipeline.unavailable_reason is not None:
         raise pipeline_unavailable(pipeline.unavailable_reason)
     ingest = pipeline.ingest.name
+    rerank_settings = get_rerank_settings()
+    want_rerank = (
+        payload.rerank
+        if payload.rerank is not None
+        else (pipeline.name == GRAPH_RERANK_PIPELINE or rerank_settings.rerank_enabled)
+    )
+    active_reranker = (
+        reranker if reranker is not None else (get_reranker() if want_rerank else None)
+    )
+    use_rerank = bool(
+        want_rerank and active_reranker is not None and active_reranker.configured
+    )
+    fetch_limit = (
+        min(
+            _RERANK_MAX_CANDIDATES,
+            max(
+                payload.top_k,
+                payload.top_k * rerank_settings.rerank_candidate_multiplier,
+            ),
+        )
+        if use_rerank
+        else payload.top_k
+    )
+
     async with session.begin():
         version_ids = await DocumentVersionRepository(session).published_ids(
             payload.document_ids,
             ingest=ingest,
             include_repealed=payload.include_repealed,
+            include_not_yet_effective=payload.include_not_yet_effective,
             validity_status=payload.validity_status,
         )
+
+    # 检索结果缓存：仅在有可见版本且非测试假对象（或显式注入 cache）时启用，键绑定 kb_version 与可见版本集
+    active_cache = (
+        cache
+        if cache is not None
+        else (
+            get_search_cache()
+            if getattr(
+                getattr(pipeline.retrieval, "embedding", None), "cacheable", False
+            )
+            else None
+        )
+    )
+    cache_key: str | None = None
+    if active_cache is not None and active_cache.enabled and version_ids:
+        kb_version = await active_cache.get_kb_version()
+        cache_key = active_cache.search_key(
+            kb_version,
+            pipeline=pipeline.name,
+            query=payload.query,
+            version_ids=version_ids,
+            top_k=payload.top_k,
+            include_repealed=payload.include_repealed,
+            include_not_yet_effective=payload.include_not_yet_effective,
+            validity_status=payload.validity_status,
+            use_rerank=use_rerank,
+        )
+        cached = await active_cache.get_search(cache_key)
+        if cached is not None:
+            logger.info(
+                "search_completed: pipeline=%s cache_hit=true embed_cache=false "
+                "versions=%d hits=%d embed_ms=0.0 dense_ms=0.0 keyword_ms=0.0 "
+                "graph_expand_ms=0.0 rerank_ms=0.0 total_ms=%.1f",
+                pipeline.name,
+                len(version_ids),
+                len(cached.results),
+                (time.perf_counter() - started) * 1000,
+            )
+            return cached
 
     async def page_units(pages):
         async with session.begin():
             return await DocumentChunkRepository(session).ids_on_pages(ingest, pages)
 
+    async def graph_lookup(seed_chunk_ids, allowed_version_ids):
+        async with session.begin():
+            return await GraphRepository(session).expansion_for_chunks(
+                seed_chunk_ids, allowed_version_ids
+            )
+
+    trace = RetrievalTrace()
+    trace_token = bind_retrieval_trace(trace)
     try:
         hits = await pipeline.retrieval.retrieve(
             payload.query,
             version_ids=version_ids,
-            limit=payload.top_k,
+            limit=fetch_limit,
             page_units=page_units,
+            graph_lookup=graph_lookup,
         )
     except AppException as error:
         if error.code not in _DEPENDENCY_FAILURES:
             raise
         logger.warning("search_dependency_failed: %s", error.code)
         raise search_unavailable() from error
+    finally:
+        reset_retrieval_trace(trace_token)
     retrieved_ms = (time.perf_counter() - started) * 1000
 
+    rerank_ms = 0.0
     results: list[SearchResult] = []
     if hits:
         async with session.begin():
@@ -126,21 +225,57 @@ async def search(
         found = {
             chunk.id: (chunk, version, document) for chunk, version, document in rows
         }
+        candidates = []
         for hit in hits:
             if hit.chunk_id not in found:
                 continue
             chunk, version, document = found[hit.chunk_id]
+            candidates.append((hit, chunk, version, document))
+
+        rerank_map: dict[int, tuple[int, float]] = {}
+        if (
+            use_rerank
+            and active_reranker is not None
+            and len(candidates) > 1
+            and all(chunk.modality != PAGE_MODALITY for _, chunk, _, _ in candidates)
+        ):
+            rerank_started = time.perf_counter()
+            passages = [
+                f"《{document.title}》{chunk.article or chunk.heading} {chunk.content}".strip()[
+                    :_RERANK_MAX_CHARS
+                ]
+                for _, chunk, _, document in candidates
+            ]
+            try:
+                reranked = await active_reranker.rerank(
+                    payload.query, passages, top_n=payload.top_k
+                )
+                for rank, item in enumerate(reranked, start=1):
+                    rerank_map[item.index] = (rank, item.score)
+            except (httpx.HTTPError, RuntimeError, ValueError, KeyError) as error:
+                logger.warning("search_rerank_failed: %s", type(error).__name__)
+            rerank_ms = (time.perf_counter() - rerank_started) * 1000
+
+        for idx, (hit, chunk, version, document) in enumerate(candidates):
+            if rerank_map and idx not in rerank_map:
+                continue
             weight = _VALIDITY_WEIGHT.get(version.validity_status, 1.0)
+            r_rank, r_score = rerank_map.get(idx, (None, None))
+            base_score = r_score if r_score is not None else hit.score
             results.append(
                 SearchResult(
                     chunk_id=chunk.id,
-                    score=hit.score * weight,
+                    score=base_score * weight,
                     dense_rank=hit.dense_rank,
                     dense_score=hit.dense_score,
                     keyword_rank=hit.keyword_rank,
                     keyword_score=hit.keyword_score,
                     visual_rank=hit.visual_rank,
                     visual_score=hit.visual_score,
+                    graph_rank=hit.graph_rank,
+                    graph_score=hit.graph_score,
+                    rerank_rank=r_rank,
+                    rerank_score=r_score,
                     document=SearchDocument(
                         id=document.id,
                         title=document.title,
@@ -169,12 +304,28 @@ async def search(
                 )
             )
         results.sort(key=lambda item: (-item.score, item.chunk_id))
+        results = results[: payload.top_k]
+    response = SearchResponse(
+        query=payload.query, pipeline=pipeline.name, results=results
+    )
+    if active_cache is not None and cache_key is not None:
+        await active_cache.set_search(cache_key, response)
+
     # 只记录耗时与数量，不记录用户的问题
     logger.info(
-        "search_completed: versions=%d hits=%d retrieval_ms=%.0f total_ms=%.0f",
+        "search_completed: pipeline=%s cache_hit=false embed_cache=%s versions=%d hits=%d "
+        "embed_ms=%.1f dense_ms=%.1f keyword_ms=%.1f graph_expand_ms=%.1f "
+        "rerank_ms=%.1f retrieval_ms=%.1f total_ms=%.1f",
+        pipeline.name,
+        str(trace.embed_cache_hit).lower(),
         len(version_ids),
         len(results),
+        trace.embed_ms,
+        trace.dense_ms,
+        trace.keyword_ms,
+        trace.graph_lookup_ms + trace.graph_expand_ms,
+        rerank_ms,
         retrieved_ms,
         (time.perf_counter() - started) * 1000,
     )
-    return SearchResponse(query=payload.query, pipeline=pipeline.name, results=results)
+    return response

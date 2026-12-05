@@ -14,6 +14,27 @@ PageUnits = Callable[
 ]
 
 
+@dataclass(frozen=True, slots=True)
+class DirectCitationHit:
+    """种子切片通过条文引用直接指向的关联条文切片。"""
+
+    seed_chunk_id: int
+    target_chunk_id: int
+    relation_type: str
+
+
+@dataclass(frozen=True, slots=True)
+class GraphExpansion:
+    """图谱 1 跳扩展结果：直接被引用的目标条文 + 1 跳关联制度的已发布版本。"""
+
+    direct_citations: tuple[DirectCitationHit, ...] = ()
+    related_version_ids: tuple[UUID, ...] = ()
+
+
+# 给定种子切片 ID 与允许检索的已发布版本 ID，查询 1 跳图谱扩展信息
+GraphLookup = Callable[[Sequence[int], Sequence[UUID]], Awaitable[GraphExpansion]]
+
+
 class IngestRun(Protocol):
     """入库过程可用的任务操作，由 worker 的 JobContext 提供。"""
 

@@ -45,6 +45,7 @@ const toolLabels: Record<ChatToolStep['tool'], string> = {
   get_article: '读取制度条文',
   get_document_status: '核对制度版本与时效',
   get_related_documents: '查询制度之间的关系',
+  compare_document_versions: '对比制度新旧版本条文',
   reuse_answer_evidence: '复核上一轮引用',
 }
 const toolStates: Record<ChatToolStep['state'], string> = {

@@ -1,6 +1,7 @@
 import asyncio
 import json
 import logging
+import time
 from collections.abc import AsyncIterator, Sequence
 from contextlib import aclosing
 from typing import cast, get_args
@@ -13,7 +14,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.agent.context import SYSTEM_PROMPT, ChatContext, history_hints
 from app.agent.delivery import TurnEvidence, deliver, split_stream_text
 from app.agent.tools import (
-    MAX_TOOL_EXECUTIONS,
     TOOL_DEFINITIONS,
     ChatTools,
     parse_tool_arguments,
@@ -193,7 +193,22 @@ async def _run_turn(
     history = history_hints(visible_turns)
     history_ids = {hint["turn_id"] for hint in history}
     approved = {item.id: item for item in visible_turns if str(item.id) in history_ids}
-    tools = ChatTools(request, session, pipelines, approved)
+    turn_started = time.perf_counter()
+    ttft_ms: float | None = None
+    model_calls = 0
+    tool_calls = 0
+    tool_total_ms = 0.0
+
+    max_tools = settings.chat_max_tool_executions
+    max_models = settings.chat_max_model_calls
+    tools = ChatTools(
+        request,
+        session,
+        pipelines,
+        approved,
+        search_pipeline=settings.chat_search_pipeline,
+        max_tool_executions=max_tools,
+    )
 
     async with aclosing(
         _frames(
@@ -206,10 +221,10 @@ async def _run_turn(
                 "question": request.question,
                 "contract": {
                     "system_prompt": (
-                        f"{SYSTEM_PROMPT}\n本轮最多查询 {MAX_TOOL_EXECUTIONS} 次。"
+                        f"{SYSTEM_PROMPT}\n本轮最多查询 {max_tools} 次。"
                     ),
                     "tools": TOOL_DEFINITIONS,
-                    "max_model_calls": MAX_MODEL_CALLS,
+                    "max_model_calls": max_models,
                 },
                 "history": history,
             },
@@ -234,7 +249,18 @@ async def _run_turn(
                     target=tool_target(args),
                 )
                 yield step
+                tool_started = time.perf_counter()
                 result = await tools.execute(name, args, context)
+                tool_ms = (time.perf_counter() - tool_started) * 1000
+                tool_calls += 1
+                tool_total_ms += tool_ms
+                logger.info(
+                    "chat_tool_completed: request_id=%s tool=%s status=%s duration_ms=%.1f",
+                    request_id,
+                    name,
+                    "failed" if result.get("error") else "completed",
+                    tool_ms,
+                )
                 receipt = await client.post(
                     f"{base_url}/turns/{turn.id}/tools/{quote(step.id, safe='')}",
                     headers=headers,
@@ -250,6 +276,7 @@ async def _run_turn(
             elif event == "start":
                 for_tools = False
                 pending_markup = ""
+                model_calls += 1
                 if "attempt" in frame:
                     yield ChatModelStep(attempt=frame["attempt"], state="running")
                 yield ChatProgress(stage="generating")
@@ -258,6 +285,8 @@ async def _run_turn(
             elif event == "text":
                 text, pending_markup = split_stream_text(pending_markup + frame["text"])
                 if text:
+                    if ttft_ms is None:
+                        ttft_ms = (time.perf_counter() - turn_started) * 1000
                     yield ChatAnswerDelta(text=text)
             elif event == "done":
                 paragraphs, response = await deliver(
@@ -266,6 +295,20 @@ async def _run_turn(
                     context,
                     evidence,
                     session,
+                )
+                total_ms = (time.perf_counter() - turn_started) * 1000
+                if ttft_ms is None:
+                    ttft_ms = total_ms
+                logger.info(
+                    "chat_turn_completed: request_id=%s turn_id=%s model_calls=%d "
+                    "tool_calls=%d tool_total_ms=%.1f ttft_ms=%.1f total_ms=%.1f",
+                    request_id,
+                    turn.id,
+                    model_calls,
+                    tool_calls,
+                    tool_total_ms,
+                    ttft_ms,
+                    total_ms,
                 )
                 for paragraph in paragraphs:
                     yield paragraph

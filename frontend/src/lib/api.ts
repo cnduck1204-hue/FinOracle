@@ -22,6 +22,7 @@ import type {
   ChatSessionUpdate,
   ChatStreamUpdate,
   ChatVersionReference,
+  ComparableVersionsResponse,
   CrawlRun,
   CrawlRunDetail,
   CrawlRunListQuery,
@@ -61,6 +62,7 @@ import type {
   UserListQuery,
   UserPage,
   VersionMetadata,
+  VersionDiffResponse,
   VersionPipeline,
 } from './types'
 import { browserLockRequest, TabLease, type LockRequest } from './tab-lease'
@@ -786,6 +788,29 @@ export class AuthClient {
       result,
       (item) => typeof (item as { id?: unknown } | null)?.id === 'number',
       '条文列表',
+    )
+  }
+
+  async listLibraryVersions(documentId: string): Promise<ComparableVersionsResponse> {
+    return validateRecord(
+      await this.protectedRequest<unknown>(`/library/${encodeURIComponent(documentId)}/versions`),
+      '制度版本列表',
+    )
+  }
+
+  async diffLibraryVersions(
+    documentId: string,
+    query: { base_version_id?: string; target_version_id?: string } = {},
+  ): Promise<VersionDiffResponse> {
+    const params = new URLSearchParams()
+    if (query.base_version_id) params.set('base_version_id', query.base_version_id)
+    if (query.target_version_id) params.set('target_version_id', query.target_version_id)
+    const suffix = params.toString() ? `?${params}` : ''
+    return validateRecord(
+      await this.protectedRequest<unknown>(
+        `/library/${encodeURIComponent(documentId)}/diff${suffix}`,
+      ),
+      '新旧版本条文对比',
     )
   }
 

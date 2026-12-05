@@ -179,6 +179,7 @@ export function pipelineBuild(
 ): { label: string | null; note: string | null } {
   const { pipeline, status, supported } = item
   if (pipeline.default) return { label: null, note: '随版本入库' }
+  if (pipeline.ingest === 'structured') return { label: null, note: '共用条文索引' }
   if (!pipeline.available) return { label: null, note: pipeline.unavailable_reason }
   if (!supported) return { label: null, note: '此文件格式不支持该方案' }
   const job = version.latest_job

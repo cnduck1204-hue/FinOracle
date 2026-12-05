@@ -376,7 +376,7 @@ def test_the_tool_is_offered_to_the_model_and_runs_through_the_executor(tmp_path
             )
             result = await tools.execute(RELATED_TOOL, args, ChatContext())
             assert [i["relation"] for i in result["relations"]][0] == "repeals"
-            assert tools.remaining_calls == 3
+            assert tools.remaining_calls == 5
             # 同样的查询只算一次
             again = await tools.execute(RELATED_TOOL, args, ChatContext())
             assert again["error"] == "ALREADY_SEARCHED"

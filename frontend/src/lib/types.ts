@@ -261,7 +261,9 @@ export interface SearchInput {
   pipeline?: string
   document_ids?: string[]
   include_repealed?: boolean
+  include_not_yet_effective?: boolean
   validity_status?: ValidityStatus
+  rerank?: boolean
 }
 
 export interface SearchHit {
@@ -273,6 +275,10 @@ export interface SearchHit {
   keyword_score: number | null
   visual_rank: number | null
   visual_score: number | null
+  graph_rank?: number | null
+  graph_score?: number | null
+  rerank_rank?: number | null
+  rerank_score?: number | null
   document: { id: string; title: string; issuer: string | null }
   version: {
     id: string
@@ -300,6 +306,50 @@ export interface SearchOutcome {
   query: string
   pipeline: string
   results: SearchHit[]
+}
+
+export interface ComparableVersion {
+  id: string
+  status: 'published' | 'archived'
+  version_note: string | null
+  document_number: string | null
+  published_date: string | null
+  effective_date: string | null
+  validity_status: ValidityStatus
+  chunk_count: number
+  created_at: string
+}
+
+export interface ComparableVersionsResponse {
+  document_id: string
+  document_title: string
+  items: ComparableVersion[]
+}
+
+export interface ArticleDiffItem {
+  article: string
+  change_type: 'added' | 'removed' | 'modified' | 'unchanged'
+  base_chapter: string
+  target_chapter: string
+  base_content: string | null
+  target_content: string | null
+  diff_lines: string[]
+}
+
+export interface VersionDiffResponse {
+  document_id: string
+  document_title: string
+  base_version: ComparableVersion
+  target_version: ComparableVersion
+  summary: {
+    total_base: number
+    total_target: number
+    added_count: number
+    removed_count: number
+    modified_count: number
+    unchanged_count: number
+  }
+  items: ArticleDiffItem[]
 }
 
 type ChatSource = Pick<
@@ -369,6 +419,7 @@ export interface ChatToolStep {
     | 'get_article'
     | 'get_document_status'
     | 'get_related_documents'
+    | 'compare_document_versions'
     | 'reuse_answer_evidence'
   state: ChatStepState
   target?: string | null

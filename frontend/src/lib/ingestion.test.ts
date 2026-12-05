@@ -137,6 +137,10 @@ describe('pipeline build actions', () => {
       label: null,
       note: '随版本入库',
     })
+    expect(pipelineBuild(item({}, { default: false, ingest: 'structured' }), published)).toEqual({
+      label: null,
+      note: '共用条文索引',
+    })
     expect(
       pipelineBuild(item({}, { available: false, unavailable_reason: '未配置' }), published),
     ).toEqual({ label: null, note: '未配置' })

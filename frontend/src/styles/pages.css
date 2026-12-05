@@ -1276,6 +1276,192 @@ dialog.admin-confirm .auth-footnote {
   color: var(--ink-subtle);
 }
 
+.search-compare-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 20px;
+  align-items: start;
+}
+
+.search-compare-col {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.search-compare-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface-subtle, var(--surface));
+}
+
+.search-compare-head strong {
+  font-size: 14px;
+  color: var(--ink);
+}
+
+.search-compare-head small {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--ink-subtle);
+}
+
+.search-graph-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 500;
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  color: var(--accent);
+  border: 1px solid color-mix(in srgb, var(--accent) 30%, transparent);
+}
+
+.search-result.search-result-unique {
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
+}
+
+@media (max-width: 960px) {
+  .search-compare-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.lib-diff-tabs {
+  display: inline-flex;
+  gap: 6px;
+  margin-left: auto;
+}
+
+.lib-diff-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.lib-diff-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface-subtle, var(--surface));
+}
+
+.lib-diff-summary small {
+  display: block;
+  margin-top: 2px;
+  color: var(--ink-subtle);
+  font-size: 12px;
+}
+
+.lib-diff-counts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.lib-diff-pill {
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--ink-muted, var(--ink));
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.lib-diff-pill.active {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+}
+
+.lib-diff-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.lib-diff-item {
+  padding: 14px 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+.lib-diff-item-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+}
+
+.lib-diff-badge {
+  font-size: 11px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+}
+
+.lib-diff-added .lib-diff-badge {
+  color: var(--good, #15803d);
+  border-color: color-mix(in srgb, var(--good, #15803d) 40%, transparent);
+}
+
+.lib-diff-removed .lib-diff-badge {
+  color: var(--bad, #b91c1c);
+  border-color: color-mix(in srgb, var(--bad, #b91c1c) 40%, transparent);
+}
+
+.lib-diff-modified .lib-diff-badge {
+  color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 40%, transparent);
+}
+
+.lib-diff-columns {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.lib-diff-col {
+  padding: 10px 12px;
+  border-radius: calc(var(--radius) - 2px);
+  background: var(--surface-subtle, rgba(0, 0, 0, 0.02));
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.lib-diff-col small {
+  display: block;
+  margin-bottom: 4px;
+  color: var(--ink-subtle);
+  font-size: 11px;
+}
+
+.lib-diff-col p,
+.lib-diff-added-text,
+.lib-diff-removed-text {
+  margin: 0;
+  white-space: pre-wrap;
+  font-size: 13px;
+  line-height: 1.65;
+}
+
 /* ==========================================================================
    ACCOUNT PAGE
    ========================================================================== */
@@ -1376,7 +1562,6 @@ dialog.admin-confirm .auth-footnote {
   flex-direction: column;
   gap: 16px;
 }
-
 
 .session-badge {
   display: inline-flex;
