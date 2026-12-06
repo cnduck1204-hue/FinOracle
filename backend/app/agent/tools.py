@@ -4,8 +4,13 @@ from pydantic import BaseModel, ConfigDict, ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agent.articles import ArticleArguments, get_article
+from app.agent.calculator import (
+    CalculateArguments,
+    calculate_regulatory_ratio_with_basis,
+)
 from app.agent.citations import EvidenceId, reference_from_chunk, reference_from_version
 from app.agent.context import ChatContext
+from app.agent.outline import OutlineArguments, get_document_outline
 from app.agent.regulations import StatusArguments, get_document_status
 from app.agent.relations import RelatedArguments, get_related_documents
 from app.agent.version_diff import CompareVersionsArguments, compare_versions_tool
@@ -26,6 +31,8 @@ ARTICLE_TOOL = "get_article"
 STATUS_TOOL = "get_document_status"
 RELATED_TOOL = "get_related_documents"
 COMPARE_VERSIONS_TOOL = "compare_document_versions"
+CALC_TOOL = "calculate_regulatory_ratio"
+OUTLINE_TOOL = "get_document_outline"
 REUSE_TOOL = "reuse_answer_evidence"
 
 
@@ -34,6 +41,7 @@ class SearchArguments(BaseModel):
 
     query: QueryText
     include_not_yet_effective: bool = False
+    include_repealed: bool = False
 
 
 class ReuseEvidenceArguments(BaseModel):
@@ -48,6 +56,8 @@ ToolArguments = (
     | StatusArguments
     | RelatedArguments
     | CompareVersionsArguments
+    | CalculateArguments
+    | OutlineArguments
     | ReuseEvidenceArguments
 )
 
@@ -56,7 +66,8 @@ _TOOL_SCHEMAS = {
     SEARCH_TOOL: (
         SearchArguments,
         "在用户可见的金融制度资料中检索条文，返回正文及引用 ID。"
-        "默认按当前现行口径排除尚未生效或生效日晚于当日的新规；"
+        "默认按当前现行口径排除已废止制度以及尚未生效或生效日晚于当日的新规；"
+        "仅当用户明确询问历史年份、旧版或已废止制度时，将 include_repealed 设为 true；"
         "仅当用户明确询问最新已发布但尚未生效的未来新规时，将 include_not_yet_effective 设为 true。",
     ),
     ARTICLE_TOOL: (
@@ -76,6 +87,14 @@ _TOOL_SCHEMAS = {
     COMPARE_VERSIONS_TOOL: (
         CompareVersionsArguments,
         "对比同一制度的新旧版本（当前发布版与历史归档版）条文差异，返回新增、删除与修订条文摘要。",
+    ),
+    CALC_TOOL: (
+        CalculateArguments,
+        "确定性计算与规则判定工具：支持商业银行资本充足率、保险公司偿付能力、贷款逾期天数与多条件风险分类下限（严格区分超过/达到及7天技术性逾期例外）、以及法定期限截止日推算（年报/半年报截止日、反洗钱10年保存期），并自动附带法定依据条文与前端交互组件参数。",
+    ),
+    OUTLINE_TOOL: (
+        OutlineArguments,
+        "获取一部已发布制度的完整章节目录与代表性关键条文摘要。用于总结整份制度或生成合规自查清单。",
     ),
     REUSE_TOOL: (
         ReuseEvidenceArguments,
@@ -128,6 +147,15 @@ def tool_target(args: ToolArguments | None) -> str | None:
         return args.document
     if isinstance(args, CompareVersionsArguments):
         return f"{args.document} · {args.article}" if args.article else args.document
+    if isinstance(args, CalculateArguments):
+        return {
+            "capital_adequacy": "资本充足率测算",
+            "solvency": "偿付能力测算",
+            "overdue_classification": "逾期风险分类判定",
+            "deadline": "法定期限推算",
+        }[args.kind]
+    if isinstance(args, OutlineArguments):
+        return f"{args.document} · {args.focus}" if args.focus else args.document
     return None
 
 
@@ -140,6 +168,12 @@ def tool_summary(name: str, result: dict) -> str:
     if name == COMPARE_VERSIONS_TOOL:
         total = result.get("total_changes", 0)
         return f"发现 {total} 条变动" if total else "两个版本条文无实质差异"
+    if name == CALC_TOOL:
+        return result.get("summary") or "已完成指标测算"
+    if name == OUTLINE_TOOL:
+        chapters = len(result.get("chapters", []))
+        items = len(result.get("evidence", []))
+        return f"返回 {chapters} 章目录与 {items} 条核心依据" if items else "未取得制度目录"
     matches = result.get("evidence_ids", result.get("evidence", []))
     if not matches:
         return "未取得可引用的依据"
@@ -204,6 +238,14 @@ class ChatTools:
             return await compare_versions_tool(
                 args, self.request.document_ids, self.session, context
             )
+        if isinstance(args, CalculateArguments):
+            return await calculate_regulatory_ratio_with_basis(
+                args, self.request.document_ids, self.session, context
+            )
+        if isinstance(args, OutlineArguments):
+            return await get_document_outline(
+                args, self.request.document_ids, self.session, context
+            )
         if isinstance(args, ReuseEvidenceArguments):
             return await self._reuse_evidence(args.turn_id, context)
         available_names = {p.name for p in self.pipelines.all()}
@@ -217,6 +259,7 @@ class ChatTools:
                 query=args.query,
                 document_ids=self.request.document_ids,
                 pipeline=chosen_pipeline,
+                include_repealed=args.include_repealed,
                 include_not_yet_effective=args.include_not_yet_effective,
                 top_k=5,
             ),
