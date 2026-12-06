@@ -1,3 +1,4 @@
+import re
 from collections.abc import Callable
 from datetime import date
 from uuid import UUID
@@ -42,10 +43,48 @@ _VALIDITY_LABELS = {
 }
 
 
+_HISTORICAL_QUESTION = re.compile(
+    r"(?:19\d{2}|20\d{2})\s*年|历史(?:版本|时期|规定)|旧版|试行版|废止前|修订前|原办法|当时适用"
+)
+_HEADING_ONLY = re.compile(r"^\s*#{1,6}\s+\S[^\n]*\Z")
+_SELF_DECLARED_GAP = re.compile(
+    r"(?:说明与|需要说明的|资料|信息)缺口|无法确认的部分|目前无法确认|本轮检索未命中|未在本库中检索到|在本库中没有对应|库中(?:暂)?未收录|库内(?:暂)?未收录|"
+    r"本库(?:中)?未(?:检索到|收录)|暂未收录该制度|未检索到(?:该|相关)制度条文|缺少可核对的(?:历史版本)?条文|"
+    r"无查证依据|无库内依据|工具库内没有|库内未见|未取到依据|没有查到.{0,12}条文|制度库里只有|未召回|只能确认.{0,12}(?:一条|原则性|法律层面)"
+)
+
+
+def _is_substantive_paragraph(text: str) -> bool:
+    stripped = text.strip()
+    if not stripped:
+        return False
+    if _HEADING_ONLY.match(stripped):
+        return False
+    return True
+
+
+def _has_self_declared_gap(paragraphs: list[ChatParagraph]) -> bool:
+    return any(_SELF_DECLARED_GAP.search(p.text) for p in paragraphs)
+
+
+def _is_historical_question(question: str | None, as_of: date | None = None) -> bool:
+    if not question:
+        return False
+    today = as_of if as_of is not None else business_today()
+    for year_str in re.findall(r"(19\d{2}|20\d{2})\s*年", question):
+        if int(year_str) < today.year:
+            return True
+    return bool(
+        re.search(r"历史(?:版本|时期|规定)|旧版|试行版|废止前|修订前|原办法|当时适用", question)
+    )
+
+
 def compute_confidence(
     status: ChatStatus,
     paragraphs: list[ChatParagraph],
     citations: list[ChatCitation],
+    *,
+    question: str | None = None,
 ) -> ChatConfidence | None:
     """基于证据覆盖度、校验完整性和条文时效计算 0-100 可信度评分。"""
     if status == "insufficient_evidence":
@@ -64,17 +103,17 @@ def compute_confidence(
         return None
 
     reasons: list[str] = []
-    score = 60 if status == "answered" else 42
+    score = 68 if status == "answered" else 58
     if status == "answered":
         reasons.append("已通过后端条文、文号与时效一致性核验")
     else:
         reasons.append("部分主张缺少可核对依据或存在未覆盖版本")
 
-    # 证据覆盖度：带引用段落占比（最多 +20）
-    substantive = [p for p in paragraphs if p.text.strip()]
+    # 证据覆盖度：带引用有效段落占比（排除纯 Markdown 标题，最多 +12，避免分段差异导致剧烈波动）
+    substantive = [p for p in paragraphs if _is_substantive_paragraph(p.text)]
     if substantive:
         cited_ratio = sum(1 for p in substantive if p.citations) / len(substantive)
-        score += round(cited_ratio * 20)
+        score += round(cited_ratio * 12)
         if cited_ratio >= 0.8:
             reasons.append("核心段落均有可溯源的制度引用")
 
@@ -86,11 +125,15 @@ def compute_confidence(
         score += 6
         reasons.append("引用 1 条已发布制度依据")
 
-    # 时效质量（+10 / -10 / -25）
+    # 时效质量（+10 / -5 / -10 / -25）
     statuses = {citation.version.validity_status for citation in citations}
     if "repealed" in statuses:
-        score -= 25
-        reasons.append("所引资料包含已废止条文，请注意时效风险")
+        if _is_historical_question(question) or "effective" in statuses:
+            score -= 5
+            reasons.append("所引资料包含已废止条文，已结合历史口径或现行版本核对，请注意时效范围")
+        else:
+            score -= 25
+            reasons.append("所引资料包含已废止条文，请注意时效风险")
     elif "amended" in statuses:
         score -= 10
         reasons.append("所引资料包含已修订条文，建议核对最新版本")
@@ -99,6 +142,11 @@ def compute_confidence(
         reasons.append("所引条文均已核验为现行有效")
     else:
         reasons.append("部分引用条文时效待核验或尚未生效")
+
+    # 混合封顶：答复正文自行声明存在关键资料缺口时，只允许保守封顶、不允许抬分
+    if status == "answered" and _has_self_declared_gap(paragraphs) and score > 72:
+        score = 72
+        reasons.append("答复中声明存在部分资料缺口，可信度已按保守口径封顶")
 
     clamped = max(0, min(100, score))
     level: ChatConfidenceLevel = (
@@ -207,6 +255,12 @@ def _version_statement(
             text += f"登记生效日为 {version.effective_date}。"
     elif version.validity_status == "not_yet_effective":
         text += "尚未生效，非现行有效规定。"
+    expiry_date = getattr(version, "expiry_date", None)
+    if expiry_date is not None:
+        if expiry_date <= today and version.validity_status != "repealed":
+            text += f"登记失效日为 {expiry_date}（已届满，与登记状态存在冲突，不可作为现行有效依据，待核验）。"
+        else:
+            text += f"登记失效日为 {expiry_date}。"
     if version.validity_checked_at:
         text += f"最近核验日期为 {version.validity_checked_at}。"
     return text
@@ -277,11 +331,16 @@ class CitationBuilder:
         sources: dict[EvidenceId, ChatReference | ChatVersionReference],
         *,
         preserve_structure: bool = False,
+        preserve_natural_version: bool = False,
     ) -> ChatParagraph | None:
         if any(ref not in sources for ref in references.values()):
             self.partial = True
             return None
-        has_version = any(isinstance(ref, str) for ref in references.values())
+        has_status_version = any(
+            isinstance(ref, str)
+            and self.context.version_evidence[ref].kind == "status"
+            for ref in references.values()
+        )
         new_citations = []
         numbers: dict[str, int] = {}
         versions: dict[str, str] = {}
@@ -291,20 +350,22 @@ class CitationBuilder:
             number = len(self.citations) + 1
             if isinstance(source, ChatVersionReference):
                 key = source.version.id
-                requested = self.context.version_evidence[ref].requested_version_found
+                entry = self.context.version_evidence[ref]
+                requested = entry.requested_version_found
                 self.reported_versions.add((key, requested))
                 self.partial |= not requested
-                statement = _version_statement(
-                    source,
-                    requested_version_found=requested,
-                    as_of=self.context.as_of,
-                )
-                versions[marker] = statement
-                statements.append(statement)
+                if entry.kind == "status":
+                    statement = _version_statement(
+                        source,
+                        requested_version_found=requested,
+                        as_of=self.context.as_of,
+                    )
+                    versions[marker] = statement
+                    statements.append(statement)
                 citation = ChatVersionCitation(**source.model_dump(), number=number)
             else:
                 key = source.chunk_id
-                if has_version:
+                if has_status_version:
                     statements.append(_article_excerpt(source))
                 citation = ChatChunkCitation(
                     **source.model_dump(exclude={"content"}), number=number
@@ -315,7 +376,9 @@ class CitationBuilder:
             numbers[marker] = self.citations[key].number
         if not numbers:
             return None
-        if render_text and (preserve_structure or not versions):
+        if render_text and preserve_natural_version:
+            text = render_text(numbers, {})
+        elif render_text and (preserve_structure or not versions):
             text = render_text(numbers, versions)
         else:
             text = "\n".join(statements) + "".join(

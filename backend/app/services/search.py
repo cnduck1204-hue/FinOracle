@@ -16,7 +16,6 @@ from starlette.concurrency import run_in_threadpool
 from app.cache.search_cache import SearchCache, get_search_cache
 from app.core.config import get_rerank_settings
 from app.core.exceptions import AppException
-from app.db.base import business_today
 from app.rag.pipelines import (
     GRAPH_RERANK_PIPELINE,
     PipelineRegistry,
@@ -40,6 +39,7 @@ from app.schemas.search import (
     SearchResult,
     SearchVersion,
 )
+from app.services.temporal import TemporalPolicy
 from app.storage import ObjectStorage
 from app.storage.keys import page_image_key
 
@@ -141,19 +141,16 @@ async def search(
         else payload.top_k
     )
 
-    effective_as_of = (
-        (as_of if as_of is not None else business_today())
-        if (not payload.include_not_yet_effective and payload.validity_status is None)
-        else None
-    )
+    policy = TemporalPolicy.from_search_request(payload, as_of=as_of)
+    effective_as_of = policy.effective_as_of
 
     async with session.begin():
         version_ids = await DocumentVersionRepository(session).published_ids(
             payload.document_ids,
             ingest=ingest,
-            include_repealed=payload.include_repealed,
-            include_not_yet_effective=payload.include_not_yet_effective,
-            validity_status=payload.validity_status,
+            include_repealed=policy.include_repealed,
+            include_not_yet_effective=policy.include_not_yet_effective,
+            validity_status=policy.explicit_validity_status,
             as_of=effective_as_of,
         )
 
@@ -182,9 +179,9 @@ async def search(
             query=payload.query,
             version_ids=version_ids,
             top_k=payload.top_k,
-            include_repealed=payload.include_repealed,
-            include_not_yet_effective=payload.include_not_yet_effective,
-            validity_status=payload.validity_status,
+            include_repealed=policy.include_repealed,
+            include_not_yet_effective=policy.include_not_yet_effective,
+            validity_status=policy.explicit_validity_status,
             use_rerank=use_rerank,
             embed_model_id=embed_model_id,
             rerank_model=rerank_model,
@@ -314,6 +311,7 @@ async def search(
                         version_note=version.version_note,
                         published_date=version.published_date,
                         effective_date=version.effective_date,
+                        expiry_date=version.expiry_date,
                         validity_status=version.validity_status,
                         source_url=version.source_url,
                     ),
@@ -364,6 +362,7 @@ async def search(
                         version_note=version.version_note,
                         published_date=version.published_date,
                         effective_date=version.effective_date,
+                        expiry_date=version.expiry_date,
                         validity_status=version.validity_status,
                         source_url=version.source_url,
                     ),

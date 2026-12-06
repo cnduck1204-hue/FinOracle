@@ -103,7 +103,9 @@ async def compare_versions_tool(
     version_evidence_id: str | None = None
     if records:
         ev = context.add_version_evidence(
-            reference_from_version(*records[0]), requested_version_found=True
+            reference_from_version(*records[0]),
+            requested_version_found=True,
+            kind="diff",
         )
         version_evidence = ev
         version_evidence_id = ev["id"]
@@ -117,7 +119,21 @@ async def compare_versions_tool(
             if item.article == wanted or (wanted and wanted in item.article)
         ]
 
-    shown = items[: args.limit]
+    if len(items) <= args.limit:
+        shown = list(items)
+    else:
+        # 优先保底纳入 added / removed 条目，避免被大量 modified 挤出截断窗口，同时保持原序
+        priority_indices = [
+            idx
+            for idx, item in enumerate(items)
+            if item.change_type in {"added", "removed"}
+        ]
+        selected: set[int] = set(priority_indices[: args.limit])
+        for idx in range(len(items)):
+            if len(selected) >= args.limit:
+                break
+            selected.add(idx)
+        shown = [items[idx] for idx in sorted(selected)]
     changes = []
     for item in shown:
         entry: dict = {
@@ -166,7 +182,7 @@ async def compare_versions_tool(
         result["evidence"] = [
             {
                 **version_evidence,
-                "diff_articles": [c["article"] for c in changes],
+                "diff_articles": [item.article for item in diff.items],
             }
         ]
     return result

@@ -137,6 +137,7 @@ class DocumentVersion(Base):
     version_note: Mapped[str | None] = mapped_column(String(255))
     published_date: Mapped[date | None] = mapped_column(Date)
     effective_date: Mapped[date | None] = mapped_column(Date)
+    expiry_date: Mapped[date | None] = mapped_column(Date, default=None)
     validity_status: Mapped[str] = mapped_column(
         Enum(
             *VALIDITY_STATUSES, name="document_validity_status", validate_strings=True

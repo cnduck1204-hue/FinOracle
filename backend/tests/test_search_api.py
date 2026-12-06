@@ -202,6 +202,7 @@ def test_results_cover_only_published_versions_with_citation_details(search):
         "version_note": "2023年第二次修订",
         "published_date": "2023-07-20",
         "effective_date": None,
+        "expiry_date": None,
         "validity_status": "unknown",
         "source_url": "https://example.com/523",
     }

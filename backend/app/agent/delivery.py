@@ -39,11 +39,24 @@ _STATUS_ASSERTION = re.compile(
     r"\b(?:in force|currently effective)\b",
     re.IGNORECASE,
 )
+_NON_DATE_VALIDITY = re.compile(
+    r"现行有效|仍(?:然)?有效|继续有效|已(?:经)?(?:废止|失效|生效|施行)|尚未生效|已被废止|"
+    r"\b(?:in force|currently effective|has been repealed|became effective)\b",
+    re.IGNORECASE,
+)
+_EFFECTIVE_DATE_CLAIM = re.compile(
+    r"(?:自|于)[^。\n]{0,8}?(\d{4})\s*[-年/.]\s*(\d{1,2})\s*[-月/.]\s*(\d{1,2})\s*日?[^。\n]{0,6}?(?:生效|起执行|施行|开始适用)|"
+    r"\beffective\s+(?:from|on|as of)\s+(\d{4})[-/](\d{1,2})[-/](\d{1,2})\b",
+    re.IGNORECASE,
+)
 _EXCLUSIVE = re.compile(
     r"只有[^。\n]{0,55}才|仅限|唯有[^。\n]{0,55}才|"
     r"\b(?:only if|exclusively)\b",
     re.IGNORECASE,
 )
+_CLAIM_MANDATORY = re.compile(r"必须|应当|严禁|不得|禁止")
+_SOURCE_MANDATORY = re.compile(r"必须|应当|严禁|不得|禁止|不可|(?<![相适对])应|须")
+_PERMISSIVE = re.compile(r"可以|可由|鼓励|酌情|视情况")
 _ARTICLE = re.compile(
     r"第\s*[0-9零〇一二两三四五六七八九十百千]+\s*条(?:之[0-9零〇一二两三四五六七八九十百千]+)?"
 )
@@ -54,14 +67,31 @@ _LIST_ITEM = re.compile(r"^(\s*(?:[-+*]|\d+[.)])\s+)")
 _EVIDENCE_GAP = "部分问题暂缺少可核对的制度依据。"
 
 
+_OPEN_UI_FENCE = re.compile(r"(?:^|\n) {0,3}\x60{3,}ui:[a-z0-9_-]*[\s\S]*\Z")
+_COMPLETE_UI_FENCE = re.compile(
+    r"(?:^|\n) {0,3}(\x60{3,})ui:[a-z0-9_-]+\s*\n[\s\S]*?\n {0,3}\1[ \t]*(?=\n|\Z)"
+)
+
+
 def _reject_tool_protocol(text: str) -> None:
     if _TOOL_TAG.search(text):
         raise ValueError("Tool protocol in assistant text")
 
 
 def split_stream_text(text: str) -> tuple[str, str]:
-    """Hide internal markers and retain any unfinished marker or tool tag."""
+    """Hide internal markers and retain any unfinished marker, UI widget fence, or tool tag."""
     _reject_tool_protocol(text)
+    # 完整闭合的 ui:* 代码块可直接进入可见流；尚未闭合的 ui:* 块留在缓冲避免闪烁原始 JSON
+    last_complete_end = 0
+    for match in _COMPLETE_UI_FENCE.finditer(text):
+        last_complete_end = match.end()
+    open_ui = _OPEN_UI_FENCE.search(text, pos=last_complete_end)
+    if open_ui:
+        visible_prefix = text[: open_ui.start()]
+        return (
+            _SINGLE_MARKER.sub("", _MARKER.sub("", visible_prefix)),
+            text[open_ui.start() :],
+        )
     tail = _OPEN_MARKUP.search(text)
     visible = text[: tail.start()] if tail else text
     return _SINGLE_MARKER.sub("", _MARKER.sub("", visible)), tail[0] if tail else ""
@@ -272,12 +302,106 @@ def _candidate_blocks(
     return blocks, rejected
 
 
+_REPEALED_CLAIM = re.compile(r"已(?:经)?(?:废止|失效)|已被废止|\bhas been repealed\b", re.IGNORECASE)
+_NOT_YET_EFFECTIVE_CLAIM = re.compile(r"尚未生效")
+_HEADING_LINE = re.compile(r"^\s*(#{1,6})\s+\S[^\n]*\Z")
+
+
+def _version_prose_consistent(block: CandidateBlock, evidence: TurnEvidence) -> bool:
+    """检查引用了版本证据的自然段落是否与数据库登记状态一致，无冲突时保留自然表达。"""
+    if block.preserves_structure:
+        return False
+    version_sources = [
+        evidence.sources[marker]
+        for marker in block.evidence_ids
+        if "requested_version_found" in evidence.sources.get(marker, {})
+    ]
+    if not version_sources:
+        return False
+    if any(not source.get("requested_version_found") for source in version_sources):
+        return False
+    plain = _MARKER.sub("", block.markdown).strip()
+    if not plain:
+        return False
+    if any(
+        source.get("document") and str(source["document"]) not in plain
+        for source in version_sources
+    ):
+        return False
+    statuses = {source.get("validity_status") for source in version_sources}
+    claims_effective = bool(
+        re.search(r"现行有效|仍(?:然)?有效|继续有效", plain)
+    )
+    claims_repealed = bool(_REPEALED_CLAIM.search(plain))
+    if claims_effective and not (statuses <= {"effective"}):
+        return False
+    if claims_repealed and "repealed" not in statuses:
+        return False
+    if "unknown" in statuses and (claims_effective or claims_repealed):
+        return False
+    return True
+def _strip_orphan_headings(paragraphs: list[ChatParagraph]) -> list[ChatParagraph]:
+    """移除因段落过滤而悬空的纯 Markdown 标题，避免交付残缺空小节。"""
+    cleaned: list[ChatParagraph] = []
+    for paragraph in paragraphs:
+        current = _HEADING_LINE.match(paragraph.text.strip())
+        if current:
+            level = len(current.group(1))
+            while cleaned:
+                prev = _HEADING_LINE.match(cleaned[-1].text.strip())
+                if prev and len(prev.group(1)) >= level:
+                    cleaned.pop()
+                else:
+                    break
+        cleaned.append(paragraph)
+    while cleaned and _HEADING_LINE.match(cleaned[-1].text.strip()):
+        cleaned.pop()
+    return cleaned
+
+
+def _matches_effective_date_metadata(claim: str, sources: list[dict]) -> bool:
+    if _NON_DATE_VALIDITY.search(claim):
+        return False
+    matches = list(_EFFECTIVE_DATE_CLAIM.finditer(claim))
+    if not matches:
+        return False
+    known_dates = {
+        str(source["effective_date"])
+        for source in sources
+        if source.get("effective_date")
+    }
+    if not known_dates:
+        return False
+    for match in matches:
+        year = match.group(1) or match.group(4)
+        month = match.group(2) or match.group(5)
+        day = match.group(3) or match.group(6)
+        if not (year and month and day):
+            return False
+        formatted = f"{int(year):04d}-{int(month):02d}-{int(day):02d}"
+        if formatted not in known_dates:
+            return False
+    return True
+
+
 def _validity_supported(claim: str, sources: list[dict]) -> bool:
     if any("requested_version_found" in source for source in sources):
         return True
+    if _NOT_YET_EFFECTIVE_CLAIM.search(claim) and any(
+        source.get("validity_status") == "not_yet_effective" for source in sources
+    ):
+        remaining = _NOT_YET_EFFECTIVE_CLAIM.sub("", claim)
+        if not _STATUS_ASSERTION.search(remaining):
+            return True
     if _STATUS_ASSERTION.search(claim):
         return False
-    return any(_VALIDITY.search(source.get("content", "")) for source in sources)
+    if any(_VALIDITY.search(source.get("content", "")) for source in sources):
+        return True
+    if _REPEALED_CLAIM.search(claim) and any(
+        source.get("validity_status") == "repealed" for source in sources
+    ):
+        return True
+    return _matches_effective_date_metadata(claim, sources)
 
 
 def _matches_source(block: CandidateBlock, evidence: TurnEvidence) -> bool:
@@ -313,6 +437,18 @@ def _matches_source(block: CandidateBlock, evidence: TurnEvidence) -> bool:
         excerpts = [source.get("content", "") for source in sources]
         if _EXCLUSIVE.search(claim) and not any(
             _EXCLUSIVE.search(excerpt) for excerpt in excerpts
+        ):
+            return False
+        text_excerpts = [
+            source.get("content", "")
+            for source in sources
+            if "requested_version_found" not in source and source.get("content", "").strip()
+        ]
+        if (
+            text_excerpts
+            and _CLAIM_MANDATORY.search(claim)
+            and any(_PERMISSIVE.search(excerpt) for excerpt in text_excerpts)
+            and not any(_SOURCE_MANDATORY.search(excerpt) for excerpt in text_excerpts)
         ):
             return False
         articles = {
@@ -380,7 +516,11 @@ async def deliver(
             continue
         ids = {marker: evidence.by_alias[marker] for marker in block.evidence_ids}
         if paragraph := citations.render(
-            block.render, ids, sources, preserve_structure=block.preserves_structure
+            block.render,
+            ids,
+            sources,
+            preserve_structure=block.preserves_structure,
+            preserve_natural_version=_version_prose_consistent(block, evidence),
         ):
             if not paragraph.citations and any(
                 paragraph.text == prior.text for prior in paragraphs
@@ -394,6 +534,7 @@ async def deliver(
             continue
         if paragraph := citations.render(None, {ref: ref}, sources):
             paragraphs.append(paragraph)
+    paragraphs = _strip_orphan_headings(paragraphs)
     if not paragraphs:
         return [], insufficient()
     if missing or citations.partial:
@@ -404,5 +545,7 @@ async def deliver(
         status=status,
         answer="\n\n".join(paragraph.text for paragraph in paragraphs),
         citations=delivered_citations,
-        confidence=compute_confidence(status, paragraphs, delivered_citations),
+        confidence=compute_confidence(
+            status, paragraphs, delivered_citations, question=request.question
+        ),
     )

@@ -157,7 +157,8 @@ class DocumentVersionRepository:
         """已发布版本的 ID，可限定在指定制度与时效状态内；检索只在这些版本中进行。
 
         附加方案只包含该方案索引已就绪的版本；默认方案的就绪状态就是版本状态。
-        当 include_not_yet_effective=False 且提供 as_of 时，同时排除 effective_date > as_of 的未来新规。
+        当 include_not_yet_effective=False 且提供 as_of 时，同时排除 effective_date > as_of 的未来新规；
+        当 include_repealed=False 且提供 as_of 时，同时排除 expiry_date <= as_of 的已过失效日制度。
         """
         statement = select(DocumentVersion.id).where(
             DocumentVersion.status == "published"
@@ -171,6 +172,13 @@ class DocumentVersionRepository:
                 statement = statement.where(
                     DocumentVersion.validity_status != "repealed"
                 )
+                if as_of is not None:
+                    statement = statement.where(
+                        or_(
+                            DocumentVersion.expiry_date.is_(None),
+                            DocumentVersion.expiry_date > as_of,
+                        )
+                    )
             if not include_not_yet_effective:
                 statement = statement.where(
                     DocumentVersion.validity_status != "not_yet_effective"

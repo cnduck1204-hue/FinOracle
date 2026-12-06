@@ -85,6 +85,7 @@ _OPTIONAL_METADATA = (
     "version_note",
     "published_date",
     "effective_date",
+    "expiry_date",
     "validity_checked_at",
     "source_url",
     "download_url",
@@ -103,6 +104,7 @@ class VersionMetadata(BaseModel):
     )
     published_date: date | None = None
     effective_date: date | None = None
+    expiry_date: date | None = None
     validity_status: ValidityStatus = Field(
         default="unknown", description="时效状态；未核实时为 unknown"
     )
@@ -208,6 +210,7 @@ class VersionUpdate(BaseModel):
     version_note: ShortText | None = None
     published_date: date | None = None
     effective_date: date | None = None
+    expiry_date: date | None = None
     validity_status: ValidityStatus | None = None
     validity_checked_at: date | None = None
     source_url: HttpUrlText | None = None
@@ -306,6 +309,7 @@ class VersionResponse(BaseModel):
     version_note: str | None
     published_date: date | None
     effective_date: date | None
+    expiry_date: date | None = None
     validity_status: ValidityStatus
     validity_checked_at: date | None
     source_url: str | None

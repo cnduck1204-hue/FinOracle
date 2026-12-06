@@ -118,3 +118,56 @@ def test_candidate_block_expands_version_statement_once_in_table():
         == 1
     )
     assert "| 来源 | 登记信息 [1] |" in rendered
+
+
+def test_obligation_reversal_guard_blocks_permissive_to_mandatory():
+    from app.agent.delivery import CandidateBlock, TurnEvidence, _matches_source
+
+    evidence = TurnEvidence()
+    recorded = evidence.record(
+        {
+            "evidence": [
+                {
+                    "id": 101,
+                    "article": "第十二条",
+                    "content": "商业银行可以根据实际经营情况建立相应的管理机制。",
+                }
+            ]
+        }
+    )
+    alias = recorded["evidence"][0]["id"]
+
+    # 任意性("可以") 被擅自升级为强制性("必须") -> 必须拦截
+    bad_block = CandidateBlock(
+        f"商业银行必须建立相应的管理机制。[[{alias}]]", (alias,)
+    )
+    assert _matches_source(bad_block, evidence) is False
+
+    # 保持任意性表述 -> 正常放行
+    good_block = CandidateBlock(
+        f"商业银行可以根据实际经营情况建立相应的管理机制。[[{alias}]]", (alias,)
+    )
+    assert _matches_source(good_block, evidence) is True
+
+
+def test_obligation_guard_allows_when_source_has_mandatory_term():
+    from app.agent.delivery import CandidateBlock, TurnEvidence, _matches_source
+
+    evidence = TurnEvidence()
+    recorded = evidence.record(
+        {
+            "evidence": [
+                {
+                    "id": 102,
+                    "article": "第十三条",
+                    "content": "商业银行应建立风险管理机制，也可以委托第三方评估。",
+                }
+            ]
+        }
+    )
+    alias = recorded["evidence"][0]["id"]
+
+    block = CandidateBlock(
+        f"商业银行应当建立风险管理机制。[[{alias}]]", (alias,)
+    )
+    assert _matches_source(block, evidence) is True

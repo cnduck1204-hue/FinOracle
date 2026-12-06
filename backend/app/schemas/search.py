@@ -1,7 +1,7 @@
 """检索接口的请求与响应。"""
 
 from datetime import date
-from typing import Annotated
+from typing import Annotated, Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
@@ -38,6 +38,14 @@ class SearchRequest(BaseModel):
         default=None,
         description="限定单一时效状态；填写时覆盖 include_repealed 与 include_not_yet_effective",
     )
+    temporal_mode: Literal["current", "historical", "upcoming", "all"] | None = Field(
+        default=None,
+        description="统一时效策略模式；未指定时沿用 include_repealed / include_not_yet_effective",
+    )
+    as_of: date | None = Field(
+        default=None,
+        description="可选：指定时效核验基准日；省略时默认取 Asia/Shanghai 当前业务日",
+    )
     rerank: bool | None = Field(
         default=None,
         description="是否启用条文级 Cross-Encoder 精排；不填时按检索方案或系统配置决定",
@@ -56,6 +64,7 @@ class SearchVersion(BaseModel):
     version_note: str | None
     published_date: date | None
     effective_date: date | None
+    expiry_date: date | None = None
     # 未核实时为 unknown，不能显示为现行有效
     validity_status: ValidityStatus
     source_url: str | None
