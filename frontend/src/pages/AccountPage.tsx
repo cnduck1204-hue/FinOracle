@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react'
+import { useEffect, useState, type FormEvent } from 'react'
 import { Check, Copy, Info, LoaderCircle, LogOut, Mail, ShieldCheck, UserRound } from 'lucide-react'
 import { useAuth } from '../auth/AuthProvider'
 import { Notice } from '../components/Notice'
@@ -19,6 +19,11 @@ export function AccountPage() {
   const [profilePending, setProfilePending] = useState(false)
   const [profileError, setProfileError] = useState<unknown>(null)
   const [saved, setSaved] = useState(false)
+  useEffect(() => {
+    if (!copied) return
+    const timer = window.setTimeout(() => setCopied(false), 1800)
+    return () => window.clearTimeout(timer)
+  }, [copied])
   if (!user) return null
   const changed =
     profile.username.trim() !== user.username ||
@@ -89,7 +94,6 @@ export function AccountPage() {
     <>
       <header className="page-heading">
         <div className="page-heading-text">
-          <span className="page-kicker">Account & Session</span>
           <h1>我的账号</h1>
           <p>查看和修改你的个人资料，管理当前标签页的登录会话。</p>
         </div>
@@ -233,14 +237,14 @@ export function AccountPage() {
               </div>
             )}
             {Boolean(profileError) && (
-              <div style={{ marginTop: 14 }}>
+              <div className="admin-inline-notice">
                 <Notice kind="error" error={profileError}>
                   {errorMessage(profileError)}
                 </Notice>
               </div>
             )}
             {saved && (
-              <div style={{ marginTop: 14 }}>
+              <div className="admin-inline-notice">
                 <Notice kind="success">个人资料已更新。</Notice>
               </div>
             )}
@@ -275,10 +279,7 @@ export function AccountPage() {
               </div>
               <div>
                 <dt>账号验证</dt>
-                <dd>
-                  <ShieldCheck size={12} aria-hidden="true" />
-                  已通过
-                </dd>
+                <dd>已通过</dd>
               </div>
             </dl>
             <button

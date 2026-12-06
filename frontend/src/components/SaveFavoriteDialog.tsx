@@ -183,7 +183,7 @@ export function SaveFavoriteDialog({
   }
 
   return (
-    <Dialog title={kindTitles[target.kind]} kicker="Favorites" busy={busy} onClose={onClose}>
+    <Dialog title={kindTitles[target.kind]} busy={busy} onClose={onClose}>
       <form className="fav-dialog-form" onSubmit={submit}>
         <div className="form-field">
           <label htmlFor="fav-title">标题</label>

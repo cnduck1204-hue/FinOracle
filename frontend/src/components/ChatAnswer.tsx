@@ -1,8 +1,11 @@
-import { memo, useEffect, useId, useState } from 'react'
+import { isValidElement, memo, useEffect, useId, useState, type ReactNode } from 'react'
 import type { Element, Root } from 'hast'
+import 'katex/dist/katex.min.css'
 import { ExternalLink, ShieldCheck, Star, X } from 'lucide-react'
 import Markdown from 'react-markdown'
+import rehypeKatex from 'rehype-katex'
 import remarkGfm from 'remark-gfm'
+import remarkMath from 'remark-math'
 import { SKIP, visit } from 'unist-util-visit'
 import { useAuth } from '../auth/AuthProvider'
 import { errorMessage } from '../lib/api'
@@ -17,6 +20,8 @@ import type {
   FavoriteSourceMatch,
 } from '../lib/types'
 import { useResource } from '../lib/useResource'
+import { ChatWidgetBlock, parseWidgetBlock, stripWidgetBlocksForCopy } from './ChatWidgets'
+import { CopyButton } from './CopyButton'
 import { ValidityTag } from './IngestionUi'
 import { Notice } from './Notice'
 import { RelationGraphPanel } from './RelationGraphPanel'
@@ -34,7 +39,10 @@ function answerMarkdown(
   let tag = 'finoracle-citation'
   while (answer.includes(`<!--${tag}:`)) tag += '-'
   const prefix = `<!--${tag}:`
-  const markdown = answer.replace(/\[(\d+)\](?!\()/g, (marker, number: string) =>
+  const normalizedMath = answer
+    .replace(/\\\[([\s\S]*?)\\\]/g, (_m, expr: string) => `\n$$\n${expr.trim()}\n$$\n`)
+    .replace(/\\\(([^\n]+?)\\\)/g, (_m, expr: string) => `$${expr}$`)
+  const markdown = normalizedMath.replace(/\[(\d+)\](?!\()/g, (marker, number: string) =>
     citations.has(Number(number)) ? `${prefix}${number}-->` : marker,
   )
   const encodedMarker = new RegExp(`${prefix}(\\d+)-->`, 'g')
@@ -170,6 +178,12 @@ function CitationPanel({
       <div className="chat-source-header">
         <h3 id={`${id}-heading`}>条文溯源 · 引用 [{citation.number}]</h3>
         <div className="chat-source-actions">
+          {data && 'content' in data && (
+            <CopyButton
+              text={`《${data.document.title}》${articlePath(data)}\n${data.content}`}
+              label="复制条文"
+            />
+          )}
           {chunkId !== null && data && 'content' in data && (
             <button
               type="button"
@@ -253,17 +267,85 @@ function CitationPanel({
   )
 }
 
+function extractCodeChild(children: ReactNode): { className: string; text: string } | null {
+  const child = Array.isArray(children) ? children[0] : children
+  if (!isValidElement<{ className?: string; children?: ReactNode }>(child)) return null
+  const className = typeof child.props.className === 'string' ? child.props.className : ''
+  const raw = child.props.children
+  const text =
+    typeof raw === 'string'
+      ? raw
+      : Array.isArray(raw)
+        ? raw.filter((item): item is string => typeof item === 'string').join('')
+        : ''
+  return { className, text }
+}
+
 function AnswerMarkdown({ body }: { body: ReturnType<typeof answerMarkdown> }) {
   return (
     <Markdown
       skipHtml
       disallowedElements={['img']}
-      remarkPlugins={[remarkGfm]}
-      rehypePlugins={[body.rehype]}
-      components={{ a: ({ children }) => children }}
+      remarkPlugins={[remarkGfm, remarkMath]}
+      rehypePlugins={[body.rehype, rehypeKatex]}
+      components={{
+        a: ({ children }) => children,
+        pre: ({ children, ...rest }) => {
+          const code = extractCodeChild(children)
+          if (code && code.className.toLowerCase().includes('language-ui:')) {
+            const lang =
+              code.className
+                .split(/\s+/)
+                .find((token) => token.toLowerCase().startsWith('language-ui:')) ?? ''
+            const spec = parseWidgetBlock(lang, code.text)
+            if (spec) return <ChatWidgetBlock spec={spec} />
+            return null
+          }
+          return <pre {...rest}>{children}</pre>
+        },
+      }}
     >
       {body.markdown}
     </Markdown>
+  )
+}
+
+function CitationStrip({
+  citations,
+  selectedNumber,
+  onSelect,
+}: {
+  citations: ChatCitation[]
+  selectedNumber: number | undefined
+  onSelect: (citation: ChatCitation) => void
+}) {
+  if (!citations.length) return null
+  return (
+    <div className="chat-citation-strip" role="region" aria-label="制度依据汇总">
+      <div className="chat-citation-strip-label">制度依据（{citations.length}）</div>
+      <div className="chat-citation-strip-items">
+        {citations.map((citation) => {
+          const active = selectedNumber === citation.number
+          const loc =
+            citation.kind === 'chunk'
+              ? citation.article || citation.heading || citation.chapter
+              : citation.version.document_number || citation.version.version_note || '版本时效'
+          return (
+            <button
+              key={`${citation.kind}-${citation.number}`}
+              type="button"
+              className={`chat-citation-chip${active ? ' is-active' : ''}`}
+              onClick={() => onSelect(citation)}
+            >
+              <span className="chat-citation-chip-num">[{citation.number}]</span>
+              <span className="chat-citation-chip-title">{citation.document.title}</span>
+              {loc && <span className="chat-citation-chip-loc">{loc}</span>}
+              <ValidityTag status={citation.version.validity_status} />
+            </button>
+          )
+        })}
+      </div>
+    </div>
   )
 }
 
@@ -320,17 +402,26 @@ export const ChatAnswer = memo(function ChatAnswer({
               </button>
             )}
           </div>
-          {!live && favorite && (
-            <button
-              type="button"
-              className={`fav-action-btn${favorite.saved ? ' saved' : ''}`}
-              disabled={favorite.busy}
-              aria-pressed={favorite.saved}
-              onClick={favorite.onToggle}
-            >
-              <Star size={12} fill={favorite.saved ? 'currentColor' : 'none'} aria-hidden="true" />
-              {favorite.saved ? '已收藏' : '收藏回答'}
-            </button>
+          {!live && (
+            <div className="chat-answer-head-actions">
+              <CopyButton text={stripWidgetBlocksForCopy(outcome.answer)} label="复制回答" />
+              {favorite && (
+                <button
+                  type="button"
+                  className={`fav-action-btn${favorite.saved ? ' saved' : ''}`}
+                  disabled={favorite.busy}
+                  aria-pressed={favorite.saved}
+                  onClick={favorite.onToggle}
+                >
+                  <Star
+                    size={12}
+                    fill={favorite.saved ? 'currentColor' : 'none'}
+                    aria-hidden="true"
+                  />
+                  {favorite.saved ? '已收藏' : '收藏回答'}
+                </button>
+              )}
+            </div>
           )}
         </div>
         {confidence && showConfidence && confidence.reasons.length > 0 && (
@@ -356,6 +447,15 @@ export const ChatAnswer = memo(function ChatAnswer({
         >
           <AnswerMarkdown body={answer} />
         </div>
+        {!live && outcome.citations.length > 0 && (
+          <CitationStrip
+            citations={outcome.citations}
+            selectedNumber={selected?.number}
+            onSelect={(citation) =>
+              setSelected((prev) => (prev?.number === citation.number ? null : citation))
+            }
+          />
+        )}
         {!live && outcome.citations.length > 0 && (
           <RelationGraphPanel documentIds={citedDocumentIds(outcome.citations).slice(0, 50)} />
         )}

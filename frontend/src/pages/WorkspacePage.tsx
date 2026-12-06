@@ -46,6 +46,8 @@ const toolLabels: Record<ChatToolStep['tool'], string> = {
   get_document_status: '核对制度版本与时效',
   get_related_documents: '查询制度之间的关系',
   compare_document_versions: '对比制度新旧版本条文',
+  calculate_regulatory_ratio: '测算监管指标达标情况',
+  get_document_outline: '读取制度目录与核心条文',
   reuse_answer_evidence: '复核上一轮引用',
 }
 const toolStates: Record<ChatToolStep['state'], string> = {
@@ -795,19 +797,19 @@ function Workspace({
       <div className="composer-caption">
         <span id="question-help">
           <Info size={12} aria-hidden="true" />
-          回答附带制度出处，可打开引用核对原文。
+          回答附带制度出处，可打开引用核对原文。Enter 发送，Shift+Enter 换行。
         </span>
         <span className="composer-count">{question.length} / 2000</span>
       </div>
       {Boolean(askError) && (
-        <div style={{ marginTop: 10 }}>
+        <div className="admin-inline-notice">
           <Notice kind="error" error={askError}>
             {errorMessage(askError)} 可用同一问题重试。
           </Notice>
         </div>
       )}
       {stopped && (
-        <p className="chat-turn-state-note" role="status" style={{ marginTop: 10 }}>
+        <p className="chat-turn-state-note admin-inline-notice" role="status">
           已停止生成。
         </p>
       )}

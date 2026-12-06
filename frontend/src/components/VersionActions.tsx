@@ -157,6 +157,7 @@ export function VersionActions({
       {action === 'withdraw' && (
         <ConfirmDialog
           {...dialogProps}
+          danger
           title="确认下架此版本？"
           impact="下架后用户不能再检索到这些条文。切片和原件会保留，可以重新上线。"
           confirmLabel={busy ? '正在下架…' : '确认下架'}
@@ -166,6 +167,7 @@ export function VersionActions({
       {action === 'remove' && (
         <ConfirmDialog
           {...dialogProps}
+          danger
           title="确认删除此版本？"
           impact={`将永久删除原件 ${version.file_name}、全部切片和向量，无法恢复。`}
           confirmLabel={busy ? '正在删除…' : '确认删除'}
@@ -188,6 +190,9 @@ export function VersionActions({
             </Notice>
           )}
           <div className="profile-actions">
+            <button type="button" className="btn" disabled={busy} onClick={() => setAction(null)}>
+              取消
+            </button>
             <button
               type="button"
               className="btn btn-primary"
@@ -198,9 +203,6 @@ export function VersionActions({
             >
               {busy && <LoaderCircle size={14} className="spinner" />}
               开始解析
-            </button>
-            <button type="button" className="btn" disabled={busy} onClick={() => setAction(null)}>
-              取消
             </button>
           </div>
         </Dialog>

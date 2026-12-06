@@ -1,12 +1,6 @@
-export function Brand({
-  compact = false,
-  onDark = false,
-}: {
-  compact?: boolean
-  onDark?: boolean
-}) {
+export function Brand({ compact = false }: { compact?: boolean }) {
   return (
-    <div className={`brand ${compact ? 'brand-compact' : ''} ${onDark ? 'brand-on-dark' : ''}`}>
+    <div className={`brand ${compact ? 'brand-compact' : ''}`}>
       <img className="brand-mark" src="/favicon.svg" alt="" />
       <div className="brand-text">
         <span className="brand-name">FinOracle</span>

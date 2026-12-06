@@ -40,6 +40,7 @@ export function BackendStatus() {
       title={label}
       aria-label={label}
       role="status"
+      tabIndex={0}
     >
       <span className="status-dot" aria-hidden="true" />
       <span className="status-label">{label}</span>

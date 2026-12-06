@@ -1,7 +1,10 @@
 FROM node:24-alpine AS builder
 WORKDIR /app
 COPY package.json package-lock.json ./
-RUN npm ci
+ARG NPM_REGISTRY=https://registry.npmjs.org
+RUN if [ "$NPM_REGISTRY" != "https://registry.npmjs.org" ]; then \
+      sed -i "s|https://registry.npmjs.org|$NPM_REGISTRY|g" package-lock.json; \
+    fi && npm ci --registry="$NPM_REGISTRY" --no-audit --no-fund
 COPY . .
 ARG VITE_API_BASE_URL=/api/v1
 ENV VITE_API_BASE_URL=$VITE_API_BASE_URL

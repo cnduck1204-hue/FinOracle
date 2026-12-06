@@ -125,7 +125,7 @@ export function LoadingState({ children }: { children: ReactNode }) {
 
 export function LoadFailure({ error, onRetry }: { error: unknown; onRetry: () => void }) {
   return (
-    <div style={{ padding: '16px 18px' }}>
+    <div className="admin-load-failure">
       <Notice kind="error" error={error}>
         {errorMessage(error)}
       </Notice>
@@ -141,6 +141,7 @@ export function ConfirmDialog({
   target,
   impact,
   confirmLabel,
+  danger = false,
   busy,
   error,
   onConfirm,
@@ -150,6 +151,7 @@ export function ConfirmDialog({
   target: string
   impact: ReactNode
   confirmLabel: string
+  danger?: boolean
   busy: boolean
   error: unknown
   onConfirm: () => void
@@ -165,12 +167,17 @@ export function ConfirmDialog({
         </Notice>
       )}
       <div className="profile-actions">
-        <button type="button" className="btn btn-primary" disabled={busy} onClick={onConfirm}>
-          {busy && <LoaderCircle size={14} className="spinner" />}
-          {confirmLabel}
-        </button>
         <button type="button" className="btn" disabled={busy} onClick={onClose}>
           取消
+        </button>
+        <button
+          type="button"
+          className={`btn ${danger ? 'btn-danger' : 'btn-primary'}`}
+          disabled={busy}
+          onClick={onConfirm}
+        >
+          {busy && <LoaderCircle size={14} className="spinner" />}
+          {confirmLabel}
         </button>
       </div>
     </Dialog>

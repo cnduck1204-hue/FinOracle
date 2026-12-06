@@ -1,5 +1,18 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { ChevronRight, Plus } from 'lucide-react'
+import {
+  Bookmark,
+  BookOpen,
+  ChevronRight,
+  GitCompareArrows,
+  Globe,
+  ListChecks,
+  Menu,
+  Network,
+  Plus,
+  Search,
+  UsersRound,
+  X,
+} from 'lucide-react'
 import { Link, NavLink } from 'react-router-dom'
 import { useAuth } from '../auth/AuthProvider'
 import { BackendStatus } from './BackendStatus'
@@ -7,17 +20,17 @@ import { Brand } from './Brand'
 import { Notice } from './Notice'
 
 const primaryLinks = [
-  { path: '/search', label: '全文检索' },
-  { path: '/library', label: '制度库' },
-  { path: '/favorites', label: '我的收藏' },
-  { path: '/graph', label: '关系图谱' },
+  { path: '/search', label: '全文检索', icon: Search },
+  { path: '/library', label: '制度库', icon: BookOpen },
+  { path: '/favorites', label: '我的收藏', icon: Bookmark },
+  { path: '/graph', label: '关系图谱', icon: Network },
 ]
 
 const adminLinks = [
-  { path: '/admin/imports', label: '导入任务' },
-  { path: '/admin/users', label: '用户管理' },
-  { path: '/admin/graph', label: '关系复核' },
-  { path: '/admin/crawler', label: '增量采集' },
+  { path: '/admin/imports', label: '导入任务', icon: ListChecks },
+  { path: '/admin/users', label: '用户管理', icon: UsersRound },
+  { path: '/admin/graph', label: '关系复核', icon: GitCompareArrows },
+  { path: '/admin/crawler', label: '增量采集', icon: Globe },
 ]
 
 type WorkspaceLayout = {
@@ -87,6 +100,14 @@ export function AppLayout({
           <Link to="/chat" className="sidebar-brand-link" onClick={closeMenu}>
             <Brand compact />
           </Link>
+          <button
+            type="button"
+            className="icon-button sidebar-close"
+            aria-label="关闭导航"
+            onClick={closeMenu}
+          >
+            <X size={17} aria-hidden="true" />
+          </button>
         </div>
         <div className="nav-scroll">
           <nav className="nav-list">
@@ -102,13 +123,14 @@ export function AppLayout({
               <Plus size={16} aria-hidden="true" />
               新会话
             </button>
-            {primaryLinks.map(({ path, label }) => (
+            {primaryLinks.map(({ path, label, icon: Icon }) => (
               <NavLink
                 key={path}
                 to={path}
                 className={({ isActive }) => `nav-item ${isActive ? 'active' : ''}`}
                 onClick={closeMenu}
               >
+                <Icon size={15} strokeWidth={1.75} aria-hidden="true" />
                 {label}
               </NavLink>
             ))}
@@ -124,13 +146,14 @@ export function AppLayout({
             <div className="nav-group">
               <div className="nav-heading">知识治理</div>
               <nav className="nav-list">
-                {adminLinks.map(({ path, label }) => (
+                {adminLinks.map(({ path, label, icon: Icon }) => (
                   <NavLink
                     key={path}
                     to={path}
                     className={({ isActive }) => `nav-item ${isActive ? 'active' : ''}`}
                     onClick={closeMenu}
                   >
+                    <Icon size={15} strokeWidth={1.75} aria-hidden="true" />
                     {label}
                   </NavLink>
                 ))}
@@ -171,12 +194,68 @@ export function AppLayout({
         </div>
       </aside>
       <main className={`app-main${isWorkspace ? ' app-main-workspace' : ''}`} id="main-content">
-        {toolbar && (
-          <header className="workspace-topbar">
-            <div className="workspace-topbar-title">{toolbar.title}</div>
-            {toolbar.actions && <div className="workspace-topbar-actions">{toolbar.actions}</div>}
-          </header>
-        )}
+        <header className={`workspace-topbar${toolbar ? '' : ' workspace-topbar-mobile-only'}`}>
+          <button
+            type="button"
+            className="icon-button menu-button"
+            aria-label="打开导航"
+            aria-controls="main-navigation"
+            aria-expanded={menuOpen}
+            onClick={() => setMenuOpen(true)}
+          >
+            <Menu size={18} aria-hidden="true" />
+          </button>
+          {toolbar ? (
+            <>
+              <div className="workspace-topbar-title">{toolbar.title}</div>
+              <div className="workspace-topbar-actions">
+                {toolbar.actions}
+                {user && !menuOpen && (
+                  <Link
+                    to="/account"
+                    className="mobile-account-link"
+                    aria-label="打开我的账号"
+                    title={user.username}
+                  >
+                    <span className="avatar avatar-sm" aria-hidden="true">
+                      {user.username[0].toUpperCase()}
+                    </span>
+                  </Link>
+                )}
+              </div>
+            </>
+          ) : (
+            <>
+              <Link to="/chat" className="mobile-topbar-brand">
+                <Brand compact />
+              </Link>
+              <div className="workspace-topbar-actions">
+                <button
+                  type="button"
+                  className="icon-button"
+                  aria-label="发起新会话"
+                  title="新会话"
+                  disabled={sessionControlsDisabled}
+                  onClick={onNewSession}
+                >
+                  <Plus size={17} aria-hidden="true" />
+                </button>
+                {user && !menuOpen && (
+                  <Link
+                    to="/account"
+                    className="mobile-account-link"
+                    aria-label="打开我的账号"
+                    title={user.username}
+                  >
+                    <span className="avatar avatar-sm" aria-hidden="true">
+                      {user.username[0].toUpperCase()}
+                    </span>
+                  </Link>
+                )}
+              </div>
+            </>
+          )}
+        </header>
         <div className={`page-content${isWorkspace ? ' page-content-workspace' : ''}`}>
           {warning && <Notice>{warning}</Notice>}
           {children}

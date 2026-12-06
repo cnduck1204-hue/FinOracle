@@ -159,24 +159,24 @@ function EditMetadata({
       <form onSubmit={(event) => void save(event)} noValidate>
         <MetadataFields idPrefix="edit" value={form} onChange={setForm} />
         {problem && (
-          <div style={{ marginTop: 12 }}>
+          <div className="admin-inline-notice">
             <Notice kind="error">{problem}</Notice>
           </div>
         )}
         {Boolean(error) && (
-          <div style={{ marginTop: 12 }}>
+          <div className="admin-inline-notice">
             <Notice kind="error" error={error}>
               {errorMessage(error)}
             </Notice>
           </div>
         )}
         <div className="profile-actions">
+          <button type="button" className="btn" disabled={busy} onClick={onClose}>
+            取消
+          </button>
           <button className="btn btn-primary" type="submit" disabled={busy}>
             {busy && <LoaderCircle size={14} className="spinner" />}
             保存
-          </button>
-          <button type="button" className="btn" disabled={busy} onClick={onClose}>
-            取消
           </button>
         </div>
       </form>
@@ -279,7 +279,6 @@ export function AdminImportDetailPage() {
       </Link>
       <header className="page-heading">
         <div className="page-heading-text">
-          <span className="page-kicker">Parse Review</span>
           <h1>{data.document.title}</h1>
           <p>
             {version.file_name} · {formatBytes(version.size_bytes)}

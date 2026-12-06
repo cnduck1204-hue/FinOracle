@@ -28,6 +28,7 @@ function Field({
   type = 'text',
   autoComplete,
   maxLength = 254,
+  autoFocus,
 }: {
   id: string
   label: string
@@ -39,6 +40,7 @@ function Field({
   type?: string
   autoComplete?: HTMLInputAutoCompleteAttribute
   maxLength?: number
+  autoFocus?: boolean
 }) {
   const [visible, setVisible] = useState(false)
   const isPassword = type === 'password'
@@ -61,6 +63,8 @@ function Field({
           aria-invalid={Boolean(error)}
           aria-describedby={error ? `${id}-error` : undefined}
           spellCheck={false}
+          autoFocus={autoFocus}
+          data-autofocus={autoFocus ? 'true' : undefined}
         />
         {isPassword && (
           <button
@@ -159,7 +163,6 @@ export function AuthDialog({
 
   return (
     <Dialog
-      kicker={registering ? 'Account Registration' : 'Account Access'}
       title={registering ? '建立你的知识空间。' : '欢迎回来。'}
       busy={pending}
       onClose={onClose}
@@ -210,6 +213,7 @@ export function AuthDialog({
               autoComplete="username"
               maxLength={32}
               error={fieldErrors.username}
+              autoFocus
             />
             <Field
               id="email"
@@ -258,6 +262,7 @@ export function AuthDialog({
               icon={UserRound}
               autoComplete="username"
               error={fieldErrors.identifier}
+              autoFocus
             />
             <Field
               id="password"

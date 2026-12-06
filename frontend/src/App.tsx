@@ -58,7 +58,6 @@ function RequireAdmin() {
     <Outlet />
   ) : (
     <section className="empty-page">
-      <div className="hatch-bar" aria-hidden="true" />
       <div className="empty-symbol">
         <ShieldCheck size={26} strokeWidth={1.6} aria-hidden="true" />
       </div>

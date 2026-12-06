@@ -12,7 +12,7 @@
   position: relative;
   min-width: 0;
   border: 1px solid var(--border);
-  background: var(--surface) var(--hatch);
+  background: var(--surface);
 }
 
 .kg-canvas {
@@ -325,12 +325,23 @@
   gap: 14px;
 }
 
+.kg-panel {
+  border: 1px solid var(--border);
+  background: var(--surface);
+  padding: 16px 18px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
 .kg-library-bar {
   display: flex;
   align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
   gap: 10px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--border-subtle);
 }
 
 .kg-summary {
@@ -414,9 +425,22 @@
 .kg-review-row {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
-  gap: 8px 20px;
-  padding: 14px 18px;
+  gap: 10px 24px;
+  padding: 15px 18px 15px 15px;
+  border-left: 3px solid transparent;
   border-bottom: 1px solid var(--border-subtle);
+  transition:
+    background var(--t-fast),
+    border-color var(--t-fast);
+}
+
+.kg-review-row:last-child {
+  border-bottom: 0;
+}
+
+.kg-review-row:is(:hover, :focus-within) {
+  background: var(--surface-subtle);
+  border-left-color: var(--signal);
 }
 
 .kg-review-row.rejected .kg-review-main {
@@ -464,16 +488,23 @@
 
 .kg-review-actions {
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: flex-end;
+  flex-direction: column;
+  align-items: flex-end;
+  justify-content: flex-start;
   align-self: start;
-  gap: 6px 10px;
+  gap: 8px;
 }
 
-.kg-review-actions .select-wrap,
-.kg-review-actions > div {
-  min-width: 96px;
+.kg-review-actions-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.kg-review-actions .ui-select {
+  width: 112px;
 }
 
 .kg-picker {
@@ -545,6 +576,10 @@
   }
 
   .kg-review-actions {
+    align-items: flex-start;
+  }
+
+  .kg-review-actions-row {
     justify-content: flex-start;
   }
 }

@@ -21,7 +21,7 @@ import {
   X,
 } from 'lucide-react'
 import Markdown from 'react-markdown'
-import { useNavigate } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 import remarkGfm from 'remark-gfm'
 import { useAuth } from '../auth/AuthProvider'
 import { Dialog } from '../components/Dialog'
@@ -112,7 +112,13 @@ function PreviewDialog({
   const link = item.kind === 'link' ? (item.payload as FavoriteLinkPayload) : null
 
   return (
-    <Dialog title={item.title} kicker={kindLabels[item.kind]} busy={false} onClose={onClose} wide>
+    <Dialog
+      title={item.title}
+      busy={false}
+      onClose={onClose}
+      wide
+      serifTitle={item.kind === 'chunk'}
+    >
       <div className="fav-preview">
         <div className="fav-preview-subbar">
           <span className="fav-folder-chip">
@@ -652,7 +658,6 @@ export function FavoritesPage() {
     <>
       <header className="page-heading">
         <div className="page-heading-text">
-          <span className="page-kicker">Favorites</span>
           <h1>我的收藏</h1>
           <p>整理收藏的问答记录、制度条文与外部参考链接，支持多级目录归类与全文检索。</p>
         </div>
@@ -941,8 +946,23 @@ export function FavoritesPage() {
               <p>
                 {searchQuery
                   ? '可以尝试更换关键词，或在左侧切换目录浏览。'
-                  : '你可以在智能问答或全文检索中点击「收藏」，也可以点击右上角添加外部链接或新建文件夹。'}
+                  : '在智能问答、全文检索或制度库中点击「收藏」即可归档到这里，也可以手动添加参考链接。'}
               </p>
+              {!searchQuery && (
+                <div className="fav-empty-actions">
+                  <Link to="/library" className="btn btn-sm btn-ink">
+                    浏览制度库
+                  </Link>
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    onClick={() => setAddTarget({ kind: 'link', defaultFolderId: activeFolderId })}
+                  >
+                    <Link2 size={13} aria-hidden="true" />
+                    添加外部链接
+                  </button>
+                </div>
+              )}
             </div>
           ) : (
             <ol className={`fav-rows${loading ? ' is-loading' : ''}`} aria-label="收藏内容列表">
@@ -1203,7 +1223,6 @@ export function FavoritesPage() {
                         ? '删除文件夹'
                         : '批量删除收藏'
           }
-          kicker="Favorites"
           busy={busy}
           onClose={() => setDialog(null)}
         >

@@ -4,7 +4,6 @@ import {
   BookOpen,
   ExternalLink,
   Layers,
-  LoaderCircle,
   Network,
   Pencil,
   Plus,
@@ -17,9 +16,10 @@ import {
 } from 'lucide-react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { useAuth } from '../auth/AuthProvider'
-import { Dialog } from '../components/Dialog'
 import { ClauseRelations } from '../components/ClauseRelations'
-import { Field } from '../components/IngestionForms'
+import { CopyButton } from '../components/CopyButton'
+import { Dialog } from '../components/Dialog'
+import { EditDocumentDialog, type EditableDocument } from '../components/IngestionForms'
 import { LibraryGraphView } from '../components/LibraryGraphView'
 import {
   ConfirmDialog,
@@ -40,7 +40,6 @@ import {
   deleteDocumentImpact,
   isVersionBusy,
   pageLabel,
-  parseTagInput,
   versionName,
 } from '../lib/ingestion'
 import type {
@@ -53,89 +52,6 @@ import { useResource } from '../lib/useResource'
 
 const PAGE_SIZE = 15
 const CHUNK_PAGE_SIZE = 15
-
-type EditableDocument = {
-  id: string
-  title: string
-  issuer: string | null
-  category?: string | null
-  tags?: string[]
-}
-
-function EditDocumentDialog({
-  document,
-  onClose,
-  onSaved,
-}: {
-  document: EditableDocument
-  onClose: () => void
-  onSaved: () => void
-}) {
-  const { client } = useAuth()
-  const [title, setTitle] = useState(document.title)
-  const [issuer, setIssuer] = useState(document.issuer ?? '')
-  const [category, setCategory] = useState(document.category ?? '')
-  const [tagsText, setTagsText] = useState((document.tags ?? []).join(', '))
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<unknown>(null)
-
-  async function save(event: FormEvent) {
-    event.preventDefault()
-    if (!title.trim() || busy) return
-    setBusy(true)
-    setError(null)
-    try {
-      await client.updateDocument(document.id, {
-        title: title.trim(),
-        issuer: issuer.trim() || null,
-        category: category.trim() || null,
-        tags: parseTagInput(tagsText),
-      })
-      onSaved()
-    } catch (caught) {
-      setError(caught)
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  return (
-    <Dialog title="编辑制度信息与标签" kicker="Knowledge Base" busy={busy} onClose={onClose}>
-      <form className="auth-form" onSubmit={(event) => void save(event)}>
-        <Field id="lib-edit-title" label="制度标题" required value={title} onChange={setTitle} />
-        <Field id="lib-edit-issuer" label="发文机构" value={issuer} onChange={setIssuer} />
-        <Field
-          id="lib-edit-category"
-          label="主题分类"
-          placeholder="例如：银行监管、证券法规、保险制度"
-          value={category}
-          onChange={setCategory}
-        />
-        <Field
-          id="lib-edit-tags"
-          label="知识点标签（逗号分隔）"
-          placeholder="例如：资本充足率, 投资者适当性"
-          value={tagsText}
-          onChange={setTagsText}
-        />
-        {Boolean(error) && (
-          <Notice kind="error" error={error}>
-            {errorMessage(error)}
-          </Notice>
-        )}
-        <div className="profile-actions">
-          <button type="button" className="btn" disabled={busy} onClick={onClose}>
-            取消
-          </button>
-          <button className="btn btn-primary" type="submit" disabled={busy || !title.trim()}>
-            {busy && <LoaderCircle size={14} className="spinner" />}
-            保存
-          </button>
-        </div>
-      </form>
-    </Dialog>
-  )
-}
 
 function ClauseReaderDialog({
   document,
@@ -230,13 +146,7 @@ function ClauseReaderDialog({
   }
 
   return (
-    <Dialog
-      title={document.title}
-      kicker={document.category || 'Published Regulation'}
-      busy={false}
-      onClose={onClose}
-      wide
-    >
+    <Dialog title={document.title} busy={false} onClose={onClose} wide serifTitle>
       <div className="lib-reader">
         <div className="fav-preview-meta">
           {document.issuer && <span>{document.issuer}</span>}
@@ -249,12 +159,12 @@ function ClauseReaderDialog({
           )}
           <ValidityTag status={document.version.validity_status} />
           {canDiff && (
-            <div className="lib-diff-tabs" role="tablist" aria-label="阅读模式">
+            <div className="lib-view-tabs lib-diff-tabs" role="tablist" aria-label="阅读模式">
               <button
                 type="button"
                 role="tab"
                 aria-selected={readerTab === 'clauses'}
-                className={`btn btn-sm${readerTab === 'clauses' ? ' btn-primary' : ' btn-ghost'}`}
+                className={`lib-view-tab${readerTab === 'clauses' ? ' active' : ''}`}
                 onClick={() => setReaderTab('clauses')}
               >
                 条文阅读
@@ -263,7 +173,7 @@ function ClauseReaderDialog({
                 type="button"
                 role="tab"
                 aria-selected={readerTab === 'diff'}
-                className={`btn btn-sm${readerTab === 'diff' ? ' btn-primary' : ' btn-ghost'}`}
+                className={`lib-view-tab${readerTab === 'diff' ? ' active' : ''}`}
                 onClick={() => setReaderTab('diff')}
               >
                 新旧版本对比
@@ -375,7 +285,7 @@ function ClauseReaderDialog({
                   onChange={(event) => setInput(event.target.value)}
                 />
               </div>
-              <button type="submit" className="btn btn-sm btn-primary">
+              <button type="submit" className="btn btn-ink">
                 定位条文
               </button>
               {query && (
@@ -418,28 +328,35 @@ function ClauseReaderDialog({
                               <strong>{articlePath(chunk)}</strong>
                               <small>{pageLabel(chunk.page_start, chunk.page_end)}</small>
                             </div>
-                            <button
-                              type="button"
-                              className={`fav-action-btn${saved ? ' saved' : ''}`}
-                              disabled={favBusyKey === key}
-                              aria-pressed={Boolean(saved)}
-                              onClick={() =>
-                                saved
-                                  ? void handleUnfavorite(saved.id, key)
-                                  : setSaveTarget({
-                                      kind: 'chunk',
-                                      chunkId: chunk.id,
-                                      defaultTitle: `${document.title} · ${articlePath(chunk)}`,
-                                    })
-                              }
-                            >
-                              <Star
-                                size={12}
-                                fill={saved ? 'currentColor' : 'none'}
-                                aria-hidden="true"
+                            <div className="lib-clause-head-actions">
+                              <CopyButton
+                                text={`《${document.title}》${articlePath(chunk)}\n${chunk.content}`}
+                                label="复制"
+                                ariaLabel={`复制 ${articlePath(chunk)}`}
                               />
-                              {saved ? '已收藏' : '收藏条文'}
-                            </button>
+                              <button
+                                type="button"
+                                className={`fav-action-btn${saved ? ' saved' : ''}`}
+                                disabled={favBusyKey === key}
+                                aria-pressed={Boolean(saved)}
+                                onClick={() =>
+                                  saved
+                                    ? void handleUnfavorite(saved.id, key)
+                                    : setSaveTarget({
+                                        kind: 'chunk',
+                                        chunkId: chunk.id,
+                                        defaultTitle: `${document.title} · ${articlePath(chunk)}`,
+                                      })
+                                }
+                              >
+                                <Star
+                                  size={12}
+                                  fill={saved ? 'currentColor' : 'none'}
+                                  aria-hidden="true"
+                                />
+                                {saved ? '已收藏' : '收藏条文'}
+                              </button>
+                            </div>
                           </div>
                           <p className="lib-clause-content">{chunk.content}</p>
                           <ClauseRelations
@@ -639,7 +556,6 @@ export function LibraryPage() {
     <>
       <header className="page-heading">
         <div className="page-heading-text">
-          <span className="page-kicker">Knowledge Base</span>
           <h1>制度库</h1>
           <p>
             {isAdmin
@@ -665,31 +581,31 @@ export function LibraryPage() {
       <section className="lib-filters-card" aria-label="制度库筛选">
         {(isAdmin || view === 'published') && (
           <div className="lib-view-bar">
-            <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-              {isAdmin && (
-                <div className="lib-view-tabs" role="tablist" aria-label="知识库视图">
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={view === 'published'}
-                    className={`lib-view-tab${view === 'published' ? ' active' : ''}`}
-                    onClick={() => switchView('published')}
-                  >
-                    <BookOpen size={14} aria-hidden="true" />
-                    已发布知识库
-                  </button>
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={view === 'manage'}
-                    className={`lib-view-tab${view === 'manage' ? ' active' : ''}`}
-                    onClick={() => switchView('manage')}
-                  >
-                    <Layers size={14} aria-hidden="true" />
-                    全部制度（含草稿 / 处理中）
-                  </button>
-                </div>
-              )}
+            {isAdmin && (
+              <div className="lib-view-tabs" role="tablist" aria-label="知识库视图">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={view === 'published'}
+                  className={`lib-view-tab${view === 'published' ? ' active' : ''}`}
+                  onClick={() => switchView('published')}
+                >
+                  <BookOpen size={14} aria-hidden="true" />
+                  已发布知识库
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={view === 'manage'}
+                  className={`lib-view-tab${view === 'manage' ? ' active' : ''}`}
+                  onClick={() => switchView('manage')}
+                >
+                  <Layers size={14} aria-hidden="true" />
+                  全部制度（含草稿 / 处理中）
+                </button>
+              </div>
+            )}
+            <div className="lib-view-bar-right">
               {view === 'published' && (
                 <div className="lib-view-tabs" role="tablist" aria-label="已发布制度的展示方式">
                   <button
@@ -714,13 +630,13 @@ export function LibraryPage() {
                   </button>
                 </div>
               )}
+              {isAdmin && (
+                <button type="button" className="text-button" onClick={reloadAll}>
+                  <RotateCw size={13} aria-hidden="true" />
+                  刷新
+                </button>
+              )}
             </div>
-            {isAdmin && (
-              <button type="button" className="text-button" onClick={reloadAll}>
-                <RotateCw size={13} aria-hidden="true" />
-                刷新
-              </button>
-            )}
           </div>
         )}
 
@@ -750,6 +666,7 @@ export function LibraryPage() {
               <label className="lib-toggle">
                 <input
                   type="checkbox"
+                  className="ui-checkbox"
                   checked={hideRepealed}
                   onChange={(event) =>
                     updateParams({ include_repealed: event.target.checked ? 'false' : null })
@@ -771,7 +688,7 @@ export function LibraryPage() {
             />
           )}
 
-          <button type="submit" className="btn btn-ink btn-sm">
+          <button type="submit" className="btn btn-ink">
             筛选
           </button>
           {hasFilters && (
@@ -1093,7 +1010,7 @@ export function LibraryPage() {
                             </button>
                           )}
                           <Link
-                            className="btn btn-sm btn-primary"
+                            className="btn btn-sm btn-ink"
                             to={`/admin/documents/${doc.id}/versions`}
                           >
                             版本管理
@@ -1129,6 +1046,7 @@ export function LibraryPage() {
       )}
       {deleting && (
         <ConfirmDialog
+          danger
           title="确认删除整份制度？"
           target={deleting.title}
           impact={deleteDocumentImpact({

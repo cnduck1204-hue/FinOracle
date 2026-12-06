@@ -1,5 +1,17 @@
-import { CHUNKER_OPTIONS, OCR_OPTIONS, VALIDITY_LABELS, type MetadataForm } from '../lib/ingestion'
+import { useState, type FormEvent } from 'react'
+import { LoaderCircle } from 'lucide-react'
+import { useAuth } from '../auth/AuthProvider'
+import { errorMessage } from '../lib/api'
+import {
+  CHUNKER_OPTIONS,
+  OCR_OPTIONS,
+  VALIDITY_LABELS,
+  parseTagInput,
+  type MetadataForm,
+} from '../lib/ingestion'
 import type { ParseOptions, ValidityStatus } from '../lib/types'
+import { Dialog } from './Dialog'
+import { Notice } from './Notice'
 import { Select } from './Select'
 
 const VALIDITY_VALUES = Object.keys(VALIDITY_LABELS) as ValidityStatus[]
@@ -141,5 +153,90 @@ export function ParseOptionFields({
         onChange={(next) => onChange({ ...value, chunk_overlap: Number(next) })}
       />
     </div>
+  )
+}
+
+export type EditableDocument = {
+  id: string
+  title: string
+  issuer: string | null
+  category?: string | null
+  tags?: string[]
+}
+
+export function EditDocumentDialog({
+  document,
+  title: dialogTitle = '编辑制度信息与标签',
+  onClose,
+  onSaved,
+}: {
+  document: EditableDocument
+  title?: string
+  onClose: () => void
+  onSaved: () => void
+}) {
+  const { client } = useAuth()
+  const [title, setTitle] = useState(document.title)
+  const [issuer, setIssuer] = useState(document.issuer ?? '')
+  const [category, setCategory] = useState(document.category ?? '')
+  const [tagsText, setTagsText] = useState((document.tags ?? []).join(', '))
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<unknown>(null)
+
+  async function save(event: FormEvent) {
+    event.preventDefault()
+    if (!title.trim() || busy) return
+    setBusy(true)
+    setError(null)
+    try {
+      await client.updateDocument(document.id, {
+        title: title.trim(),
+        issuer: issuer.trim() || null,
+        category: category.trim() || null,
+        tags: parseTagInput(tagsText),
+      })
+      onSaved()
+    } catch (caught) {
+      setError(caught)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <Dialog title={dialogTitle} busy={busy} onClose={onClose}>
+      <form className="auth-form" onSubmit={(event) => void save(event)}>
+        <Field id="doc-edit-title" label="制度标题" required value={title} onChange={setTitle} />
+        <Field id="doc-edit-issuer" label="发文机构" value={issuer} onChange={setIssuer} />
+        <Field
+          id="doc-edit-category"
+          label="主题分类"
+          placeholder="例如：银行监管、证券法规、保险制度"
+          value={category}
+          onChange={setCategory}
+        />
+        <Field
+          id="doc-edit-tags"
+          label="知识点标签（逗号分隔）"
+          placeholder="例如：资本充足率, 投资者适当性"
+          value={tagsText}
+          onChange={setTagsText}
+        />
+        {Boolean(error) && (
+          <Notice kind="error" error={error}>
+            {errorMessage(error)}
+          </Notice>
+        )}
+        <div className="profile-actions">
+          <button type="button" className="btn" disabled={busy} onClick={onClose}>
+            取消
+          </button>
+          <button className="btn btn-primary" type="submit" disabled={busy || !title.trim()}>
+            {busy && <LoaderCircle size={14} className="spinner" />}
+            保存
+          </button>
+        </div>
+      </form>
+    </Dialog>
   )
 }

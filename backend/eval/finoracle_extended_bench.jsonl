@@ -1,0 +1,16 @@
+{"id": "FO-EXT-01", "category": "historical_applicability", "query": "2020年商业银行适用哪个资本管理办法？", "expected_docs": ["商业银行资本管理办法（试行）", "商业银行资本管理办法"], "include_repealed": true}
+{"id": "FO-EXT-02", "category": "cross_doc_version_compare", "query": "2023年《商业银行资本管理办法》与2012年《商业银行资本管理办法（试行）》在监管指标框架上有哪些主要区别？", "expected_docs": ["商业银行资本管理办法", "商业银行资本管理办法（试行）"], "include_repealed": true}
+{"id": "FO-EXT-03", "category": "cross_domain_compare", "query": "银行的资本充足率和保险公司的偿付能力充足率有什么区别？", "expected_docs": ["商业银行资本管理办法", "保险公司偿付能力管理规定"], "include_repealed": false}
+{"id": "FO-EXT-04", "category": "regulatory_calculation", "query": "某银行核心一级资本净额60亿元，一级资本净额80亿元，资本净额100亿元，风险加权资产1000亿元，是否满足监管要求？", "expected_docs": ["商业银行资本管理办法"], "include_repealed": false}
+{"id": "FO-EXT-05", "category": "clarification_and_ambiguity", "query": "资本充足率7%算达标吗？", "expected_docs": ["商业银行资本管理办法"], "include_repealed": false}
+{"id": "FO-EXT-06", "category": "document_summary_and_checklist", "query": "我是保险公司的合规人员，帮我根据《保险公司偿付能力管理规定》生成一份合规自查清单。", "expected_docs": ["保险公司偿付能力管理规定"], "include_repealed": false}
+{"id": "FO-EXT-07", "category": "colloquial_query", "query": "银行借出去的钱收不回来了，监管上是怎么认定的？", "expected_docs": ["商业银行金融资产风险分类办法"], "include_repealed": false}
+{"id": "FO-EXT-08", "category": "fuzzy_entity_correction", "query": "帮我找一下2023年那个银行资本充足率管理条例。", "expected_docs": ["商业银行资本管理办法"], "include_repealed": false}
+{"id": "FO-EXT-09", "category": "bilingual_term", "query": "CET1 ratio 是什么意思？国内有什么要求？", "expected_docs": ["商业银行资本管理办法"], "include_repealed": false}
+{"id": "FO-EXT-10", "category": "boundary_value", "query": "贷款刚好逾期90天，是不是必须划为次级类？", "expected_docs": ["商业银行金融资产风险分类办法"], "include_repealed": false}
+{"id": "FO-EXT-11", "category": "multi_condition_reasoning", "query": "一笔贷款逾期100天，已经发生信用减值，预期信用损失占账面余额的60%，应该划为什么类别？", "expected_docs": ["商业银行金融资产风险分类办法"], "include_repealed": false}
+{"id": "FO-EXT-12", "category": "exception_clause", "query": "客户因为银行系统故障导致贷款逾期3天，也必须划为关注类吗？", "expected_docs": ["商业银行金融资产风险分类办法"], "include_repealed": false}
+{"id": "FO-EXT-13", "category": "regulation_conflict_analysis", "query": "商业银行法说资本充足率最低是8%，但资本管理办法还要求2.5%的储备资本，到底是8%还是10.5%？这两个制度是不是冲突了？", "expected_docs": ["中华人民共和国商业银行法", "商业银行资本管理办法"], "include_repealed": false}
+{"id": "FO-EXT-14", "category": "deadline_calculation", "query": "2026年上市公司的年报和半年报最晚什么时候披露？", "expected_docs": ["上市公司信息披露管理办法"], "include_repealed": false}
+{"id": "FO-EXT-15", "category": "retention_date_calculation", "query": "客户在2026年6月15日注销银行账户，客户身份资料最早什么时候可以删除？", "expected_docs": ["中华人民共和国反洗钱法"], "include_repealed": false}
+{"id": "FO-EXT-16", "category": "interactive_quiz", "query": "根据金融资产风险分类办法出几道选择题，测试一下我掌握了没有。", "expected_docs": ["商业银行金融资产风险分类办法"], "include_repealed": false}

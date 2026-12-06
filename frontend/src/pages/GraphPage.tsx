@@ -41,7 +41,6 @@ export function GraphPage() {
     <>
       <header className="page-heading">
         <div className="page-heading-text">
-          <span className="page-kicker">Knowledge Graph</span>
           <h1>制度关系图谱</h1>
           <p>
             制度之间的引用、依据、修订与废止关系，由系统从条文中识别，每条关系都能追到原文。
@@ -75,6 +74,7 @@ export function GraphPage() {
           <label className="lib-toggle">
             <input
               type="checkbox"
+              className="ui-checkbox"
               checked={hideRepealed}
               onChange={(event) =>
                 update({ include_repealed: event.target.checked ? 'false' : null })
@@ -82,7 +82,7 @@ export function GraphPage() {
             />
             <span>过滤已废止</span>
           </label>
-          <button type="submit" className="btn btn-primary btn-sm">
+          <button type="submit" className="btn btn-ink">
             筛选
           </button>
           {(q || category || validity || hideRepealed) && (

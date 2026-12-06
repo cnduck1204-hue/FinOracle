@@ -362,10 +362,7 @@ export function ChatSessions({
     <section className="workspace-body" aria-labelledby="chat-directory-title">
       <div className="workspace-thread chat-directory">
         <header className="chat-directory-header" data-search-open={searchOpen || undefined}>
-          <div>
-            <span className="page-kicker">Session History</span>
-            <h1 id="chat-directory-title">全部会话</h1>
-          </div>
+          <h1 id="chat-directory-title">全部会话</h1>
           <div className="chat-directory-tools" role="group" aria-label="会话目录操作">
             <form
               onSubmit={search}
@@ -441,6 +438,7 @@ export function ChatSessions({
             <label className="chat-directory-archived">
               <input
                 type="checkbox"
+                className="ui-checkbox"
                 checked={archived}
                 onChange={(event) => setArchived(event.target.checked)}
                 autoFocus

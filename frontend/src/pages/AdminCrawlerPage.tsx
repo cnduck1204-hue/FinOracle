@@ -1,20 +1,15 @@
 import { useState, type FormEvent } from 'react'
-import {
-  Clock,
-  ExternalLink,
-  Eye,
-  Play,
-  Plus,
-  Pencil,
-  Power,
-  RotateCw,
-  Sparkles,
-  Trash2,
-} from 'lucide-react'
+import { Clock, ExternalLink, Globe, History, Play, Plus, RotateCw, Sparkles } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { useAuth } from '../auth/AuthProvider'
 import { Dialog } from '../components/Dialog'
-import { LoadFailure, LoadingState, Pagination, Tag } from '../components/IngestionUi'
+import {
+  ConfirmDialog,
+  LoadFailure,
+  LoadingState,
+  Pagination,
+  Tag,
+} from '../components/IngestionUi'
 import { Notice } from '../components/Notice'
 import { Select } from '../components/Select'
 import { errorMessage } from '../lib/api'
@@ -456,7 +451,6 @@ export function AdminCrawlerPage() {
     <>
       <header className="page-heading">
         <div className="page-heading-text">
-          <span className="page-kicker">Incremental Ingestion</span>
           <h1>增量采集</h1>
           <p>
             管理监管网站采集源并定时或手动增量同步 PDF
@@ -469,31 +463,29 @@ export function AdminCrawlerPage() {
         </button>
       </header>
 
-      {notice && <Notice kind="info">{notice}</Notice>}
-      {actionError != null && <Notice kind="error">{errorMessage(actionError)}</Notice>}
+      {notice && <Notice kind="success">{notice}</Notice>}
+      {actionError != null && (
+        <Notice kind="error" error={actionError}>
+          {errorMessage(actionError)}
+        </Notice>
+      )}
 
-      <section aria-labelledby="crawl-sources-heading" style={{ marginBottom: '2rem' }}>
-        <div
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            marginBottom: '0.75rem',
-          }}
-        >
-          <h2 id="crawl-sources-heading" style={{ margin: 0, fontSize: '1.05rem' }}>
+      <section className="admin-list crawler-section" aria-labelledby="crawl-sources-heading">
+        <div className="admin-section-heading">
+          <h2 id="crawl-sources-heading">
+            <Globe size={17} aria-hidden="true" />
             采集源配置
           </h2>
           <button
             type="button"
-            className="btn btn-sm"
+            className="text-button"
             onClick={() => {
               sourcesRes.reload()
               runsRes.reload()
             }}
           >
-            <RotateCw size={14} aria-hidden="true" />
-            刷新
+            <RotateCw size={13} aria-hidden="true" />
+            刷新列表
           </button>
         </div>
 
@@ -502,11 +494,11 @@ export function AdminCrawlerPage() {
         ) : sourcesRes.loading && !sourcesRes.data ? (
           <LoadingState>正在加载采集源…</LoadingState>
         ) : sources.length === 0 ? (
-          <div className="empty-state">
-            <p>尚未配置采集源。可点击右上角「新建采集源」，一键载入深交所行政法规预置模板。</p>
+          <div className="crawler-empty">
+            <p>尚未配置采集源。可点击右上角「新建采集源」，或一键载入深交所行政法规预置模板。</p>
             <button
               type="button"
-              className="btn btn-primary"
+              className="btn btn-ink btn-sm"
               onClick={() => {
                 setEditingSource(null)
                 setForm(szsePresetForm())
@@ -514,104 +506,107 @@ export function AdminCrawlerPage() {
                 setEditorOpen(true)
               }}
             >
-              <Sparkles size={15} aria-hidden="true" />
+              <Sparkles size={14} aria-hidden="true" />
               使用深交所预置模板新建
             </button>
           </div>
         ) : (
-          <div className="admin-table-wrap">
-            <table className="admin-table">
+          <div className="admin-table-wrap" tabIndex={0} aria-label="采集源列表，可横向滚动">
+            <table className="admin-table crawler-sources-table">
               <thead>
                 <tr>
-                  <th>采集源</th>
-                  <th>适配器 / 范围</th>
-                  <th>定时策略</th>
-                  <th>最近同步</th>
-                  <th>操作</th>
+                  <th scope="col" className="row-index">
+                    序号
+                  </th>
+                  <th scope="col" className="crawler-source-cell">
+                    采集源
+                  </th>
+                  <th scope="col">适配器 / 范围</th>
+                  <th scope="col">定时策略</th>
+                  <th scope="col">最近同步</th>
+                  <th scope="col">操作</th>
                 </tr>
               </thead>
               <tbody>
-                {sources.map((source) => {
+                {sources.map((source, index) => {
                   const active = source.last_status === 'queued' || source.last_status === 'running'
                   const busy = busySourceId === source.id
                   return (
                     <tr key={source.id}>
+                      <td className="row-index">{String(index + 1).padStart(2, '0')}</td>
                       <td>
-                        <div style={{ fontWeight: 600 }}>{source.name}</div>
-                        <div style={{ fontSize: '0.8rem', opacity: 0.75 }}>
+                        <strong>{source.name}</strong>
+                        <small>
                           {source.default_issuer || '未设置默认机构'}
                           {source.default_category ? ` · ${source.default_category}` : ''}
-                        </div>
+                        </small>
                       </td>
                       <td>
-                        <div style={{ display: 'flex', gap: '0.35rem', flexWrap: 'wrap' }}>
+                        <div className="crawler-tags">
                           <Tag tone="neutral">{ADAPTER_LABELS[source.adapter]}</Tag>
                           <Tag tone={source.enabled ? 'good' : 'neutral'}>
                             {source.enabled ? '已启用' : '已停用'}
                           </Tag>
                         </div>
-                        <div style={{ fontSize: '0.78rem', opacity: 0.75, marginTop: '0.25rem' }}>
+                        <small>
                           {source.allowed_hosts.join(', ')} · 深度 {source.max_depth} · 上限{' '}
                           {source.max_tasks}
-                        </div>
+                        </small>
                       </td>
                       <td>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '0.3rem' }}>
+                        <span className="crawler-schedule">
                           <Clock size={13} aria-hidden="true" />
-                          <span>{formatSchedule(source.schedule_interval_minutes)}</span>
-                        </div>
+                          {formatSchedule(source.schedule_interval_minutes)}
+                        </span>
                         {source.next_run_at && (
-                          <div style={{ fontSize: '0.78rem', opacity: 0.75 }}>
-                            下次：{formatDateTime(source.next_run_at)}
-                          </div>
+                          <small>下次：{formatDateTime(source.next_run_at)}</small>
                         )}
                       </td>
                       <td>
                         <Tag tone={SOURCE_STATUS[source.last_status].tone}>
                           {SOURCE_STATUS[source.last_status].label}
                         </Tag>
-                        <div style={{ fontSize: '0.78rem', opacity: 0.75, marginTop: '0.25rem' }}>
+                        <small>
                           {source.last_run_at ? formatDateTime(source.last_run_at) : '—'}
-                        </div>
+                        </small>
                       </td>
                       <td>
-                        <div style={{ display: 'flex', gap: '0.35rem', flexWrap: 'wrap' }}>
+                        <div className="crawler-source-actions">
                           <button
                             type="button"
                             className="btn btn-ink btn-sm"
                             disabled={busy || active}
                             onClick={() => triggerSync(source)}
                           >
-                            <Play size={13} aria-hidden="true" />
+                            <Play size={12} aria-hidden="true" />
                             立即同步
                           </button>
-                          <button
-                            type="button"
-                            className="btn btn-sm"
-                            disabled={busy}
-                            onClick={() => openEdit(source)}
-                          >
-                            <Pencil size={13} aria-hidden="true" />
-                            编辑
-                          </button>
-                          <button
-                            type="button"
-                            className="btn btn-sm"
-                            disabled={busy}
-                            onClick={() => toggleEnabled(source)}
-                          >
-                            <Power size={13} aria-hidden="true" />
-                            {source.enabled ? '停用' : '启用'}
-                          </button>
-                          <button
-                            type="button"
-                            className="btn btn-sm"
-                            disabled={busy || active}
-                            onClick={() => setDeletingSource(source)}
-                          >
-                            <Trash2 size={13} aria-hidden="true" />
-                            删除
-                          </button>
+                          <div className="admin-row-actions">
+                            <button
+                              type="button"
+                              className="text-button"
+                              disabled={busy}
+                              onClick={() => openEdit(source)}
+                            >
+                              编辑
+                            </button>
+                            <button
+                              type="button"
+                              className="text-button"
+                              disabled={busy}
+                              onClick={() => toggleEnabled(source)}
+                            >
+                              {source.enabled ? '停用' : '启用'}
+                            </button>
+                            <button
+                              type="button"
+                              className="text-button danger-link"
+                              disabled={busy || active}
+                              onClick={() => setDeletingSource(source)}
+                            >
+                              删除
+                            </button>
+                          </div>
                         </div>
                       </td>
                     </tr>
@@ -623,23 +618,16 @@ export function AdminCrawlerPage() {
         )}
       </section>
 
-      <section aria-labelledby="crawl-runs-heading">
-        <div
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            flexWrap: 'wrap',
-            gap: '0.75rem',
-            marginBottom: '0.75rem',
-          }}
-        >
-          <h2 id="crawl-runs-heading" style={{ margin: 0, fontSize: '1.05rem' }}>
+      <section className="admin-list crawler-section" aria-labelledby="crawl-runs-heading">
+        <div className="admin-section-heading">
+          <h2 id="crawl-runs-heading">
+            <History size={17} aria-hidden="true" />
             同步历史
           </h2>
-          <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
+          <div className="crawler-section-tools">
             <Select
               id="run-source-filter"
+              size="sm"
               inline
               value={runSourceFilter}
               options={[
@@ -653,6 +641,7 @@ export function AdminCrawlerPage() {
             />
             <Select
               id="run-status-filter"
+              size="sm"
               inline
               value={runStatusFilter}
               options={[
@@ -675,76 +664,85 @@ export function AdminCrawlerPage() {
         ) : runsRes.loading && !runsRes.data ? (
           <LoadingState>正在加载同步历史…</LoadingState>
         ) : !runsRes.data || runsRes.data.items.length === 0 ? (
-          <div className="empty-state">
-            <p>暂无同步记录。点击数据源右侧「立即同步」即可发起首次增量采集。</p>
+          <div className="admin-state">
+            暂无同步记录。点击采集源右侧「立即同步」即可发起首次增量采集。
           </div>
         ) : (
           <>
-            <div className="admin-table-wrap">
+            <div className="admin-table-wrap" tabIndex={0} aria-label="同步历史列表，可横向滚动">
               <table className="admin-table">
                 <thead>
                   <tr>
-                    <th>采集源</th>
-                    <th>触发方式</th>
-                    <th>状态</th>
-                    <th>统计（发现 / 新增 / 更新 / 未变 / 失败）</th>
-                    <th>开始 / 完成时间</th>
-                    <th>明细</th>
+                    <th scope="col" className="row-index">
+                      序号
+                    </th>
+                    <th scope="col">采集源</th>
+                    <th scope="col">触发方式</th>
+                    <th scope="col">状态</th>
+                    <th scope="col">发现 / 新增 / 更新 / 未变 / 失败</th>
+                    <th scope="col">开始 / 完成时间</th>
+                    <th scope="col">操作</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {runsRes.data.items.map((run) => (
+                  {runsRes.data.items.map((run, index) => (
                     <tr key={run.id}>
-                      <td style={{ fontWeight: 500 }}>{run.source_name}</td>
+                      <td className="row-index">
+                        {String(
+                          (runsRes.data!.page - 1) * runsRes.data!.page_size + index + 1,
+                        ).padStart(2, '0')}
+                      </td>
+                      <td>
+                        <strong>{run.source_name}</strong>
+                      </td>
                       <td>{run.trigger === 'scheduled' ? '定时调度' : '手动触发'}</td>
                       <td>
                         <Tag tone={RUN_STATUS[run.status].tone}>{RUN_STATUS[run.status].label}</Tag>
                         {run.error_message && (
-                          <div
-                            style={{
-                              fontSize: '0.78rem',
-                              color: 'var(--color-danger, #c62828)',
-                              marginTop: '0.25rem',
-                            }}
-                          >
-                            {run.error_message}
-                          </div>
+                          <span className="crawler-cell-error">{run.error_message}</span>
                         )}
                       </td>
-                      <td style={{ fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
-                        {run.discovered_count} /{' '}
-                        <span style={{ fontWeight: 600, color: 'var(--color-success, #2e7d32)' }}>
-                          +{run.created_count}
-                        </span>{' '}
-                        /{' '}
-                        <span style={{ fontWeight: 600, color: 'var(--color-accent, #1565c0)' }}>
-                          ~{run.updated_count}
-                        </span>{' '}
-                        / {run.unchanged_count} /{' '}
-                        <span
-                          style={{
-                            color:
-                              run.failed_count > 0 ? 'var(--color-danger, #c62828)' : undefined,
-                          }}
-                        >
-                          {run.failed_count}
+                      <td>
+                        <span className="crawler-stats">
+                          <span>{run.discovered_count}</span>
+                          <span className="crawler-stat-sep">/</span>
+                          <span
+                            className={run.created_count > 0 ? 'crawler-stat-created' : undefined}
+                          >
+                            +{run.created_count}
+                          </span>
+                          <span className="crawler-stat-sep">/</span>
+                          <span
+                            className={run.updated_count > 0 ? 'crawler-stat-updated' : undefined}
+                          >
+                            ~{run.updated_count}
+                          </span>
+                          <span className="crawler-stat-sep">/</span>
+                          <span>{run.unchanged_count}</span>
+                          <span className="crawler-stat-sep">/</span>
+                          <span
+                            className={run.failed_count > 0 ? 'crawler-stat-failed' : undefined}
+                          >
+                            {run.failed_count}
+                          </span>
                         </span>
                       </td>
-                      <td style={{ fontSize: '0.82rem' }}>
+                      <td>
                         <div>{formatDateTime(run.started_at ?? run.created_at)}</div>
-                        <div style={{ opacity: 0.7 }}>
+                        <small>
                           {run.finished_at ? formatDateTime(run.finished_at) : '进行中…'}
-                        </div>
+                        </small>
                       </td>
                       <td>
-                        <button
-                          type="button"
-                          className="btn btn-sm"
-                          onClick={() => openRunDetail(run.id)}
-                        >
-                          <Eye size={13} aria-hidden="true" />
-                          查看明细
-                        </button>
+                        <div className="admin-row-actions">
+                          <button
+                            type="button"
+                            className="text-button"
+                            onClick={() => openRunDetail(run.id)}
+                          >
+                            查看明细
+                          </button>
+                        </div>
                       </td>
                     </tr>
                   ))}
@@ -765,64 +763,65 @@ export function AdminCrawlerPage() {
       {editorOpen && (
         <Dialog
           title={editingSource ? '编辑采集源' : '新建采集源'}
-          kicker="Crawl Source"
           wide
           busy={saving}
           onClose={() => setEditorOpen(false)}
         >
-          <form onSubmit={submitSource} style={{ display: 'grid', gap: '0.85rem' }}>
+          <form className="crawler-form" onSubmit={submitSource}>
             {!editingSource && (
-              <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+              <div className="crawler-presets" role="group" aria-label="快捷预置模板">
+                <span className="crawler-presets-label">
+                  <Sparkles size={12} aria-hidden="true" /> 预置模板
+                </span>
                 <button
                   type="button"
-                  className="btn btn-sm"
+                  className="lib-chip"
                   onClick={() => setForm(szsePresetForm())}
                 >
-                  <Sparkles size={13} aria-hidden="true" />
-                  填充深交所行政法规（SZSE 预置）
+                  深交所（SZSE）
                 </button>
                 <button
                   type="button"
-                  className="btn btn-sm"
+                  className="lib-chip"
                   onClick={() => setForm(nfraPresetForm())}
                 >
-                  <Sparkles size={13} aria-hidden="true" />
-                  填充金融监管总局规章库（NFRA 预置）
+                  金融监管总局（NFRA）
                 </button>
                 <button
                   type="button"
-                  className="btn btn-sm"
+                  className="lib-chip"
                   onClick={() => setForm(csrcPresetForm())}
                 >
-                  <Sparkles size={13} aria-hidden="true" />
-                  填充证监会政策规章（CSRC 预置）
+                  证监会（CSRC）
                 </button>
                 <button
                   type="button"
-                  className="btn btn-sm"
+                  className="lib-chip"
                   onClick={() => setForm(govCnPresetForm())}
                 >
-                  <Sparkles size={13} aria-hidden="true" />
-                  填充国务院政策库：经济/国资/财金（GOV.CN 预置）
+                  国务院政策库（GOV.CN）
                 </button>
               </div>
             )}
 
             {formError && <Notice kind="error">{formError}</Notice>}
 
-            <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr', gap: '0.75rem' }}>
-              <label style={{ display: 'grid', gap: '0.25rem' }}>
-                <span>采集源名称 *</span>
-                <input
-                  type="text"
-                  required
-                  value={form.name}
-                  onChange={(e) => setForm({ ...form, name: e.target.value })}
-                  placeholder="例如：深交所行政法规"
-                />
-              </label>
-              <label style={{ display: 'grid', gap: '0.25rem' }}>
-                <span>解析适配器</span>
+            <div className="crawler-grid-title">
+              <div className="form-field">
+                <label htmlFor="crawl-name">采集源名称 *</label>
+                <div className="input-wrap">
+                  <input
+                    id="crawl-name"
+                    type="text"
+                    required
+                    value={form.name}
+                    onChange={(e) => setForm({ ...form, name: e.target.value })}
+                    placeholder="例如：深交所行政法规"
+                  />
+                </div>
+              </div>
+              <div className="form-field">
+                <label htmlFor="source-adapter">解析适配器</label>
                 <Select
                   id="source-adapter"
                   value={form.adapter}
@@ -835,184 +834,209 @@ export function AdminCrawlerPage() {
                   ]}
                   onChange={(next) => setForm({ ...form, adapter: next as CrawlAdapter })}
                 />
-              </label>
+              </div>
             </div>
 
-            <label style={{ display: 'grid', gap: '0.25rem' }}>
-              <span>允许域名白名单（每行或逗号分隔，仅填主机名）*</span>
+            <div className="form-field">
+              <label htmlFor="crawl-hosts">允许域名白名单（每行或逗号分隔，仅填主机名）*</label>
               <textarea
+                id="crawl-hosts"
                 rows={2}
                 required
                 value={form.allowed_hosts}
                 onChange={(e) => setForm({ ...form, allowed_hosts: e.target.value })}
                 placeholder="investor.szse.cn"
               />
-            </label>
+            </div>
 
-            <label style={{ display: 'grid', gap: '0.25rem' }}>
-              <span>种子页面 URL（每行一个，须属于允许域名）*</span>
+            <div className="form-field">
+              <label htmlFor="crawl-seeds">种子页面 URL（每行一个，须属于允许域名）*</label>
               <textarea
+                id="crawl-seeds"
                 rows={2}
                 required
                 value={form.seeds}
                 onChange={(e) => setForm({ ...form, seeds: e.target.value })}
                 placeholder="https://investor.szse.cn/lawrules/rules/regu/index.html"
               />
-            </label>
-
-            <label style={{ display: 'grid', gap: '0.25rem' }}>
-              <span>目标链接正则（匹配需要跟进或下载的 PDF 链接）</span>
-              <input
-                type="text"
-                required
-                value={form.link_pattern}
-                onChange={(e) => setForm({ ...form, link_pattern: e.target.value })}
-              />
-            </label>
-
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
-              <label style={{ display: 'grid', gap: '0.25rem' }}>
-                <span>标题白名单正则（可选，留空不限）</span>
-                <input
-                  type="text"
-                  value={form.title_include_pattern}
-                  onChange={(e) => setForm({ ...form, title_include_pattern: e.target.value })}
-                  placeholder="例如：(?:条例|办法|规定|规则|细则)"
-                />
-              </label>
-              <label style={{ display: 'grid', gap: '0.25rem' }}>
-                <span>标题黑名单正则（可选，命中则排除）</span>
-                <input
-                  type="text"
-                  value={form.title_exclude_pattern}
-                  onChange={(e) => setForm({ ...form, title_exclude_pattern: e.target.value })}
-                  placeholder="例如：(?:通知|批复|复函|名单|抽样调查)"
-                />
-              </label>
             </div>
 
-            <div
-              style={{
-                display: 'grid',
-                gridTemplateColumns: 'repeat(4, minmax(0, 1fr))',
-                gap: '0.65rem',
-              }}
-            >
-              <label style={{ display: 'grid', gap: '0.25rem' }}>
-                <span>最大深度</span>
+            <div className="form-field">
+              <label htmlFor="crawl-link-pattern">目标链接正则（匹配需要跟进或下载的链接）</label>
+              <div className="input-wrap">
                 <input
-                  type="number"
-                  min={0}
-                  max={5}
-                  value={form.max_depth}
-                  onChange={(e) => setForm({ ...form, max_depth: Number(e.target.value) })}
+                  id="crawl-link-pattern"
+                  type="text"
+                  required
+                  value={form.link_pattern}
+                  onChange={(e) => setForm({ ...form, link_pattern: e.target.value })}
                 />
-              </label>
-              <label style={{ display: 'grid', gap: '0.25rem' }}>
-                <span>单次任务上限</span>
-                <input
-                  type="number"
-                  min={1}
-                  max={2000}
-                  value={form.max_tasks}
-                  onChange={(e) => setForm({ ...form, max_tasks: Number(e.target.value) })}
-                />
-              </label>
-              <label style={{ display: 'grid', gap: '0.25rem' }}>
-                <span>请求间隔 (秒)</span>
-                <input
-                  type="number"
-                  min={0}
-                  max={60}
-                  step={0.5}
-                  value={form.interval_seconds}
-                  onChange={(e) => setForm({ ...form, interval_seconds: Number(e.target.value) })}
-                />
-              </label>
-              <label style={{ display: 'grid', gap: '0.25rem' }}>
-                <span>超时 (秒)</span>
-                <input
-                  type="number"
-                  min={3}
-                  max={120}
-                  value={form.timeout_seconds}
-                  onChange={(e) => setForm({ ...form, timeout_seconds: Number(e.target.value) })}
-                />
-              </label>
+              </div>
             </div>
 
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
-              <label style={{ display: 'grid', gap: '0.25rem' }}>
-                <span>定时增量同步周期</span>
+            <div className="crawler-grid-2">
+              <div className="form-field">
+                <label htmlFor="crawl-title-include">标题白名单正则（可选）</label>
+                <div className="input-wrap">
+                  <input
+                    id="crawl-title-include"
+                    type="text"
+                    value={form.title_include_pattern}
+                    onChange={(e) => setForm({ ...form, title_include_pattern: e.target.value })}
+                    placeholder="例如：(?:条例|办法|规定|规则|细则)"
+                  />
+                </div>
+              </div>
+              <div className="form-field">
+                <label htmlFor="crawl-title-exclude">标题黑名单正则（可选）</label>
+                <div className="input-wrap">
+                  <input
+                    id="crawl-title-exclude"
+                    type="text"
+                    value={form.title_exclude_pattern}
+                    onChange={(e) => setForm({ ...form, title_exclude_pattern: e.target.value })}
+                    placeholder="例如：(?:通知|批复|复函|名单|抽样调查)"
+                  />
+                </div>
+              </div>
+            </div>
+
+            <div className="crawler-grid-4">
+              <div className="form-field">
+                <label htmlFor="crawl-depth">最大深度</label>
+                <div className="input-wrap">
+                  <input
+                    id="crawl-depth"
+                    type="number"
+                    min={0}
+                    max={5}
+                    value={form.max_depth}
+                    onChange={(e) => setForm({ ...form, max_depth: Number(e.target.value) })}
+                  />
+                </div>
+              </div>
+              <div className="form-field">
+                <label htmlFor="crawl-max-tasks">单次任务上限</label>
+                <div className="input-wrap">
+                  <input
+                    id="crawl-max-tasks"
+                    type="number"
+                    min={1}
+                    max={2000}
+                    value={form.max_tasks}
+                    onChange={(e) => setForm({ ...form, max_tasks: Number(e.target.value) })}
+                  />
+                </div>
+              </div>
+              <div className="form-field">
+                <label htmlFor="crawl-interval">请求间隔 (秒)</label>
+                <div className="input-wrap">
+                  <input
+                    id="crawl-interval"
+                    type="number"
+                    min={0}
+                    max={60}
+                    step={0.5}
+                    value={form.interval_seconds}
+                    onChange={(e) => setForm({ ...form, interval_seconds: Number(e.target.value) })}
+                  />
+                </div>
+              </div>
+              <div className="form-field">
+                <label htmlFor="crawl-timeout">超时 (秒)</label>
+                <div className="input-wrap">
+                  <input
+                    id="crawl-timeout"
+                    type="number"
+                    min={3}
+                    max={120}
+                    value={form.timeout_seconds}
+                    onChange={(e) => setForm({ ...form, timeout_seconds: Number(e.target.value) })}
+                  />
+                </div>
+              </div>
+            </div>
+
+            <div className="crawler-grid-2">
+              <div className="form-field">
+                <label htmlFor="source-schedule">定时增量同步周期</label>
                 <Select
                   id="source-schedule"
                   value={form.schedule_preset}
                   options={SCHEDULE_PRESETS}
                   onChange={(next) => setForm({ ...form, schedule_preset: next })}
                 />
-              </label>
+              </div>
               {form.schedule_preset === 'custom' && (
-                <label style={{ display: 'grid', gap: '0.25rem' }}>
-                  <span>自定义分钟数（≥ 15）</span>
-                  <input
-                    type="number"
-                    min={15}
-                    max={43200}
-                    value={form.custom_minutes}
-                    onChange={(e) => setForm({ ...form, custom_minutes: e.target.value })}
-                  />
-                </label>
+                <div className="form-field">
+                  <label htmlFor="crawl-custom-minutes">自定义分钟数（≥ 15）</label>
+                  <div className="input-wrap">
+                    <input
+                      id="crawl-custom-minutes"
+                      type="number"
+                      min={15}
+                      max={43200}
+                      value={form.custom_minutes}
+                      onChange={(e) => setForm({ ...form, custom_minutes: e.target.value })}
+                    />
+                  </div>
+                </div>
               )}
             </div>
 
-            <div
-              style={{
-                display: 'grid',
-                gridTemplateColumns: 'repeat(3, minmax(0, 1fr))',
-                gap: '0.65rem',
-              }}
-            >
-              <label style={{ display: 'grid', gap: '0.25rem' }}>
-                <span>默认发布机构</span>
-                <input
-                  type="text"
-                  value={form.default_issuer}
-                  onChange={(e) => setForm({ ...form, default_issuer: e.target.value })}
-                  placeholder="例如：深圳证券交易所"
-                />
-              </label>
-              <label style={{ display: 'grid', gap: '0.25rem' }}>
-                <span>默认制度分类</span>
-                <input
-                  type="text"
-                  value={form.default_category}
-                  onChange={(e) => setForm({ ...form, default_category: e.target.value })}
-                  placeholder="例如：证券法规"
-                />
-              </label>
-              <label style={{ display: 'grid', gap: '0.25rem' }}>
-                <span>默认标签（逗号分隔）</span>
-                <input
-                  type="text"
-                  value={form.default_tags}
-                  onChange={(e) => setForm({ ...form, default_tags: e.target.value })}
-                  placeholder="深交所, 行政法规"
-                />
-              </label>
+            <div className="crawler-grid-3">
+              <div className="form-field">
+                <label htmlFor="crawl-issuer">默认发布机构</label>
+                <div className="input-wrap">
+                  <input
+                    id="crawl-issuer"
+                    type="text"
+                    value={form.default_issuer}
+                    onChange={(e) => setForm({ ...form, default_issuer: e.target.value })}
+                    placeholder="例如：深圳证券交易所"
+                  />
+                </div>
+              </div>
+              <div className="form-field">
+                <label htmlFor="crawl-category">默认制度分类</label>
+                <div className="input-wrap">
+                  <input
+                    id="crawl-category"
+                    type="text"
+                    value={form.default_category}
+                    onChange={(e) => setForm({ ...form, default_category: e.target.value })}
+                    placeholder="例如：证券法规"
+                  />
+                </div>
+              </div>
+              <div className="form-field">
+                <label htmlFor="crawl-tags">默认标签（逗号分隔）</label>
+                <div className="input-wrap">
+                  <input
+                    id="crawl-tags"
+                    type="text"
+                    value={form.default_tags}
+                    onChange={(e) => setForm({ ...form, default_tags: e.target.value })}
+                    placeholder="深交所, 行政法规"
+                  />
+                </div>
+              </div>
             </div>
 
-            <div style={{ display: 'flex', gap: '1.25rem', alignItems: 'center' }}>
-              <label style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+            <div className="crawler-checks">
+              <label className="lib-toggle">
                 <input
                   type="checkbox"
+                  className="ui-checkbox"
                   checked={form.respect_robots}
                   onChange={(e) => setForm({ ...form, respect_robots: e.target.checked })}
                 />
                 <span>遵守 robots.txt</span>
               </label>
-              <label style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+              <label className="lib-toggle">
                 <input
                   type="checkbox"
+                  className="ui-checkbox"
                   checked={form.enabled}
                   onChange={(e) => setForm({ ...form, enabled: e.target.checked })}
                 />
@@ -1020,7 +1044,7 @@ export function AdminCrawlerPage() {
               </label>
             </div>
 
-            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem' }}>
+            <div className="profile-actions">
               <button
                 type="button"
                 className="btn"
@@ -1038,41 +1062,22 @@ export function AdminCrawlerPage() {
       )}
 
       {deletingSource && (
-        <Dialog
-          title="删除采集源"
-          kicker="Confirm Delete"
+        <ConfirmDialog
+          danger
+          title="确认删除采集源？"
+          target={deletingSource.name}
+          impact="该操作会移除采集源及其历史同步日志，但保留所有已入库的金融制度与版本。"
+          confirmLabel={deleting ? '删除中…' : '确认删除'}
           busy={deleting}
+          error={null}
+          onConfirm={() => void confirmDelete()}
           onClose={() => setDeletingSource(null)}
-        >
-          <p>
-            确认删除采集源「{deletingSource.name}」吗？该操作会移除采集源及其历史同步日志，但
-            <strong>保留所有已入库的金融制度与版本</strong>。
-          </p>
-          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem' }}>
-            <button
-              type="button"
-              className="btn"
-              disabled={deleting}
-              onClick={() => setDeletingSource(null)}
-            >
-              取消
-            </button>
-            <button
-              type="button"
-              className="btn btn-primary"
-              disabled={deleting}
-              onClick={confirmDelete}
-            >
-              {deleting ? '删除中…' : '确认删除'}
-            </button>
-          </div>
-        </Dialog>
+        />
       )}
 
       {selectedRunId && (
         <Dialog
           title={runDetail ? `同步明细 · ${runDetail.source_name}` : '同步明细'}
-          kicker="Crawl Run Detail"
           wide
           busy={false}
           onClose={() => {
@@ -1085,29 +1090,27 @@ export function AdminCrawlerPage() {
           ) : detailError ? (
             <LoadFailure error={detailError} onRetry={() => openRunDetail(selectedRunId)} />
           ) : runDetail ? (
-            <div style={{ display: 'grid', gap: '0.75rem' }}>
-              <div
-                style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', alignItems: 'center' }}
-              >
+            <div className="crawler-detail-body">
+              <div className="crawler-detail-bar">
                 <Tag tone={RUN_STATUS[runDetail.status].tone}>
                   {RUN_STATUS[runDetail.status].label}
                 </Tag>
-                <span style={{ fontSize: '0.85rem' }}>
+                <span>
                   发现 {runDetail.discovered_count} · 新增 {runDetail.created_count} · 更新{' '}
                   {runDetail.updated_count} · 未变 {runDetail.unchanged_count} · 失败{' '}
                   {runDetail.failed_count}
                 </span>
               </div>
               {runDetail.items.length === 0 ? (
-                <p style={{ opacity: 0.75 }}>本次同步未产生可展示的明细条目。</p>
+                <div className="admin-state">本次同步未产生可展示的明细条目。</div>
               ) : (
-                <div className="admin-table-wrap" style={{ maxHeight: '55vh', overflowY: 'auto' }}>
+                <div className="crawler-detail-table">
                   <table className="admin-table">
                     <thead>
                       <tr>
-                        <th>结果</th>
-                        <th>制度标题 / 下载地址</th>
-                        <th>快捷跳转</th>
+                        <th scope="col">结果</th>
+                        <th scope="col">制度标题 / 下载地址</th>
+                        <th scope="col">快捷跳转</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -1119,39 +1122,26 @@ export function AdminCrawlerPage() {
                             </Tag>
                           </td>
                           <td>
-                            <div style={{ fontWeight: 500 }}>{item.title || '未提取标题'}</div>
+                            <strong>{item.title || '未提取标题'}</strong>
                             <a
                               href={item.download_url}
                               target="_blank"
                               rel="noreferrer"
-                              style={{
-                                fontSize: '0.78rem',
-                                wordBreak: 'break-all',
-                                display: 'inline-flex',
-                                alignItems: 'center',
-                                gap: '0.2rem',
-                              }}
+                              className="crawler-detail-url"
                             >
                               {item.download_url}
                               <ExternalLink size={11} aria-hidden="true" />
                             </a>
                             {item.last_error && (
-                              <div
-                                style={{
-                                  fontSize: '0.78rem',
-                                  color: 'var(--color-danger, #c62828)',
-                                }}
-                              >
-                                {item.last_error}
-                              </div>
+                              <span className="crawler-cell-error">{item.last_error}</span>
                             )}
                           </td>
                           <td>
-                            <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap' }}>
+                            <div className="admin-row-actions">
                               {item.document_id && (
                                 <Link
                                   to={`/admin/documents/${item.document_id}/versions`}
-                                  className="btn btn-sm"
+                                  className="text-button"
                                 >
                                   审核/版本
                                 </Link>
@@ -1159,7 +1149,7 @@ export function AdminCrawlerPage() {
                               {item.latest_job_id && (
                                 <Link
                                   to={`/admin/imports/${item.latest_job_id}`}
-                                  className="btn btn-sm"
+                                  className="text-button"
                                 >
                                   解析进度
                                 </Link>

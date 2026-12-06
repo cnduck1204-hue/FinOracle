@@ -141,7 +141,6 @@ export function AdminUsersPage() {
     <>
       <header className="page-heading">
         <div className="page-heading-text">
-          <span className="page-kicker">User Administration</span>
           <h1>用户管理</h1>
           <p>查询账号资料，管理普通用户的启用与禁用状态。</p>
         </div>
@@ -207,7 +206,7 @@ export function AdminUsersPage() {
             />
           </div>
           <div className="admin-filter-actions">
-            <button className="btn btn-primary" type="submit">
+            <button className="btn btn-ink" type="submit">
               查询
             </button>
             <button
@@ -439,20 +438,20 @@ export function AdminUsersPage() {
           <div className="profile-actions">
             <button
               type="button"
+              className="btn"
+              disabled={updating}
+              onClick={() => closeConfirmation()}
+            >
+              取消
+            </button>
+            <button
+              type="button"
               className={`btn ${nextStatus === 'disabled' ? 'btn-danger' : 'btn-primary'}`}
               disabled={updating}
               onClick={() => void updateStatus()}
             >
               {updating && <LoaderCircle size={14} className="spinner" />}
               {updating ? '正在更新…' : `确认${action}`}
-            </button>
-            <button
-              type="button"
-              className="btn"
-              disabled={updating}
-              onClick={() => closeConfirmation()}
-            >
-              取消
             </button>
           </div>
         </dialog>

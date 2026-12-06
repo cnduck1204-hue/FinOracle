@@ -90,7 +90,6 @@ export function AdminImportsPage() {
     <>
       <header className="page-heading">
         <div className="page-heading-text">
-          <span className="page-kicker">Import Pipeline</span>
           <h1>导入任务</h1>
           <p>同一页内按文档版本汇总处理阶段，可查看校验或重试失败的任务。</p>
         </div>
@@ -132,7 +131,7 @@ export function AdminImportsPage() {
             />
           </div>
           <div className="admin-filter-actions">
-            <button className="btn btn-primary" type="submit">
+            <button className="btn btn-ink" type="submit">
               查询
             </button>
             <button

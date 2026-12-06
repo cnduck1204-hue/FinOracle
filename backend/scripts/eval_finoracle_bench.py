@@ -727,6 +727,7 @@ async def run_e2e_eval(
             "total_p95": round(percentile(totals, 0.95), 1),
         },
         "by_category": by_cat,
+        "failure_attribution": _build_failure_attribution(results),
         "details": results,
     }
     print(
@@ -741,6 +742,45 @@ async def run_e2e_eval(
             json.dumps(summary, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
         )
     return summary
+
+
+def attribute_failure(row: dict[str, Any]) -> str | None:
+    """对未通过严格自动口径的 E2E 题目做阶段归因。"""
+    if row.get("accurate"):
+        return None
+    if row.get("protocol_failed"):
+        return "protocol_error"
+    if row.get("should_refuse"):
+        if row.get("contradictory_refusal_phrase"):
+            return "over_extrapolation"
+        if row.get("refusal_with_citations") and row.get("textual_refusal"):
+            return "refusal_with_citations"
+        return "refusal_miss"
+    if row.get("status") == "partial":
+        return "delivery_drop"
+    if not row.get("has_citations") or not row.get("citation_doc_match"):
+        return "retrieval_miss"
+    return "generation_error"
+
+
+def _build_failure_attribution(results: list[dict[str, Any]]) -> dict[str, Any]:
+    counts: dict[str, int] = defaultdict(int)
+    cases: list[dict[str, Any]] = []
+    for row in results:
+        stage = attribute_failure(row)
+        if stage is None:
+            continue
+        counts[stage] += 1
+        cases.append(
+            {
+                "id": row["id"],
+                "category": row["category"],
+                "stage": stage,
+                "status": row.get("status"),
+                "legacy_accurate": row.get("legacy_accurate"),
+            }
+        )
+    return {"total_failed": len(cases), "by_stage": dict(counts), "cases": cases}
 
 
 def main() -> int:

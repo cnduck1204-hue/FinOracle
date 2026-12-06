@@ -1,7 +1,15 @@
-import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
+import {
+  useEffect,
+  useRef,
+  useState,
+  type FormEvent,
+  type KeyboardEvent,
+  type ReactNode,
+} from 'react'
 import { ExternalLink, FileSearch, LoaderCircle, Search, Star, X } from 'lucide-react'
-import { useSearchParams } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import { useAuth } from '../auth/AuthProvider'
+import { CopyButton } from '../components/CopyButton'
 import { ValidityTag } from '../components/IngestionUi'
 import { Notice } from '../components/Notice'
 import { SaveFavoriteDialog, type SaveFavoriteTarget } from '../components/SaveFavoriteDialog'
@@ -13,6 +21,50 @@ import { useResource } from '../lib/useResource'
 import type { FavoriteSourceMatch, SearchHit, SearchOutcome } from '../lib/types'
 
 const MAX_QUERY = 1000
+
+const SAMPLE_QUERIES = [
+  '上市公司信息披露',
+  '商业银行资本充足率',
+  '反洗钱客户尽职调查',
+  '保险销售行为可回溯管理',
+  '操作风险管理三道防线',
+]
+
+function highlightTerms(text: string, query: string): ReactNode {
+  const trimmed = query.trim()
+  if (!trimmed) return text
+  const collected = new Set<string>()
+  const chunks = trimmed
+    .split(/[\s，。、；：？！,.;:?!（）()《》“”"']+/)
+    .map((part) => part.trim())
+    .filter(Boolean)
+  for (const chunk of chunks) {
+    if (chunk.length >= 2) collected.add(chunk)
+    if (typeof Intl !== 'undefined' && 'Segmenter' in Intl) {
+      const segmenter = new Intl.Segmenter('zh-CN', { granularity: 'word' })
+      for (const { segment, isWordLike } of segmenter.segment(chunk)) {
+        if (isWordLike && segment.length >= 2) collected.add(segment)
+      }
+    }
+  }
+  if (!collected.size) collected.add(trimmed)
+  const terms = Array.from(collected)
+    .sort((a, b) => b.length - a.length)
+    .slice(0, 12)
+  const escaped = terms.map((term) => term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
+  const pattern = new RegExp(`(${escaped.join('|')})`, 'gi')
+  const parts = text.split(pattern)
+  if (parts.length <= 1) return text
+  return parts.map((segment, idx) =>
+    idx % 2 === 1 ? (
+      <mark key={idx} className="search-mark">
+        {segment}
+      </mark>
+    ) : (
+      segment
+    ),
+  )
+}
 
 function PageImage({ hit }: { hit: SearchHit }) {
   const { client } = useAuth()
@@ -54,6 +106,7 @@ function PageImage({ hit }: { hit: SearchHit }) {
 function Result({
   hit,
   index,
+  query,
   saved,
   busy,
   unique,
@@ -62,6 +115,7 @@ function Result({
 }: {
   hit: SearchHit
   index: number
+  query: string
   saved: FavoriteSourceMatch | undefined
   busy: boolean
   unique?: boolean
@@ -79,18 +133,28 @@ function Result({
     hit.rerank_rank != null && `精排第 ${hit.rerank_rank}`,
   ].filter(Boolean)
   const sourceKey = `chunk:${hit.chunk_id}`
+  const pathText = hit.has_image ? '页面图片' : articlePath(hit)
   return (
     <li className={`search-result${unique ? ' search-result-unique' : ''}`}>
       <div className="search-result-head">
         <span className="search-rank">{String(index + 1).padStart(2, '0')}</span>
         <div className="search-result-title">
-          <h3>{document.title}</h3>
-          <p>{hit.has_image ? '页面图片' : articlePath(hit)}</p>
+          <h3>
+            <Link to={`/library?q=${encodeURIComponent(document.title)}`}>{document.title}</Link>
+          </h3>
+          <p>{pathText}</p>
         </div>
         <div className="search-result-right">
           {isGraphExpanded && <span className="search-graph-badge">图谱补入</span>}
           {unique && !isGraphExpanded && <span className="search-graph-badge">本方案独有</span>}
           <ValidityTag status={version.validity_status} />
+          {!hit.has_image && (
+            <CopyButton
+              text={`《${document.title}》${pathText}\n${hit.content}`}
+              label="复制"
+              ariaLabel={`复制 ${document.title} ${pathText}`}
+            />
+          )}
           <button
             type="button"
             className={`fav-action-btn${saved ? ' saved' : ''}`}
@@ -103,7 +167,11 @@ function Result({
           </button>
         </div>
       </div>
-      {hit.has_image ? <PageImage hit={hit} /> : <p className="search-content">{hit.content}</p>}
+      {hit.has_image ? (
+        <PageImage hit={hit} />
+      ) : (
+        <p className="search-content">{highlightTerms(hit.content, query)}</p>
+      )}
       <dl className="search-citation">
         <div>
           <dt>版本</dt>
@@ -159,6 +227,7 @@ export function SearchPage() {
   const scopedDocId = searchParams.get('document_id')
   const scopedDocTitle = searchParams.get('title')
   const [query, setQuery] = useState('')
+  const [submittedQuery, setSubmittedQuery] = useState('')
   const [topK, setTopK] = useState(8)
   const [includeRepealed, setIncludeRepealed] = useState(false)
   const [includeNotYetEffective, setIncludeNotYetEffective] = useState(true)
@@ -226,10 +295,11 @@ export function SearchPage() {
     }
   }
 
-  async function run() {
-    const text = query.trim()
+  async function run(overrideText?: string) {
+    const text = (overrideText ?? query).trim()
     if (!text) return
     const request = ++latest.current
+    setSubmittedQuery(text)
     setSearching(true)
     setError(null)
     const basePayload = {
@@ -297,7 +367,6 @@ export function SearchPage() {
     <>
       <header className="page-heading">
         <div className="page-heading-text">
-          <span className="page-kicker">Full-Text Search</span>
           <h1>全文检索</h1>
           <p>在已发布的制度中精确定位条文，默认过滤已废止制度并优先返回现行有效条文。</p>
         </div>
@@ -332,7 +401,7 @@ export function SearchPage() {
         <div className="composer-bottom">
           <div className="composer-scope">
             {options.length > 1 && selected && (
-              <>
+              <div className="composer-scope-group">
                 <label htmlFor="search-pipeline">{compareMode ? '方案 A' : '检索方案'}</label>
                 <Select
                   id="search-pipeline"
@@ -363,46 +432,55 @@ export function SearchPage() {
                     />
                   </>
                 )}
-              </>
+                {availableOptions.length > 1 && (
+                  <label className="lib-toggle">
+                    <input
+                      type="checkbox"
+                      className="ui-checkbox"
+                      checked={compareMode}
+                      onChange={(event) => setCompareMode(event.target.checked)}
+                    />
+                    <span>横向对比</span>
+                  </label>
+                )}
+              </div>
             )}
-            {availableOptions.length > 1 && (
-              <label className="lib-toggle search-repealed-toggle">
+            {options.length > 1 && <span className="composer-scope-divider" aria-hidden="true" />}
+            <div className="composer-scope-group">
+              <label htmlFor="search-top-k">返回条数</label>
+              <Select
+                id="search-top-k"
+                size="sm"
+                inline
+                value={String(topK)}
+                options={[5, 8, 12, 20].map((value) => ({
+                  value: String(value),
+                  label: `${value} 条`,
+                }))}
+                onChange={(next) => setTopK(Number(next))}
+              />
+            </div>
+            <span className="composer-scope-divider" aria-hidden="true" />
+            <div className="composer-scope-group">
+              <label className="lib-toggle">
                 <input
                   type="checkbox"
-                  checked={compareMode}
-                  onChange={(event) => setCompareMode(event.target.checked)}
+                  className="ui-checkbox"
+                  checked={includeRepealed}
+                  onChange={(event) => setIncludeRepealed(event.target.checked)}
                 />
-                <span>横向对比</span>
+                <span>包含已废止</span>
               </label>
-            )}
-            <label htmlFor="search-top-k">返回条数</label>
-            <Select
-              id="search-top-k"
-              size="sm"
-              inline
-              value={String(topK)}
-              options={[5, 8, 12, 20].map((value) => ({
-                value: String(value),
-                label: `${value} 条`,
-              }))}
-              onChange={(next) => setTopK(Number(next))}
-            />
-            <label className="lib-toggle search-repealed-toggle">
-              <input
-                type="checkbox"
-                checked={includeRepealed}
-                onChange={(event) => setIncludeRepealed(event.target.checked)}
-              />
-              <span>包含已废止</span>
-            </label>
-            <label className="lib-toggle search-repealed-toggle">
-              <input
-                type="checkbox"
-                checked={includeNotYetEffective}
-                onChange={(event) => setIncludeNotYetEffective(event.target.checked)}
-              />
-              <span>包含尚未生效</span>
-            </label>
+              <label className="lib-toggle">
+                <input
+                  type="checkbox"
+                  className="ui-checkbox"
+                  checked={includeNotYetEffective}
+                  onChange={(event) => setIncludeNotYetEffective(event.target.checked)}
+                />
+                <span>包含尚未生效</span>
+              </label>
+            </div>
           </div>
           <button className="btn btn-primary" type="submit" disabled={searching || !query.trim()}>
             {searching ? (
@@ -414,6 +492,30 @@ export function SearchPage() {
           </button>
         </div>
       </form>
+
+      {!outcome && !compareOutcome && !searching && !error && (
+        <section className="search-examples" aria-label="检索示例">
+          <div className="search-examples-head">
+            <span>常用检索示例</span>
+            <small>按 Enter 检索 · Shift+Enter 换行</small>
+          </div>
+          <div className="search-example-chips">
+            {SAMPLE_QUERIES.map((sample) => (
+              <button
+                key={sample}
+                type="button"
+                className="lib-chip"
+                onClick={() => {
+                  setQuery(sample)
+                  void run(sample)
+                }}
+              >
+                {sample}
+              </button>
+            ))}
+          </div>
+        </section>
+      )}
 
       {Boolean(error) && (
         <Notice kind="error" error={error}>
@@ -466,6 +568,7 @@ export function SearchPage() {
                             key={`${side}-${hit.chunk_id}`}
                             hit={hit}
                             index={index}
+                            query={submittedQuery}
                             saved={savedMap[sourceKey]}
                             busy={favBusyKey === sourceKey}
                             unique={!otherIds.has(hit.chunk_id)}
@@ -511,6 +614,7 @@ export function SearchPage() {
                     key={hit.chunk_id}
                     hit={hit}
                     index={index}
+                    query={submittedQuery}
                     saved={savedMap[sourceKey]}
                     busy={favBusyKey === sourceKey}
                     onFavorite={(targetHit) =>

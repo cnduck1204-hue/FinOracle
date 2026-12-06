@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react'
+import { useEffect, useState, type FormEvent } from 'react'
 import { LoaderCircle, Network, Plus, RotateCw, Search } from 'lucide-react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { useAuth } from '../auth/AuthProvider'
@@ -156,7 +156,7 @@ function LinkTargetDialog({
   }
 
   return (
-    <Dialog title="连接到库内制度" kicker="Knowledge Graph" busy={busy} onClose={onClose}>
+    <Dialog title="连接到库内制度" busy={busy} onClose={onClose}>
       <p className="chat-source-meta">
         条文里写的是“{relation.target_title}”。选择它实际指向的库内制度，系统会记为人工确认。
       </p>
@@ -216,7 +216,7 @@ function AddRelationDialog({
   }
 
   return (
-    <Dialog title="手工添加关系" kicker="Knowledge Graph" busy={busy} onClose={onClose} wide>
+    <Dialog title="手工添加关系" busy={busy} onClose={onClose} wide>
       <p className="chat-source-meta">
         用于补充系统没有识别到的关系。来源制度须有已发布的版本，方向是“来源 → 对方”。
       </p>
@@ -312,63 +312,68 @@ function RelationRow({
         )}
       </div>
       <div className="kg-review-actions">
-        {relation.review_status !== 'confirmed' && (
-          <button
-            type="button"
-            className="btn btn-sm btn-primary"
-            disabled={busy}
-            onClick={() => onReview({ review_status: 'confirmed' }, '已确认。')}
-          >
-            确认
-          </button>
-        )}
-        {relation.review_status !== 'rejected' && (
-          <button
-            type="button"
-            className="btn btn-sm"
-            disabled={busy}
-            onClick={() =>
-              onReview({ review_status: 'rejected' }, '已驳回，用户不再看到这条关系。')
+        <div className="kg-review-actions-row">
+          {relation.review_status !== 'confirmed' && (
+            <button
+              type="button"
+              className="btn btn-sm btn-ink"
+              disabled={busy}
+              onClick={() => onReview({ review_status: 'confirmed' }, '已确认。')}
+            >
+              确认
+            </button>
+          )}
+          {relation.review_status !== 'rejected' && (
+            <button
+              type="button"
+              className="btn btn-sm"
+              disabled={busy}
+              onClick={() =>
+                onReview({ review_status: 'rejected' }, '已驳回，用户不再看到这条关系。')
+              }
+            >
+              驳回
+            </button>
+          )}
+          <Select
+            id={`kg-type-${relation.id}`}
+            size="sm"
+            value={relation.relation_type}
+            options={RELATION_TYPES.map((value) => ({ value, label: RELATION_LABELS[value] }))}
+            onChange={(value) =>
+              value !== relation.relation_type &&
+              onReview(
+                { relation_type: value as RelationType },
+                `关系类型已改为“${RELATION_LABELS[value as RelationType]}”。`,
+              )
             }
-          >
-            驳回
+          />
+        </div>
+        <div className="kg-review-actions-row">
+          {relation.review_status !== 'auto' && (
+            <button
+              type="button"
+              className="text-button"
+              disabled={busy}
+              onClick={() => onReview({ review_status: 'auto' }, '已恢复为待复核。')}
+            >
+              恢复待复核
+            </button>
+          )}
+          <button type="button" className="text-button" disabled={busy} onClick={onLink}>
+            连接制度…
           </button>
-        )}
-        {relation.review_status !== 'auto' && (
-          <button
-            type="button"
-            className="text-button"
-            disabled={busy}
-            onClick={() => onReview({ review_status: 'auto' }, '已恢复为待复核。')}
-          >
-            恢复待复核
-          </button>
-        )}
-        <Select
-          id={`kg-type-${relation.id}`}
-          value={relation.relation_type}
-          options={RELATION_TYPES.map((value) => ({ value, label: RELATION_LABELS[value] }))}
-          onChange={(value) =>
-            value !== relation.relation_type &&
-            onReview(
-              { relation_type: value as RelationType },
-              `关系类型已改为“${RELATION_LABELS[value as RelationType]}”。`,
-            )
-          }
-        />
-        <button type="button" className="text-button" disabled={busy} onClick={onLink}>
-          连接制度…
-        </button>
-        {relation.method === 'manual' && (
-          <button
-            type="button"
-            className="text-button danger-link"
-            disabled={busy}
-            onClick={onDelete}
-          >
-            删除
-          </button>
-        )}
+          {relation.method === 'manual' && (
+            <button
+              type="button"
+              className="text-button danger-link"
+              disabled={busy}
+              onClick={onDelete}
+            >
+              删除
+            </button>
+          )}
+        </div>
       </div>
     </li>
   )
@@ -435,6 +440,9 @@ export function AdminGraphPage() {
   const type = (params.get('type') ?? '') as RelationType | ''
   const page = Math.max(1, Number(params.get('page')) || 1)
   const [text, setText] = useState(q)
+  useEffect(() => {
+    setText(q)
+  }, [q])
   const [notice, setNotice] = useState('')
   const [actionError, setActionError] = useState<unknown>(null)
   const [busyId, setBusyId] = useState<number | null>(null)
@@ -531,7 +539,6 @@ export function AdminGraphPage() {
     <>
       <header className="page-heading">
         <div className="page-heading-text">
-          <span className="page-kicker">Knowledge Graph</span>
           <h1>关系复核</h1>
           <p>
             系统从条文中识别制度之间的引用、依据、修订与废止。确认、驳回和修正的结论会保留，
@@ -544,71 +551,76 @@ export function AdminGraphPage() {
         </button>
       </header>
 
-      <div className="lib-facet-row" role="group" aria-label="按复核情况筛选">
-        {chips.map((chip) => (
-          <button
-            key={chip.key || 'all'}
-            type="button"
-            className={`lib-chip${quick === chip.key ? ' active' : ''}`}
-            onClick={() => setFilter({ quick: chip.key || null })}
-          >
-            {chip.label}
-            {chip.count !== undefined && <small>{chip.count}</small>}
-          </button>
-        ))}
-      </div>
+      <section className="lib-filters-card" aria-label="关系筛选面板">
+        <form
+          aria-label="关系筛选"
+          onSubmit={(event) => {
+            event.preventDefault()
+            setFilter({ q: text.trim() || null })
+          }}
+        >
+          <fieldset className="admin-filters graph-filters">
+            <div>
+              <label htmlFor="kg-q">制度名称</label>
+              <div className="input-wrap">
+                <Search size={15} aria-hidden="true" />
+                <input
+                  id="kg-q"
+                  type="search"
+                  value={text}
+                  maxLength={255}
+                  placeholder="搜索来源制度或对方名称…"
+                  onChange={(event) => setText(event.target.value)}
+                />
+              </div>
+            </div>
+            <div>
+              <label htmlFor="kg-type">关系类型</label>
+              <Select
+                id="kg-type"
+                value={type}
+                options={[
+                  { value: '', label: '全部类型' },
+                  ...RELATION_TYPES.map((value) => ({ value, label: RELATION_LABELS[value] })),
+                ]}
+                onChange={(value) => setFilter({ type: value || null })}
+              />
+            </div>
+            <div className="admin-filter-actions">
+              <button className="btn btn-ink" type="submit">
+                查询
+              </button>
+              <button
+                type="button"
+                className="text-button text-button-muted"
+                onClick={() => {
+                  setText('')
+                  setParams({})
+                }}
+              >
+                重置
+              </button>
+            </div>
+          </fieldset>
+        </form>
+
+        <div className="lib-facet-row" role="group" aria-label="按复核情况筛选">
+          <span className="lib-facet-label">状态</span>
+          {chips.map((chip) => (
+            <button
+              key={chip.key || 'all'}
+              type="button"
+              className={`lib-chip${quick === chip.key ? ' active' : ''}`}
+              onClick={() => setFilter({ quick: chip.key || null })}
+            >
+              {chip.label}
+              {chip.count !== undefined && <small>{chip.count}</small>}
+            </button>
+          ))}
+        </div>
+      </section>
 
       <DuplicateGroups count={counts?.duplicate_groups ?? 0} />
-
-      <form
-        className="admin-filter-form"
-        aria-label="关系筛选"
-        onSubmit={(event) => {
-          event.preventDefault()
-          setFilter({ q: text.trim() || null })
-        }}
-      >
-        <fieldset className="admin-filters">
-          <div>
-            <label htmlFor="kg-q">制度名称</label>
-            <input
-              id="kg-q"
-              type="search"
-              value={text}
-              maxLength={255}
-              placeholder="来源制度或对方名称"
-              onChange={(event) => setText(event.target.value)}
-            />
-          </div>
-          <div>
-            <label htmlFor="kg-type">关系类型</label>
-            <Select
-              id="kg-type"
-              value={type}
-              options={[
-                { value: '', label: '全部类型' },
-                ...RELATION_TYPES.map((value) => ({ value, label: RELATION_LABELS[value] })),
-              ]}
-              onChange={(value) => setFilter({ type: value || null })}
-            />
-          </div>
-          <div className="admin-filter-actions">
-            <button className="btn btn-primary" type="submit">
-              查询
-            </button>
-            <button
-              type="button"
-              className="text-button text-button-muted"
-              onClick={() => {
-                setText('')
-                setParams({})
-              }}
-            >
-              重置
-            </button>
-          </div>
-        </fieldset>
-      </form>
 
       {notice && <Notice kind="success">{notice}</Notice>}
       {Boolean(actionError) && (

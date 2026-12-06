@@ -101,6 +101,8 @@ function parseMessage(event: string, data: string): ChatStreamMessage | undefine
           tool === 'get_document_status' ||
           tool === 'get_related_documents' ||
           tool === 'compare_document_versions' ||
+          tool === 'calculate_regulatory_ratio' ||
+          tool === 'get_document_outline' ||
           tool === 'reuse_answer_evidence') &&
         isStepState(state) &&
         (target == null || typeof target === 'string') &&

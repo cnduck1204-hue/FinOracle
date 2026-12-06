@@ -107,7 +107,6 @@ export function AdminImportNewPage() {
       </Link>
       <header className="page-heading">
         <div className="page-heading-text">
-          <span className="page-kicker">Document Ingestion</span>
           <h1>{documentId ? '上传新版本' : '导入文档'}</h1>
           <p>上传后将在后台自动解析切片。正式发布前，用户不会检索到这份文档。</p>
         </div>

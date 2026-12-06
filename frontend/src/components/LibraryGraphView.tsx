@@ -64,53 +64,60 @@ export function LibraryGraphView({ filters }: { filters: LibraryGraphFilters }) 
 
   return (
     <section className="lib-list-section kg-library" aria-label="制度关系图">
-      <div className="kg-library-bar">
-        <p className="kg-summary">
-          {graph
-            ? `${documents} 部制度 · ${graph.edges.length} 条关系${graph.truncated ? '（仅显示关联最多的一部分）' : ''}`
-            : '正在统计关系…'}
-        </p>
-        <label className="lib-toggle">
-          <input
-            type="checkbox"
-            checked={external}
-            onChange={(event) => setExternal(event.target.checked)}
-          />
-          <span>显示未收录的制度</span>
-        </label>
-      </div>
-
-      {overview.loading && !graph && <LoadingState>正在加载关系图…</LoadingState>}
-      {Boolean(overview.error) && <LoadFailure error={overview.error} onRetry={overview.reload} />}
-      {Boolean(expandError) && (
-        <Notice kind="error" error={expandError}>
-          {errorMessage(expandError)}
-        </Notice>
-      )}
-
-      {graph && graph.edges.length === 0 && (
-        <div className="fav-empty">
-          <div className="empty-symbol">
-            <Network size={22} strokeWidth={1.6} aria-hidden="true" />
-          </div>
-          <h3>当前范围内没有识别到制度之间的关系</h3>
-          <p>
-            关系由系统在解析条文时识别（引用、依据、修订、废止）。可以放宽筛选条件，
-            {isAdmin ? '已入库的制度需要运行一次关系重建脚本才会出现在这里。' : '或稍后再来查看。'}
+      <div className="kg-panel">
+        <div className="kg-library-bar">
+          <p className="kg-summary">
+            {graph
+              ? `${documents} 部制度 · ${graph.edges.length} 条关系${graph.truncated ? '（仅显示关联最多的一部分）' : ''}`
+              : '正在统计关系…'}
           </p>
+          <label className="lib-toggle">
+            <input
+              type="checkbox"
+              className="ui-checkbox"
+              checked={external}
+              onChange={(event) => setExternal(event.target.checked)}
+            />
+            <span>显示未收录的制度</span>
+          </label>
         </div>
-      )}
 
-      {graph && graph.edges.length > 0 && (
-        <GraphExplorer
-          graph={graph}
-          label={`制度关系图：${documents} 部制度，${graph.edges.length} 条关系。完整内容见图下方的关系列表。`}
-          height={520}
-          onExpand={(id) => void expand(id)}
-          expandingId={expandingId}
-          onChanged={overview.reload}
-        />
-      )}
+        {overview.loading && !graph && <LoadingState>正在加载关系图…</LoadingState>}
+        {Boolean(overview.error) && (
+          <LoadFailure error={overview.error} onRetry={overview.reload} />
+        )}
+        {Boolean(expandError) && (
+          <Notice kind="error" error={expandError}>
+            {errorMessage(expandError)}
+          </Notice>
+        )}
+
+        {graph && graph.edges.length === 0 && (
+          <div className="fav-empty">
+            <div className="empty-symbol">
+              <Network size={22} strokeWidth={1.6} aria-hidden="true" />
+            </div>
+            <h3>当前范围内没有识别到制度之间的关系</h3>
+            <p>
+              关系由系统在解析条文时识别（引用、依据、修订、废止）。可以放宽筛选条件，
+              {isAdmin
+                ? '已入库的制度需要运行一次关系重建脚本才会出现在这里。'
+                : '或稍后再来查看。'}
+            </p>
+          </div>
+        )}
+
+        {graph && graph.edges.length > 0 && (
+          <GraphExplorer
+            graph={graph}
+            label={`制度关系图：${documents} 部制度，${graph.edges.length} 条关系。完整内容见图下方的关系列表。`}
+            height={520}
+            onExpand={(id) => void expand(id)}
+            expandingId={expandingId}
+            onChanged={overview.reload}
+          />
+        )}
+      </div>
 
       {hubs.length > 0 && (
         <div className="kg-missing">
