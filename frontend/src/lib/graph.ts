@@ -452,3 +452,15 @@ export interface RelationCreateInput {
   target_document_id: string
   relation_type: RelationType
 }
+
+export interface RelationBatchConfirmInput {
+  q?: string
+  relation_type?: RelationType
+  method?: GraphEdge['method']
+  max_confidence?: number
+  unresolved?: boolean
+}
+
+export interface RelationBatchConfirmResult {
+  confirmed_count: number
+}

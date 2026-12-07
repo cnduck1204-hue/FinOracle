@@ -8,7 +8,9 @@ import {
   LoaderCircle,
   Pencil,
 } from 'lucide-react'
+import Markdown from 'react-markdown'
 import { Link, useNavigate, useParams } from 'react-router-dom'
+import remarkGfm from 'remark-gfm'
 import { useAuth } from '../auth/AuthProvider'
 import { MetadataFields } from '../components/IngestionForms'
 import { Dialog } from '../components/Dialog'
@@ -31,6 +33,8 @@ import {
   JOB_KIND_LABELS,
   PARSE_STATUS_LABELS,
   articlePath,
+  canEditChunks,
+  decodeTextBuffer,
   formatBytes,
   isJobActive,
   isVersionBusy,
@@ -41,7 +45,7 @@ import {
   previewKind,
   validateMetadata,
 } from '../lib/ingestion'
-import type { DocumentVersion } from '../lib/types'
+import type { ChunkUpdate, DocumentChunk, DocumentVersion } from '../lib/types'
 import { useResource } from '../lib/useResource'
 
 const CHUNK_PAGE_SIZE = 20
@@ -66,19 +70,31 @@ function SourcePreview({ version, page }: { version: DocumentVersion; page: numb
   const { client } = useAuth()
   const kind = previewKind(version)
   const [url, setUrl] = useState<string | null>(null)
+  const [text, setText] = useState<string | null>(null)
+  const [markdownMode, setMarkdownMode] = useState<'rendered' | 'raw'>('rendered')
   const [error, setError] = useState<unknown>(null)
   const [attempt, setAttempt] = useState(0)
+
+  useEffect(() => {
+    setMarkdownMode('rendered')
+  }, [version.id])
 
   useEffect(() => {
     if (!kind) return
     let active = true
     let created: string | null = null
     setUrl(null)
+    setText(null)
     setError(null)
     client
       .fetchVersionFile(version.id, kind === 'pdf' ? 'pdf' : 'original')
-      .then((blob) => {
+      .then(async (blob) => {
         if (!active) return
+        if (kind === 'text' || kind === 'markdown') {
+          const decoded = decodeTextBuffer(await blob.arrayBuffer())
+          if (active) setText(decoded)
+          return
+        }
         created = URL.createObjectURL(blob)
         setUrl(created)
       })
@@ -91,13 +107,62 @@ function SourcePreview({ version, page }: { version: DocumentVersion; page: numb
     }
   }, [client, version.id, version.has_pdf, kind, attempt])
 
-  if (!kind)
+  if (!kind) {
+    const canConvert = ['docx', 'tif', 'tiff'].includes(version.file_type)
     return (
       <div className="admin-state source-empty">
-        {version.file_type.toUpperCase()} 格式没有分页，无法在页面中预览，可以下载原件对照。
+        {canConvert
+          ? '当前版本暂未生成预览 PDF，可以重新解析生成预览，或下载原件对照。'
+          : `${version.file_type.toUpperCase()} 格式暂不支持在页面中预览，可以下载原件对照。`}
       </div>
     )
+  }
   if (error) return <LoadFailure error={error} onRetry={() => setAttempt((value) => value + 1)} />
+  if (kind === 'text' || kind === 'markdown') {
+    if (text === null) return <LoadingState>正在读取原文…</LoadingState>
+    if (kind === 'text') {
+      return (
+        <div className="source-doc-scroll" aria-label={`原文预览：${version.file_name}`}>
+          <pre className="source-text">{text}</pre>
+        </div>
+      )
+    }
+    return (
+      <>
+        <div className="source-mode-bar" role="tablist" aria-label="Markdown 视图切换">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={markdownMode === 'rendered'}
+            className="source-mode-btn"
+            data-active={markdownMode === 'rendered' || undefined}
+            onClick={() => setMarkdownMode('rendered')}
+          >
+            排版预览
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={markdownMode === 'raw'}
+            className="source-mode-btn"
+            data-active={markdownMode === 'raw' || undefined}
+            onClick={() => setMarkdownMode('raw')}
+          >
+            原始源码
+          </button>
+        </div>
+        <div className="source-doc-scroll" aria-label={`原文预览：${version.file_name}`}>
+          {markdownMode === 'raw' ? (
+            <pre className="source-text">{text}</pre>
+          ) : (
+            <article className="source-markdown">
+              <Markdown remarkPlugins={[remarkGfm]}>{text}</Markdown>
+            </article>
+          )}
+        </div>
+      </>
+    )
+  }
   if (!url) return <LoadingState>正在读取原文…</LoadingState>
   return kind === 'pdf' ? (
     <>
@@ -114,6 +179,135 @@ function SourcePreview({ version, page }: { version: DocumentVersion; page: numb
     </>
   ) : (
     <img className="source-image" src={url} alt={`原文预览：${version.file_name}`} />
+  )
+}
+
+function ChunkEditor({
+  version,
+  chunk,
+  onCancel,
+  onSaved,
+}: {
+  version: DocumentVersion
+  chunk: DocumentChunk
+  onCancel: () => void
+  onSaved: (revertedFromReady: boolean) => void
+}) {
+  const { client } = useAuth()
+  const [chapter, setChapter] = useState(chunk.chapter)
+  const [section, setSection] = useState(chunk.section)
+  const [article, setArticle] = useState(chunk.article)
+  const [heading, setHeading] = useState(chunk.heading)
+  const [content, setContent] = useState(chunk.content)
+  const [busy, setBusy] = useState(false)
+  const [problem, setProblem] = useState('')
+  const [error, setError] = useState<unknown>(null)
+
+  async function save(event: FormEvent) {
+    event.preventDefault()
+    const trimmedContent = content.trim()
+    if (!trimmedContent) {
+      setProblem('切片正文不能为空。')
+      return
+    }
+    setProblem('')
+    const patch: ChunkUpdate = {}
+    if (chapter.trim() !== chunk.chapter) patch.chapter = chapter.trim()
+    if (section.trim() !== chunk.section) patch.section = section.trim()
+    if (article.trim() !== chunk.article) patch.article = article.trim()
+    if (heading.trim() !== chunk.heading) patch.heading = heading.trim()
+    if (trimmedContent !== chunk.content) patch.content = trimmedContent
+    if (!Object.keys(patch).length) {
+      onCancel()
+      return
+    }
+    setBusy(true)
+    setError(null)
+    try {
+      await client.updateChunk(version.id, chunk.id, patch)
+      onSaved(version.status === 'ready')
+    } catch (caught) {
+      setError(caught)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const rows = Math.min(14, Math.max(4, Math.ceil(content.length / 40) + 1))
+  return (
+    <form className="chunk-editor" onSubmit={(event) => void save(event)} noValidate>
+      <div className="chunk-editor-grid">
+        <label>
+          <span>章</span>
+          <input
+            type="text"
+            value={chapter}
+            disabled={busy}
+            placeholder="例如：第一章 总则"
+            onChange={(event) => setChapter(event.target.value)}
+          />
+        </label>
+        <label>
+          <span>节</span>
+          <input
+            type="text"
+            value={section}
+            disabled={busy}
+            placeholder="可选"
+            onChange={(event) => setSection(event.target.value)}
+          />
+        </label>
+        <label>
+          <span>条号</span>
+          <input
+            type="text"
+            value={article}
+            disabled={busy}
+            placeholder="例如：第一条"
+            onChange={(event) => setArticle(event.target.value)}
+          />
+        </label>
+        <label>
+          <span>标题</span>
+          <input
+            type="text"
+            value={heading}
+            disabled={busy}
+            placeholder="可选"
+            onChange={(event) => setHeading(event.target.value)}
+          />
+        </label>
+      </div>
+      <label className="chunk-editor-body">
+        <span>切片正文</span>
+        <textarea
+          rows={rows}
+          value={content}
+          disabled={busy}
+          onChange={(event) => setContent(event.target.value)}
+        />
+      </label>
+      {version.status === 'ready' && (
+        <p className="chunk-editor-hint">
+          当前版本已完成向量化，保存修改后将回退为「待批准」，全部修订完成后请重新批准向量化。
+        </p>
+      )}
+      {problem && <Notice kind="error">{problem}</Notice>}
+      {Boolean(error) && (
+        <Notice kind="error" error={error}>
+          {errorMessage(error)}
+        </Notice>
+      )}
+      <div className="chunk-editor-actions">
+        <button type="button" className="btn btn-sm" disabled={busy} onClick={onCancel}>
+          取消
+        </button>
+        <button type="submit" className="btn btn-sm btn-primary" disabled={busy}>
+          {busy && <LoaderCircle size={13} className="spinner" />}
+          保存切片
+        </button>
+      </div>
+    </form>
   )
 }
 
@@ -191,6 +385,7 @@ export function AdminImportDetailPage() {
   const [notice, setNotice] = useState('')
   const [actionError, setActionError] = useState<unknown>(null)
   const [editing, setEditing] = useState(false)
+  const [editingChunkId, setEditingChunkId] = useState<number | null>(null)
   const [chunkPage, setChunkPage] = useState(1)
   const [sourcePage, setSourcePage] = useState<number | null>(null)
   const [downloading, setDownloading] = useState(false)
@@ -222,6 +417,7 @@ export function AdminImportDetailPage() {
   useEffect(() => {
     setChunkPage(1)
     setSourcePage(null)
+    setEditingChunkId(null)
     setNotice('')
     setActionError(null)
   }, [jobId])
@@ -411,38 +607,78 @@ export function AdminImportDetailPage() {
           {chunks.data && (
             <>
               <ol className="chunk-list">
-                {chunks.data.items.map((chunk) => (
-                  <li key={chunk.id} className="chunk-card">
-                    <div className="chunk-head">
-                      <strong>{articlePath(chunk)}</strong>
-                      {chunk.page_start !== null ? (
-                        <button
-                          type="button"
-                          className="text-button"
-                          aria-label={`在原文中查看${pageLabel(chunk.page_start, chunk.page_end)}`}
-                          onClick={() => {
-                            setSourcePage(chunk.page_start)
-                            // 窄屏时原文在切片下方；双栏时原文已吸顶，nearest 不会滚动。
-                            sourcePane.current?.scrollIntoView({ block: 'nearest' })
+                {chunks.data.items.map((chunk) => {
+                  const isEditingChunk = editingChunkId === chunk.id
+                  const editable = canEditChunks(version)
+                  return (
+                    <li
+                      key={chunk.id}
+                      className="chunk-card"
+                      data-editing={isEditingChunk || undefined}
+                    >
+                      <div className="chunk-head">
+                        <strong>{articlePath(chunk)}</strong>
+                        <div className="chunk-head-actions">
+                          {chunk.page_start !== null ? (
+                            <button
+                              type="button"
+                              className="text-button"
+                              aria-label={`在原文中查看${pageLabel(chunk.page_start, chunk.page_end)}`}
+                              onClick={() => {
+                                setSourcePage(chunk.page_start)
+                                // 窄屏时原文在切片下方；双栏时原文已吸顶，nearest 不会滚动。
+                                sourcePane.current?.scrollIntoView({ block: 'nearest' })
+                              }}
+                            >
+                              {pageLabel(chunk.page_start, chunk.page_end)}
+                            </button>
+                          ) : (
+                            <small>{pageLabel(null, null)}</small>
+                          )}
+                          {editable && !isEditingChunk && (
+                            <button
+                              type="button"
+                              className="text-button"
+                              onClick={() => {
+                                setEditingChunkId(chunk.id)
+                                if (chunk.page_start !== null) setSourcePage(chunk.page_start)
+                              }}
+                            >
+                              <Pencil size={12} aria-hidden="true" />
+                              编辑
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                      {isEditingChunk ? (
+                        <ChunkEditor
+                          version={version}
+                          chunk={chunk}
+                          onCancel={() => setEditingChunkId(null)}
+                          onSaved={(revertedFromReady) => {
+                            setEditingChunkId(null)
+                            chunks.reload()
+                            changed(
+                              revertedFromReady
+                                ? '切片已保存，版本已回退为待批准，请修订完成后重新批准向量化。'
+                                : '切片已保存。',
+                            )
                           }}
-                        >
-                          {pageLabel(chunk.page_start, chunk.page_end)}
-                        </button>
+                        />
                       ) : (
-                        <small>{pageLabel(null, null)}</small>
+                        <p>{chunk.content}</p>
                       )}
-                    </div>
-                    <p>{chunk.content}</p>
-                    <div className="chunk-tags">
-                      {chunk.part_count > 1 && (
-                        <Tag tone="neutral">
-                          拆分 {chunk.part} / {chunk.part_count}
-                        </Tag>
-                      )}
-                      {chunk.sources.includes('ocr') && <Tag tone="warn">OCR 识别，请核对</Tag>}
-                    </div>
-                  </li>
-                ))}
+                      <div className="chunk-tags">
+                        {chunk.part_count > 1 && (
+                          <Tag tone="neutral">
+                            拆分 {chunk.part} / {chunk.part_count}
+                          </Tag>
+                        )}
+                        {chunk.sources.includes('ocr') && <Tag tone="warn">OCR 识别，请核对</Tag>}
+                      </div>
+                    </li>
+                  )
+                })}
               </ol>
               {!chunks.data.items.length && (
                 <div className="admin-state">

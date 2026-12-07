@@ -32,6 +32,8 @@ export const ACCEPTED_TYPES = [
   'webp',
 ] as const
 const BROWSER_IMAGE_TYPES = new Set(['png', 'jpg', 'jpeg', 'bmp', 'webp'])
+const TEXT_PREVIEW_TYPES = new Set(['txt'])
+const MARKDOWN_PREVIEW_TYPES = new Set(['md', 'markdown'])
 
 export const VERSION_STATUS_LABELS: Record<VersionStatus, string> = {
   uploaded: '排队解析',
@@ -153,6 +155,13 @@ export function versionPermissions(version: DocumentVersion): VersionPermissions
     remove: idle && ['uploaded', 'parsed', 'failed', 'ready'].includes(status),
     retry: status === 'failed' && job?.status === 'failed',
   }
+}
+
+export function canEditChunks(
+  version: Pick<DocumentVersion, 'status' | 'latest_job'>,
+): boolean {
+  const idle = !version.latest_job || !isJobActive(version.latest_job.status)
+  return idle && (version.status === 'parsed' || version.status === 'ready')
 }
 
 export const PIPELINE_STATUS_LABELS: Record<PipelineIndexStatus, string> = {
@@ -361,9 +370,27 @@ export function buildImportForm(input: {
   return form
 }
 
-export function previewKind(version: DocumentVersion): 'pdf' | 'image' | null {
+export type PreviewKind = 'pdf' | 'image' | 'text' | 'markdown'
+
+export function previewKind(version: DocumentVersion): PreviewKind | null {
   if (version.has_pdf) return 'pdf'
-  return BROWSER_IMAGE_TYPES.has(version.file_type) ? 'image' : null
+  if (BROWSER_IMAGE_TYPES.has(version.file_type)) return 'image'
+  if (TEXT_PREVIEW_TYPES.has(version.file_type)) return 'text'
+  if (MARKDOWN_PREVIEW_TYPES.has(version.file_type)) return 'markdown'
+  return null
+}
+
+/** 按后端一致的编码顺序（UTF-8 → GB18030）解码纯文本原件，避免中文乱码。 */
+export function decodeTextBuffer(buffer: ArrayBuffer): string {
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(buffer).replace(/^\uFEFF/, '')
+  } catch {
+    try {
+      return new TextDecoder('gb18030').decode(buffer)
+    } catch {
+      return new TextDecoder('utf-8').decode(buffer).replace(/^\uFEFF/, '')
+    }
+  }
 }
 
 export function deleteDocumentImpact(input: {

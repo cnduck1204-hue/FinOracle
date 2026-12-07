@@ -9,10 +9,14 @@ import type {
   GraphResponse,
   GraphSummary,
   IncomingCitations,
+  RelationBatchConfirmInput,
+  RelationBatchConfirmResult,
   RelationCreateInput,
   RelationReviewInput,
 } from './graph'
 import type {
+  BatchPublishResult,
+  ChatAttachment,
   ChatOutcome,
   ChatReference,
   ChatSessionCreated,
@@ -22,6 +26,7 @@ import type {
   ChatSessionUpdate,
   ChatStreamUpdate,
   ChatVersionReference,
+  ChunkUpdate,
   ComparableVersionsResponse,
   CrawlRun,
   CrawlRunDetail,
@@ -45,6 +50,9 @@ import type {
   FavoriteTreeResponse,
   FavoriteUpdateInput,
   ImportJob,
+  ImportTask,
+  ImportTaskListQuery,
+  ImportTaskPage,
   JobListQuery,
   LibraryDocumentSummary,
   LibraryFacetsResponse,
@@ -619,12 +627,27 @@ export class AuthClient {
     }
   }
 
+  async uploadChatAttachment(file: File, signal?: AbortSignal): Promise<ChatAttachment> {
+    const form = new FormData()
+    form.append('file', file)
+    return this.protectedRequest<ChatAttachment>(
+      '/chat/attachments',
+      {
+        method: 'POST',
+        body: form,
+        signal,
+      },
+      CHAT_TIMEOUT_MS,
+    )
+  }
+
   async askStream(
     question: string,
     onUpdate: (update: ChatStreamUpdate) => void,
     signal?: AbortSignal,
     sessionId?: string,
     requestId?: string,
+    attachmentIds?: string[],
   ): Promise<ChatOutcome> {
     const generation = this.generation
     const deadline = AbortSignal.timeout(CHAT_TIMEOUT_MS)
@@ -640,6 +663,7 @@ export class AuthClient {
             question,
             session_id: sessionId,
             request_id: requestId,
+            ...(attachmentIds?.length ? { attachment_ids: attachmentIds } : {}),
           }),
           signal: streamSignal,
         },
@@ -947,6 +971,19 @@ export class AuthClient {
     await this.protectedRequest<unknown>(`/admin/graph/relations/${id}`, { method: 'DELETE' })
   }
 
+  async confirmAllGraphRelations(
+    input: RelationBatchConfirmInput = {},
+  ): Promise<RelationBatchConfirmResult> {
+    const result = await this.protectedRequest<RelationBatchConfirmResult | null>(
+      '/admin/graph/relations/confirm-all',
+      { method: 'POST', body: JSON.stringify(input) },
+      SLOW_ADMIN_TIMEOUT_MS,
+    )
+    if (!result || typeof result.confirmed_count !== 'number')
+      throw new ApiError('批量确认结果未能正确返回，请稍后重试。', 502, 'INVALID_RESPONSE')
+    return result
+  }
+
   async listVersions(documentId: string): Promise<DocumentVersion[]> {
     const result = await this.protectedRequest<unknown>(`${documentPath(documentId)}/versions`)
     if (!Array.isArray(result) || !result.every(hasId))
@@ -980,6 +1017,21 @@ export class AuthClient {
     )
   }
 
+  async updateChunk(
+    versionId: string,
+    chunkId: number,
+    input: ChunkUpdate,
+  ): Promise<DocumentChunk> {
+    const result = await this.protectedRequest<unknown>(
+      `${versionPath(versionId)}/chunks/${encodeURIComponent(String(chunkId))}`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify(input),
+      },
+    )
+    return validateRecord(result, '切片信息')
+  }
+
   /** 原文接口需要鉴权，不能直接作为 iframe 地址，所以先取回 Blob。 */
   fetchVersionFile(id: string, variant: 'original' | 'pdf'): Promise<Blob> {
     return this.protectedBlob(`${versionPath(id)}/file?variant=${variant}`)
@@ -1001,6 +1053,24 @@ export class AuthClient {
     if (query.document_id) params.set('document_id', query.document_id)
     const result = await this.protectedRequest<unknown>(`/admin/imports?${params}`)
     return validatePage(result, hasId, '任务列表')
+  }
+
+  async listImportTasks(query: ImportTaskListQuery = {}): Promise<ImportTaskPage> {
+    const params = pageParams(query)
+    if (query.status) params.set('status', query.status)
+    if (query.q?.trim()) params.set('q', query.q.trim())
+    if (query.document_id) params.set('document_id', query.document_id)
+    const result = await this.protectedRequest<unknown>(`/admin/imports/tasks?${params}`)
+    const page = validatePage<ImportTask>(
+      result,
+      (item) => typeof (item as { version_id?: unknown } | null)?.version_id === 'string',
+      '导入任务列表',
+    )
+    const readyCount = (result as { ready_count?: unknown } | null)?.ready_count
+    return {
+      ...page,
+      ready_count: typeof readyCount === 'number' ? readyCount : 0,
+    }
   }
 
   async getJob(id: string): Promise<ImportJob> {
@@ -1038,6 +1108,17 @@ export class AuthClient {
       SLOW_ADMIN_TIMEOUT_MS,
     )
     return validateRecord(result, '版本信息')
+  }
+
+  async publishAllReadyVersions(): Promise<BatchPublishResult> {
+    const result = await this.protectedRequest<BatchPublishResult | null>(
+      '/admin/versions/publish-all',
+      { method: 'POST' },
+      SLOW_ADMIN_TIMEOUT_MS,
+    )
+    if (!result || typeof result.published_count !== 'number')
+      throw new ApiError('批量发布结果未能正确返回，请稍后重试。', 502, 'INVALID_RESPONSE')
+    return result
   }
 
   async withdrawVersion(id: string): Promise<DocumentVersion> {

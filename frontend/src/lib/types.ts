@@ -173,6 +173,46 @@ export interface JobListQuery {
   document_id?: string
 }
 
+export interface ImportTask {
+  version_id: string
+  document_id: string
+  document_title: string
+  file_name: string
+  version_status: VersionStatus
+  parse_status: ParseStatus | null
+  published_at: string | null
+  created_at: string
+  updated_at: string
+  latest_job_id: string
+  parse_job: ImportJob | null
+  index_job: ImportJob | null
+  pipeline_jobs: ImportJob[]
+  has_active_job: boolean
+  can_approve: boolean
+  can_publish: boolean
+  can_retry: boolean
+  replaces_published: boolean
+}
+
+export interface ImportTaskPage extends Page<ImportTask> {
+  ready_count: number
+}
+
+export interface ImportTaskListQuery {
+  page?: number
+  page_size?: number
+  status?: VersionStatus
+  q?: string
+  document_id?: string
+}
+
+export interface BatchPublishResult {
+  published_count: number
+  skipped_count: number
+  failed_count: number
+  published_version_ids: string[]
+}
+
 export interface ParseOptions {
   ocr: string
   chunker: string
@@ -230,6 +270,14 @@ export interface DocumentChunk {
   page_start: number | null
   page_end: number | null
   sources: string[]
+}
+
+export interface ChunkUpdate {
+  chapter?: string
+  section?: string
+  article?: string
+  heading?: string
+  content?: string
 }
 
 export interface PipelineInfo {
@@ -392,6 +440,17 @@ export interface ChatConfidence {
   score: number
   level: ChatConfidenceLevel
   reasons: string[]
+}
+
+export interface ChatAttachment {
+  id: string
+  file_name: string
+  file_type: string
+  char_count: number
+  page_count: number | null
+  ocr_used: boolean
+  truncated: boolean
+  excerpt: string
 }
 
 export interface ChatAnswerContent {
@@ -578,7 +637,7 @@ export interface FavoriteUpdateInput {
   url?: string
 }
 
-export type CrawlAdapter = 'generic' | 'szse' | 'nfra' | 'csrc' | 'gov_cn'
+export type CrawlAdapter = 'generic' | 'szse' | 'nfra' | 'csrc' | 'gov_cn' | 'pbc' | 'safe'
 export type CrawlSourceStatus = 'idle' | 'queued' | 'running' | 'succeeded' | 'failed'
 export type CrawlTrigger = 'manual' | 'scheduled'
 export type CrawlRunStatus = 'queued' | 'running' | 'succeeded' | 'failed'

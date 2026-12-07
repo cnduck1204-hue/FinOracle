@@ -33,6 +33,8 @@ const ADAPTER_LABELS: Record<CrawlAdapter, string> = {
   nfra: '国家金融监管总局 (NFRA)',
   csrc: '中国证监会 (CSRC)',
   gov_cn: '国务院政策文件库 (GOV.CN)',
+  pbc: '中国人民银行 (PBC)',
+  safe: '国家外汇管理局 (SAFE)',
   generic: '通用 HTML / PDF',
 }
 
@@ -209,6 +211,106 @@ function govCnPresetForm(): SourceFormState {
     default_issuer: '国务院及各部委',
     default_category: '宏观经济与财金政策',
     default_tags: '国务院政策库,国民经济管理,国有资产监管,财政金融审计',
+  }
+}
+
+function szseJudicialPresetForm(): SourceFormState {
+  return {
+    ...szsePresetForm(),
+    name: '金融证券司法解释（SZSE）',
+    seeds: 'https://investor.szse.cn/lawrules/rules/judicial/index.html',
+    link_pattern: String.raw`^https://investor\.szse\.cn/lawrules/rules/judicial/.*\.pdf(?:\?|$)`,
+    max_tasks: 10,
+    default_issuer: '最高人民法院、最高人民检察院',
+    default_category: '司法解释',
+    default_tags: '深交所汇编,司法解释',
+  }
+}
+
+function csrcGuidePresetForm(): SourceFormState {
+  return {
+    ...szsePresetForm(),
+    name: '证监会监管规则适用指引（SZSE汇编）',
+    seeds: 'https://investor.szse.cn/lawrules/csrcrules/guide/index.html',
+    link_pattern: String.raw`^https://investor\.szse\.cn/lawrules/csrcrules/guide/.*\.pdf(?:\?|$)`,
+    max_tasks: 10,
+    default_issuer: '中国证券监督管理委员会',
+    default_category: '监管指引',
+    default_tags: '证监会,监管规则适用指引',
+  }
+}
+
+function govCnPbcPresetForm(): SourceFormState {
+  return {
+    ...govCnPresetForm(),
+    name: '人民银行与金融规章（国务院政策库）',
+    seeds:
+      'https://sousuo.www.gov.cn/zcwjk/policyDocumentLibrary?q=%E4%B8%AD%E5%9B%BD%E4%BA%BA%E6%B0%91%E9%93%B6%E8%A1%8C%E4%BB%A4&t=zhengcelibrary_gw_bm&childtype=1081',
+    max_tasks: 10,
+    default_issuer: '中国人民银行',
+    default_category: '央行与金融监管',
+    default_tags: '国务院政策库,中国人民银行',
+  }
+}
+
+function govCnMofPresetForm(): SourceFormState {
+  return {
+    ...govCnPresetForm(),
+    name: '财政部财会与金融规章（国务院政策库）',
+    seeds:
+      'https://sousuo.www.gov.cn/zcwjk/policyDocumentLibrary?q=%E8%B4%A2%E6%94%BF%E9%83%A8%E4%BB%A4&t=zhengcelibrary_gw_bm&childtype=1081',
+    title_include_pattern: String.raw`(?=.*(?:金融|银行|保险|证券|基金|期货|信托|外汇|支付|会计|审计|资产评估|担保|信贷|融资|票据|债))(?=.*(?:条例|办法|规定|规则|细则|准则|指引|指南|规范|章程))`,
+    title_exclude_pattern: String.raw`(?:(?<!》)的通知$|批复|复函|名单|抽样调查|普查|人事|任免|领导小组|快报|备案情况表|答记者问|工作要点|年度报告|公告|通告|补贴|补助|以旧换新|采购)`,
+    max_tasks: 10,
+    default_issuer: '财政部',
+    default_category: '财政与会计制度',
+    default_tags: '国务院政策库,财政部',
+  }
+}
+
+function pbcPresetForm(): SourceFormState {
+  return {
+    name: '中国人民银行部门规章（PBC）',
+    adapter: 'pbc',
+    enabled: true,
+    allowed_hosts: 'www.pbc.gov.cn',
+    seeds: 'http://www.pbc.gov.cn/tiaofasi/144941/144957/index.html',
+    link_pattern: String.raw`^https?://www\.pbc\.gov\.cn/tiaofasi/144941/\d+/\d+/index\.html$`,
+    title_include_pattern: '',
+    title_exclude_pattern: String.raw`(?:关于(?:修改|修订|废止|清理).*的决定|法规目录|失效.*目录|废止.*目录|答记者问|征求意见)`,
+    max_depth: 1,
+    max_tasks: 10,
+    interval_seconds: 2,
+    timeout_seconds: 25,
+    respect_robots: false,
+    schedule_preset: '1440',
+    custom_minutes: '1440',
+    default_issuer: '中国人民银行',
+    default_category: '央行规章',
+    default_tags: '中国人民银行,部门规章',
+  }
+}
+
+function safePresetForm(): SourceFormState {
+  return {
+    name: '国家外汇管理局政策法规（SAFE）',
+    adapter: 'safe',
+    enabled: true,
+    allowed_hosts: 'www.safe.gov.cn',
+    seeds: 'https://www.safe.gov.cn/safe/zcfg/index.html',
+    link_pattern: String.raw`^https://www\.safe\.gov\.cn/safe/\d{4}/\d{4}/\d+\.html$`,
+    title_include_pattern: '',
+    title_exclude_pattern: String.raw`(?:关于(?:修改|修订|废止|清理).*的决定|法规目录|失效.*目录|废止.*目录|答记者问|征求意见)`,
+    max_depth: 1,
+    max_tasks: 10,
+    interval_seconds: 2,
+    timeout_seconds: 25,
+    respect_robots: true,
+    schedule_preset: '1440',
+    custom_minutes: '1440',
+    default_issuer: '国家外汇管理局',
+    default_category: '外汇管理',
+    default_tags: '国家外汇管理局,外汇政策法规',
   }
 }
 
@@ -801,6 +903,48 @@ export function AdminCrawlerPage() {
                 >
                   国务院政策库（GOV.CN）
                 </button>
+                <button
+                  type="button"
+                  className="lib-chip"
+                  onClick={() => setForm(pbcPresetForm())}
+                >
+                  中国人民银行（PBC）
+                </button>
+                <button
+                  type="button"
+                  className="lib-chip"
+                  onClick={() => setForm(safePresetForm())}
+                >
+                  国家外汇管理局（SAFE）
+                </button>
+                <button
+                  type="button"
+                  className="lib-chip"
+                  onClick={() => setForm(szseJudicialPresetForm())}
+                >
+                  金融司法解释
+                </button>
+                <button
+                  type="button"
+                  className="lib-chip"
+                  onClick={() => setForm(csrcGuidePresetForm())}
+                >
+                  证监会适用指引
+                </button>
+                <button
+                  type="button"
+                  className="lib-chip"
+                  onClick={() => setForm(govCnPbcPresetForm())}
+                >
+                  人民银行规章
+                </button>
+                <button
+                  type="button"
+                  className="lib-chip"
+                  onClick={() => setForm(govCnMofPresetForm())}
+                >
+                  财政部规章
+                </button>
               </div>
             )}
 
@@ -830,6 +974,8 @@ export function AdminCrawlerPage() {
                     { value: 'nfra', label: '国家金融监管总局 (NFRA)' },
                     { value: 'csrc', label: '中国证监会 (CSRC)' },
                     { value: 'gov_cn', label: '国务院政策文件库 (GOV.CN)' },
+                    { value: 'pbc', label: '中国人民银行 (PBC)' },
+                    { value: 'safe', label: '国家外汇管理局 (SAFE)' },
                     { value: 'generic', label: '通用 HTML / PDF' },
                   ]}
                   onChange={(next) => setForm({ ...form, adapter: next as CrawlAdapter })}

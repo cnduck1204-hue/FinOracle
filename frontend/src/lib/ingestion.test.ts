@@ -7,6 +7,8 @@ import {
   VALIDITY_LABELS,
   articlePath,
   buildImportForm,
+  canEditChunks,
+  decodeTextBuffer,
   deleteDocumentImpact,
   metadataForm,
   metadataPatch,
@@ -94,11 +96,62 @@ describe('version state rules', () => {
     })
   })
 
-  it('previews PDFs and browser-readable images only', () => {
+  it('allows chunk editing only on idle parsed or ready versions', () => {
+    expect(canEditChunks(version({ status: 'parsed' }))).toBe(true)
+    expect(canEditChunks(version({ status: 'ready' }))).toBe(true)
+    expect(canEditChunks(version({ status: 'published' }))).toBe(false)
+    expect(canEditChunks(version({ status: 'archived' }))).toBe(false)
+    expect(canEditChunks(version({ status: 'indexing' }))).toBe(false)
+    expect(
+      canEditChunks(
+        version({
+          status: 'parsed',
+          latest_job: {
+            id: 'job-1',
+            document_id: 'doc-1',
+            version_id: 'ver-1',
+            document_title: '测试制度',
+            file_name: 'test.pdf',
+            kind: 'index',
+            ingest: null,
+            status: 'running',
+            stage: null,
+            progress_current: 0,
+            progress_total: null,
+            attempts: 1,
+            max_attempts: 3,
+            error_code: null,
+            error_message: null,
+            run_after: '2026-04-01T00:00:00Z',
+            created_at: '2026-04-01T00:00:00Z',
+            started_at: null,
+            finished_at: null,
+            updated_at: '2026-04-01T00:00:00Z',
+          },
+        }),
+      ),
+    ).toBe(false)
+  })
+
+  it('maps each format to its matching preview kind', () => {
     expect(previewKind(version({ has_pdf: true, file_type: 'doc' }))).toBe('pdf')
+    expect(previewKind(version({ has_pdf: true, file_type: 'docx' }))).toBe('pdf')
+    expect(previewKind(version({ has_pdf: true, file_type: 'tiff' }))).toBe('pdf')
     expect(previewKind(version({ file_type: 'png' }))).toBe('image')
+    expect(previewKind(version({ file_type: 'txt' }))).toBe('text')
+    expect(previewKind(version({ file_type: 'md' }))).toBe('markdown')
+    expect(previewKind(version({ file_type: 'markdown' }))).toBe('markdown')
     expect(previewKind(version({ file_type: 'tiff' }))).toBeNull()
     expect(previewKind(version({ file_type: 'docx' }))).toBeNull()
+  })
+
+  it('decodes UTF-8 (with BOM) and GB18030 text buffers cleanly', () => {
+    const utf8Bom = new Uint8Array([0xef, 0xbb, 0xbf, ...new TextEncoder().encode('第一条 总则')])
+    expect(decodeTextBuffer(utf8Bom.buffer)).toBe('第一条 总则')
+
+    // GB18030 for "总则": D7 DC D4 F2
+    const gb = new Uint8Array([0xd7, 0xdc, 0xd4, 0xf2])
+    expect(decodeTextBuffer(gb.buffer)).toBe('总则')
   })
 })
 
@@ -389,5 +442,41 @@ describe('ingestion client', () => {
     expect(deleteDocumentImpact({ hasPublished: true, versionCount: 3 })).toContain('3 个版本')
     expect(deleteDocumentImpact({ hasPublished: false, versionCount: 2 })).toContain('2 个版本')
     expect(deleteDocumentImpact({ hasPublished: false, versionCount: 0 })).toContain('制度记录')
+  })
+
+  it('lists grouped import tasks, publishes all ready versions, and batch confirms relations', async () => {
+    const seen: string[] = []
+    const client = await signedIn((url, init) => {
+      seen.push(`${init.method ?? 'GET'} ${url.pathname}${url.search}`)
+      if (url.pathname.endsWith('/admin/imports/tasks')) {
+        return json({ items: [], total: 0, ready_count: 3, page: 1, page_size: 20 })
+      }
+      if (url.pathname.endsWith('/admin/versions/publish-all')) {
+        return json({
+          published_count: 3,
+          skipped_count: 0,
+          failed_count: 0,
+          published_version_ids: ['v1', 'v2', 'v3'],
+        })
+      }
+      if (url.pathname.endsWith('/admin/graph/relations/confirm-all')) {
+        expect(JSON.parse(String(init.body))).toEqual({ max_confidence: 69 })
+        return json({ confirmed_count: 5 })
+      }
+      return json({})
+    })
+
+    const tasks = await client.listImportTasks({ status: 'ready', q: ' 办法 ', page: 2 })
+    expect(tasks.ready_count).toBe(3)
+    const pub = await client.publishAllReadyVersions()
+    expect(pub.published_count).toBe(3)
+    const confirmed = await client.confirmAllGraphRelations({ max_confidence: 69 })
+    expect(confirmed.confirmed_count).toBe(5)
+
+    expect(seen).toEqual([
+      `GET /api/v1/admin/imports/tasks?page=2&page_size=20&status=ready&q=${encodeURIComponent('办法')}`,
+      'POST /api/v1/admin/versions/publish-all',
+      'POST /api/v1/admin/graph/relations/confirm-all',
+    ])
   })
 })

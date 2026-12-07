@@ -1,10 +1,16 @@
 import { useEffect, useState, type FormEvent } from 'react'
-import { LoaderCircle, Network, Plus, RotateCw, Search } from 'lucide-react'
+import { CheckCheck, LoaderCircle, Network, Plus, RotateCw, Search } from 'lucide-react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { useAuth } from '../auth/AuthProvider'
 import { Dialog } from '../components/Dialog'
 import { RelationGlyph } from '../components/GraphExplorer'
-import { LoadFailure, LoadingState, Pagination, Tag } from '../components/IngestionUi'
+import {
+  ConfirmDialog,
+  LoadFailure,
+  LoadingState,
+  Pagination,
+  Tag,
+} from '../components/IngestionUi'
 import { Notice } from '../components/Notice'
 import { Select } from '../components/Select'
 import { errorMessage } from '../lib/api'
@@ -448,6 +454,9 @@ export function AdminGraphPage() {
   const [busyId, setBusyId] = useState<number | null>(null)
   const [linking, setLinking] = useState<AdminRelation | null>(null)
   const [adding, setAdding] = useState(false)
+  const [confirmAllOpen, setConfirmAllOpen] = useState(false)
+  const [confirmingAll, setConfirmingAll] = useState(false)
+  const [confirmAllError, setConfirmAllError] = useState<unknown>(null)
 
   const summary = useResource(() => client.getGraphSummary(), [client])
   const list = useResource(
@@ -521,7 +530,46 @@ export function AdminGraphPage() {
     refresh()
   }
 
+  async function confirmAll() {
+    setConfirmingAll(true)
+    setConfirmAllError(null)
+    setActionError(null)
+    setNotice('')
+    try {
+      const result = await client.confirmAllGraphRelations({
+        q: q || undefined,
+        relation_type: type || undefined,
+        max_confidence: quick === 'attention' ? ATTENTION_BELOW - 1 : undefined,
+        unresolved: quick === 'unresolved' ? true : undefined,
+      })
+      setConfirmAllOpen(false)
+      setNotice(
+        result.confirmed_count > 0
+          ? `已一键确认 ${result.confirmed_count} 条待复核关系。`
+          : '当前筛选下没有需要确认的待复核关系。',
+      )
+      refresh()
+    } catch (caught) {
+      setConfirmAllError(caught)
+    } finally {
+      setConfirmingAll(false)
+    }
+  }
+
   const counts = summary.data
+  const totalAutoCount = counts?.by_review.auto ?? 0
+  const hasNarrowFilter = Boolean(q || type || quick === 'attention' || quick === 'unresolved')
+  const confirmScopeCount =
+    !hasNarrowFilter
+      ? totalAutoCount
+      : quick === 'attention' && !q && !type
+        ? (counts?.needs_attention ?? 0)
+        : null
+  const canConfirmAll =
+    quick !== 'confirmed' &&
+    quick !== 'rejected' &&
+    totalAutoCount > 0 &&
+    (confirmScopeCount === null || confirmScopeCount > 0)
   const chips: { key: Quick; label: string; count?: number }[] = [
     { key: '', label: '全部', count: counts?.total },
     { key: 'auto', label: '待复核', count: counts?.by_review.auto },
@@ -545,10 +593,25 @@ export function AdminGraphPage() {
             重新解析或重建关系时不会被覆盖。
           </p>
         </div>
-        <button type="button" className="btn btn-primary" onClick={() => setAdding(true)}>
-          <Plus size={15} aria-hidden="true" />
-          手工添加关系
-        </button>
+        <div className="heading-actions">
+          <button
+            type="button"
+            className="btn btn-ink"
+            disabled={!canConfirmAll || confirmingAll}
+            onClick={() => {
+              setConfirmAllError(null)
+              setConfirmAllOpen(true)
+            }}
+          >
+            <CheckCheck size={15} aria-hidden="true" />
+            {hasNarrowFilter ? '确认当前筛选' : '一键全部确认'}
+            {confirmScopeCount !== null && confirmScopeCount > 0 ? `（${confirmScopeCount}）` : ''}
+          </button>
+          <button type="button" className="btn btn-primary" onClick={() => setAdding(true)}>
+            <Plus size={15} aria-hidden="true" />
+            手工添加关系
+          </button>
+        </div>
       </header>
 
       <section className="lib-filters-card" aria-label="关系筛选面板">
@@ -678,6 +741,22 @@ export function AdminGraphPage() {
         <LinkTargetDialog relation={linking} onClose={() => setLinking(null)} onDone={done} />
       )}
       {adding && <AddRelationDialog onClose={() => setAdding(false)} onDone={done} />}
+      {confirmAllOpen && (
+        <ConfirmDialog
+          title={hasNarrowFilter ? '确认当前筛选下的全部待复核关系？' : '确认一键全部确认？'}
+          target={
+            confirmScopeCount !== null
+              ? `共 ${confirmScopeCount} 条待复核关系`
+              : '当前筛选条件下的全部待复核关系'
+          }
+          impact="仅会将“待复核”状态的关系标记为“已确认”，已驳回和已确认的关系不会受到影响。"
+          confirmLabel={confirmingAll ? '正在确认…' : '确认全部'}
+          busy={confirmingAll}
+          error={confirmAllError}
+          onClose={() => setConfirmAllOpen(false)}
+          onConfirm={() => void confirmAll()}
+        />
+      )}
     </>
   )
 }

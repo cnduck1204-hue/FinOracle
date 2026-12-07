@@ -1,8 +1,9 @@
 import { isValidElement, memo, useEffect, useId, useState, type ReactNode } from 'react'
 import type { Element, Root } from 'hast'
 import 'katex/dist/katex.min.css'
-import { ExternalLink, ShieldCheck, Star, X } from 'lucide-react'
+import { BookOpen, ExternalLink, GitFork, MessageSquarePlus, ShieldCheck, Star, X } from 'lucide-react'
 import Markdown from 'react-markdown'
+import { Link } from 'react-router-dom'
 import rehypeKatex from 'rehype-katex'
 import remarkGfm from 'remark-gfm'
 import remarkMath from 'remark-math'
@@ -12,6 +13,7 @@ import { errorMessage } from '../lib/api'
 import { formatDate } from '../lib/dates'
 import { citedDocumentIds } from '../lib/graph'
 import { articlePath, pageLabel } from '../lib/ingestion'
+import { normalizeMathDelimiters } from '../lib/math'
 import type {
   ChatAnswerContent,
   ChatCitation,
@@ -39,9 +41,7 @@ function answerMarkdown(
   let tag = 'finoracle-citation'
   while (answer.includes(`<!--${tag}:`)) tag += '-'
   const prefix = `<!--${tag}:`
-  const normalizedMath = answer
-    .replace(/\\\[([\s\S]*?)\\\]/g, (_m, expr: string) => `\n$$\n${expr.trim()}\n$$\n`)
-    .replace(/\\\(([^\n]+?)\\\)/g, (_m, expr: string) => `$${expr}$`)
+  const normalizedMath = normalizeMathDelimiters(answer)
   const markdown = normalizedMath.replace(/\[(\d+)\](?!\()/g, (marker, number: string) =>
     citations.has(Number(number)) ? `${prefix}${number}-->` : marker,
   )
@@ -117,10 +117,12 @@ function CitationPanel({
   id,
   citation,
   close,
+  onFollowUp,
 }: {
   id: string
   citation: ChatCitation
   close: () => void
+  onFollowUp?: (question: string) => void
 }) {
   const { client } = useAuth()
   const sourceId = citation.kind === 'version' ? citation.version.id : citation.chunk_id
@@ -241,16 +243,49 @@ function CitationPanel({
               </div>
             </dl>
           )}
-          {data.version.source_url && (
-            <a
+          <div className="chat-source-links-bar">
+            <Link
               className="chat-source-link"
-              href={data.version.source_url}
-              target="_blank"
-              rel="noreferrer noopener"
+              to={`/library?q=${encodeURIComponent(data.document.title)}`}
             >
-              查看发布依据 <ExternalLink size={12} aria-hidden="true" />
-            </a>
-          )}
+              <BookOpen size={12} aria-hidden="true" />
+              在制度库中打开
+            </Link>
+            <Link
+              className="chat-source-link"
+              to={`/graph?q=${encodeURIComponent(data.document.title)}`}
+            >
+              <GitFork size={12} aria-hidden="true" />
+              查看制度关系图
+            </Link>
+            {onFollowUp && (
+              <button
+                type="button"
+                className="chat-source-link chat-source-link-btn"
+                onClick={() => {
+                  const target =
+                    'content' in data && data.article
+                      ? `请查找与《${data.document.title}》${data.article}相关的条文并解读适用要点。`
+                      : `请总结《${data.document.title}》的核心监管要求。`
+                  onFollowUp(target)
+                  close()
+                }}
+              >
+                <MessageSquarePlus size={12} aria-hidden="true" />
+                追问此条文
+              </button>
+            )}
+            {data.version.source_url && (
+              <a
+                className="chat-source-link"
+                href={data.version.source_url}
+                target="_blank"
+                rel="noreferrer noopener"
+              >
+                查看官方原文 <ExternalLink size={12} aria-hidden="true" />
+              </a>
+            )}
+          </div>
         </>
       )}
       {saveTarget && (
@@ -287,7 +322,7 @@ function AnswerMarkdown({ body }: { body: ReturnType<typeof answerMarkdown> }) {
       skipHtml
       disallowedElements={['img']}
       remarkPlugins={[remarkGfm, remarkMath]}
-      rehypePlugins={[body.rehype, rehypeKatex]}
+      rehypePlugins={[body.rehype, [rehypeKatex, { strict: false }]]}
       components={{
         a: ({ children }) => children,
         pre: ({ children, ...rest }) => {
@@ -355,10 +390,29 @@ const confidenceLevelLabels = {
   low: '低',
 } as const
 
+function buildFollowUpSuggestions(citations: ChatCitation[]): string[] {
+  if (!citations.length) return []
+  const suggestions: string[] = []
+  const first = citations[0]
+  const docTitle = first.document.title
+  if (first.kind !== 'version' && first.article) {
+    suggestions.push(`查找与《${docTitle}》${first.article}相关的制度条文`)
+  }
+  suggestions.push(`根据《${docTitle}》生成一份合规自查清单`)
+  const secondDoc = citations.find((c) => c.document.title !== docTitle)?.document.title
+  if (secondDoc) {
+    suggestions.push(`《${docTitle}》与《${secondDoc}》之间是什么关系？`)
+  } else {
+    suggestions.push(`《${docTitle}》是根据哪些上位法律制定的？`)
+  }
+  return suggestions.slice(0, 3)
+}
+
 export const ChatAnswer = memo(function ChatAnswer({
   outcome,
   live = false,
   favorite,
+  onFollowUp,
 }: {
   outcome: ChatAnswerContent
   live?: boolean
@@ -367,6 +421,7 @@ export const ChatAnswer = memo(function ChatAnswer({
     busy?: boolean
     onToggle: () => void
   }
+  onFollowUp?: (question: string) => void
 }) {
   const sourcePanelId = useId()
   const [selected, setSelected] = useState<ChatCitation | null>(null)
@@ -374,6 +429,7 @@ export const ChatAnswer = memo(function ChatAnswer({
   const citations = new Map(outcome.citations.map((citation) => [citation.number, citation]))
   const answer = answerMarkdown(outcome.answer, citations, selected?.number, sourcePanelId, live)
   const confidence = !live ? outcome.confidence : null
+  const followUps = !live && onFollowUp ? buildFollowUpSuggestions(outcome.citations) : []
 
   return (
     <section
@@ -459,6 +515,24 @@ export const ChatAnswer = memo(function ChatAnswer({
         {!live && outcome.citations.length > 0 && (
           <RelationGraphPanel documentIds={citedDocumentIds(outcome.citations).slice(0, 50)} />
         )}
+        {followUps.length > 0 && onFollowUp && (
+          <div className="chat-followups" aria-label="继续探索">
+            <span className="chat-followup-label">继续追问</span>
+            <div className="chat-followup-list">
+              {followUps.map((item) => (
+                <button
+                  key={item}
+                  type="button"
+                  className="chat-followup-chip"
+                  onClick={() => onFollowUp(item)}
+                >
+                  <MessageSquarePlus size={12} aria-hidden="true" />
+                  <span>{item}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
       </div>
       {selected && (
         <CitationPanel
@@ -466,6 +540,7 @@ export const ChatAnswer = memo(function ChatAnswer({
           key={selected.number}
           citation={selected}
           close={() => setSelected(null)}
+          onFollowUp={onFollowUp}
         />
       )}
     </section>

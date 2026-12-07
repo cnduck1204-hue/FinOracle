@@ -11,10 +11,17 @@ import {
   ArchiveRestore,
   ArrowLeft,
   ArrowUpRight,
+  FileCode2,
+  FileText,
   FolderOpen,
+  Image as ImageIcon,
   Info,
+  Loader2,
+  Paperclip,
   Pencil,
+  ScanText,
   Square,
+  X,
 } from 'lucide-react'
 import { Link, Outlet, useLocation, useMatch, useNavigate, type Path } from 'react-router-dom'
 import { useAuth } from '../auth/AuthProvider'
@@ -31,6 +38,7 @@ import { Notice } from '../components/Notice'
 import { SaveFavoriteDialog, type SaveFavoriteTarget } from '../components/SaveFavoriteDialog'
 import { ApiError, errorMessage } from '../lib/api'
 import type {
+  ChatAttachment,
   ChatExecutionStep,
   ChatSessionSummary,
   ChatSessionUpdate,
@@ -67,6 +75,32 @@ type UnconfirmedTurn = {
 
 type WorkspaceTurn = ChatTurn & {
   preview?: string
+}
+
+type AttachmentVisual = {
+  kind: 'pdf' | 'word' | 'image' | 'text'
+  label: string
+  Icon: typeof FileText
+}
+
+function getAttachmentVisual(fileName: string, fileType?: string): AttachmentVisual {
+  const ext = (fileType || fileName.split('.').pop() || '').toLowerCase()
+  if (ext === 'pdf') return { kind: 'pdf', label: 'PDF', Icon: FileText }
+  if (ext === 'doc' || ext === 'docx') return { kind: 'word', label: ext.toUpperCase(), Icon: FileText }
+  if (['png', 'jpg', 'jpeg', 'webp', 'bmp', 'tif', 'tiff'].includes(ext)) {
+    return { kind: 'image', label: ext.toUpperCase(), Icon: ImageIcon }
+  }
+  return { kind: 'text', label: (ext || 'FILE').toUpperCase(), Icon: FileCode2 }
+}
+
+function parseQuestionAttachments(raw: string): { files: string[]; text: string } {
+  const match = raw.match(/^\[附件：([^\]]+)\]\n?([\s\S]*)$/)
+  if (!match) return { files: [], text: raw }
+  const files = match[1]
+    .split('、')
+    .map((item) => item.trim())
+    .filter(Boolean)
+  return { files, text: match[2].trim() }
 }
 
 function stepKey(step: ChatExecutionStep) {
@@ -258,6 +292,11 @@ function Workspace({
   const [stage, setStage] = useState<'preparing' | 'generating' | null>(null)
   const [stopped, setStopped] = useState(false)
   const [askError, setAskError] = useState<unknown>(null)
+  const [attachments, setAttachments] = useState<ChatAttachment[]>([])
+  const [uploadingFiles, setUploadingFiles] = useState<string[]>([])
+  const [attachmentError, setAttachmentError] = useState<unknown>(null)
+  const [dragOver, setDragOver] = useState(false)
+  const fileInputRef = useRef<HTMLInputElement>(null)
   const [savedTurns, setSavedTurns] = useState<Record<string, FavoriteSourceMatch>>({})
   const [favSaveTarget, setFavSaveTarget] = useState<SaveFavoriteTarget | null>(null)
   const [favBusyKey, setFavBusyKey] = useState<string | null>(null)
@@ -518,7 +557,44 @@ function Workspace({
     setHistoryError(null)
     setSessionActionError(null)
     setAskError(null)
+    setAttachments([])
+    setAttachmentError(null)
     setStopped(false)
+  }
+
+  async function handleAttachmentFiles(files: FileList | null) {
+    if (!files || files.length === 0 || asking || archived || managing) return
+    if (!user) {
+      requestLogin()
+      return
+    }
+    const remainingSlots = Math.max(0, 3 - attachments.length - uploadingFiles.length)
+    if (remainingSlots <= 0) {
+      setAttachmentError(new ApiError('单次提问最多附带 3 个临时文件。', 422, 'TOO_MANY_ATTACHMENTS'))
+      return
+    }
+    const selected = Array.from(files).slice(0, remainingSlots)
+    setAttachmentError(null)
+    for (const file of selected) {
+      setUploadingFiles((prev) => [...prev, file.name])
+      try {
+        const uploaded = await client.uploadChatAttachment(file)
+        setAttachments((prev) => [...prev, uploaded])
+      } catch (error) {
+        setAttachmentError(error)
+      } finally {
+        setUploadingFiles((prev) => {
+          const idx = prev.indexOf(file.name)
+          return idx >= 0 ? [...prev.slice(0, idx), ...prev.slice(idx + 1)] : prev
+        })
+      }
+    }
+    if (fileInputRef.current) fileInputRef.current.value = ''
+  }
+
+  function removeAttachment(id: string) {
+    setAttachments((prev) => prev.filter((item) => item.id !== id))
+    setAttachmentError(null)
   }
 
   async function manageSession(id: string, change: ChatSessionUpdate | 'delete') {
@@ -587,21 +663,37 @@ function Workspace({
 
   async function submitQuestion() {
     const text = question.trim()
-    if (!text || activeRequest.current || waiting || restoreError || archived || managing) return
+    if (
+      !text ||
+      activeRequest.current ||
+      waiting ||
+      restoreError ||
+      archived ||
+      managing ||
+      uploadingFiles.length > 0
+    )
+      return
     if (!user) {
       requestLogin()
       return
     }
+    const currentAttachments = attachments
+    const currentAttachmentIds = currentAttachments.map((item) => item.id)
+    const displayQuestion = currentAttachments.length
+      ? `[附件：${currentAttachments.map((item) => item.file_name).join('、')}]\n${text}`
+      : text
     const controller = new AbortController()
     activeRequest.current = controller
     followingReply.current = true
     updateQuestion('')
+    setAttachments([])
+    setAttachmentError(null)
     setStage('preparing')
     setTurns((previous) => [
       ...previous,
       {
         id: pendingTurnId,
-        question: text,
+        question: displayQuestion,
         state: 'running',
         result: null,
       },
@@ -665,6 +757,7 @@ function Workspace({
         controller.signal,
         id,
         globalThis.crypto?.randomUUID?.(),
+        currentAttachmentIds,
       )
       if (activeRequest.current === controller) {
         const completedId = result.turn_id ?? turnId
@@ -752,7 +845,86 @@ function Workspace({
 
   const composerSection = (
     <div className="workspace-composer-dock">
-      <form className="composer" onSubmit={ask}>
+      <form
+        className={`composer${dragOver ? ' composer-drag-over' : ''}`}
+        onSubmit={ask}
+        onDragOver={(event) => {
+          event.preventDefault()
+          if (!asking && !archived) setDragOver(true)
+        }}
+        onDragLeave={() => setDragOver(false)}
+        onDrop={(event) => {
+          event.preventDefault()
+          setDragOver(false)
+          void handleAttachmentFiles(event.dataTransfer.files)
+        }}
+      >
+        <input
+          ref={fileInputRef}
+          type="file"
+          multiple
+          hidden
+          accept=".pdf,.doc,.docx,.txt,.md,.html,.htm,.png,.jpg,.jpeg,.webp,.bmp,.tif,.tiff"
+          onChange={(event) => void handleAttachmentFiles(event.target.files)}
+        />
+        {(attachments.length > 0 || uploadingFiles.length > 0) && (
+          <div className="composer-attachments" aria-label="已附带临时文件">
+            {attachments.map((item) => {
+              const { kind, label, Icon } = getAttachmentVisual(item.file_name, item.file_type)
+              return (
+                <div
+                  key={item.id}
+                  className={`composer-attachment-card is-${kind}`}
+                  title={item.excerpt}
+                >
+                  <span className={`attachment-icon-box is-${kind}`} aria-hidden="true">
+                    <Icon size={16} />
+                  </span>
+                  <div className="composer-attachment-info">
+                    <span className="composer-attachment-name" title={item.file_name}>
+                      {item.file_name}
+                    </span>
+                    <span className="composer-attachment-meta">
+                      <span className={`attachment-ext-tag is-${kind}`}>{label}</span>
+                      {item.ocr_used && (
+                        <span className="composer-attachment-badge">
+                          <ScanText size={10} aria-hidden="true" />
+                          OCR
+                        </span>
+                      )}
+                      <span>
+                        {item.page_count ? `${item.page_count} 页 · ` : ''}
+                        {item.char_count.toLocaleString()} 字
+                      </span>
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    className="composer-attachment-remove"
+                    aria-label={`移除 ${item.file_name}`}
+                    disabled={asking}
+                    onClick={() => removeAttachment(item.id)}
+                  >
+                    <X size={13} aria-hidden="true" />
+                  </button>
+                </div>
+              )
+            })}
+            {uploadingFiles.map((name, idx) => (
+              <div key={`${name}-${idx}`} className="composer-attachment-card is-loading">
+                <span className="attachment-icon-box is-loading" aria-hidden="true">
+                  <Loader2 size={16} className="spin" />
+                </span>
+                <div className="composer-attachment-info">
+                  <span className="composer-attachment-name" title={name}>
+                    {name}
+                  </span>
+                  <span className="composer-attachment-meta">正在解析 / OCR 识别…</span>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
         <label className="sr-only" htmlFor="question">
           你想了解什么？
         </label>
@@ -761,7 +933,11 @@ function Workspace({
           id="question"
           rows={2}
           enterKeyHint="send"
-          placeholder="输入制度问题，或描述你的业务场景…"
+          placeholder={
+            attachments.length > 0
+              ? '针对上传的文件提问，或要求对比库内现行制度…'
+              : '输入制度问题，或拖入 PDF / 扫描件图片直接提问…'
+          }
           value={question}
           onChange={(event) => updateQuestion(event.target.value)}
           onKeyDown={onComposerKeyDown}
@@ -770,10 +946,28 @@ function Workspace({
           aria-describedby="question-help"
         />
         <div className="composer-bottom">
-          <span className="composer-scope-pill">
-            <FolderOpen size={13} aria-hidden="true" />
-            全部已发布制度
-          </span>
+          <div className="composer-tools-left">
+            <button
+              type="button"
+              className="composer-attach-btn"
+              disabled={asking || archived || managing || attachments.length + uploadingFiles.length >= 3}
+              title="上传临时文件或扫描件图片（PDF / Word / TXT / 图片自动 OCR，最多 3 个）"
+              onClick={() => {
+                if (!user) {
+                  requestLogin()
+                  return
+                }
+                fileInputRef.current?.click()
+              }}
+            >
+              <Paperclip size={13} aria-hidden="true" />
+              上传文件 / OCR
+            </button>
+            <span className="composer-scope-pill">
+              <FolderOpen size={13} aria-hidden="true" />
+              全部已发布制度
+            </span>
+          </div>
           {asking ? (
             <button key="stop" className="btn btn-danger" type="button" onClick={stop}>
               <Square size={12} aria-hidden="true" />
@@ -785,7 +979,12 @@ function Workspace({
               className="btn btn-primary"
               type="submit"
               disabled={
-                !question.trim() || waiting || Boolean(restoreError) || archived || managing
+                !question.trim() ||
+                waiting ||
+                Boolean(restoreError) ||
+                archived ||
+                managing ||
+                uploadingFiles.length > 0
               }
             >
               发送问题
@@ -797,10 +996,17 @@ function Workspace({
       <div className="composer-caption">
         <span id="question-help">
           <Info size={12} aria-hidden="true" />
-          回答附带制度出处，可打开引用核对原文。Enter 发送，Shift+Enter 换行。
+          支持上传 PDF / Word / 图片扫描件（自动 OCR）联合库内现行制度问答。Enter 发送，Shift+Enter 换行。
         </span>
         <span className="composer-count">{question.length} / 2000</span>
       </div>
+      {Boolean(attachmentError) && (
+        <div className="admin-inline-notice">
+          <Notice kind="error" error={attachmentError}>
+            {errorMessage(attachmentError)}
+          </Notice>
+        </div>
+      )}
       {Boolean(askError) && (
         <div className="admin-inline-notice">
           <Notice kind="error" error={askError}>
@@ -980,9 +1186,32 @@ function Workspace({
                       const outcome = turn.preview
                         ? { answer: turn.preview, citations: [] }
                         : turn.result
+                      const parsedQuestion = parseQuestionAttachments(turn.question)
                       return (
                         <article className="chat-turn" key={turn.id}>
-                          <p className="chat-turn-question">{turn.question}</p>
+                          <div className="chat-turn-question">
+                            {parsedQuestion.files.length > 0 && (
+                              <div className="chat-turn-attachments" aria-label="本轮附带文件">
+                                {parsedQuestion.files.map((fname, idx) => {
+                                  const { kind, label, Icon } = getAttachmentVisual(fname)
+                                  return (
+                                    <span
+                                      key={`${fname}-${idx}`}
+                                      className={`chat-turn-file-chip is-${kind}`}
+                                      title={fname}
+                                    >
+                                      <span className={`attachment-icon-mini is-${kind}`} aria-hidden="true">
+                                        <Icon size={13} />
+                                      </span>
+                                      <span className="chat-turn-file-name">{fname}</span>
+                                      <span className={`attachment-ext-tag is-${kind}`}>{label}</span>
+                                    </span>
+                                  )
+                                })}
+                              </div>
+                            )}
+                            {parsedQuestion.text && <p className="chat-turn-question-text">{parsedQuestion.text}</p>}
+                          </div>
                           <div className="chat-turn-assistant">
                             {turn.state === 'running' && (
                               <p
@@ -1004,6 +1233,11 @@ function Workspace({
                               <ChatAnswer
                                 outcome={outcome}
                                 live={turn === latestTurn && asking && turn.state === 'running'}
+                                onFollowUp={
+                                  turn === latestTurn && !asking && !archived
+                                    ? chooseStarter
+                                    : undefined
+                                }
                                 favorite={
                                   sessionId &&
                                   turn.state !== 'running' &&
