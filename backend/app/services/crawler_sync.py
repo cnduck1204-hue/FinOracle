@@ -7,7 +7,7 @@ import logging
 import re
 import tempfile
 from collections.abc import Callable
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 from uuid import UUID, uuid4
@@ -49,15 +49,75 @@ Clock = Callable[[], datetime]
 _ERROR_LIMIT = 1000
 _TITLE_LIMIT = 255
 _FILE_STEM_LIMIT = 180
+# 剥离开头的方括号公告/文号前缀，例如“【证监会公告〔2026〕8号】上市公司董事会秘书监管规则”
+_LEADING_BRACKET_PREFIX = re.compile(r"^\s*[【\[][^】\]]{1,40}[】\]]\s*")
 # 仅剥离末尾的年份/修订版次括注，保留“（试行）”等区分不同制度的标记
 _REVISION_SUFFIX = re.compile(
-    r"\s*[（(]\s*\d{4}\s*年?(?:第[一二三四五六七八九十\d]+次)?(?:修订|修正|颁布|发布|通过|施行|版)\s*[）)]\s*$"
+    r"\s*[（(]\s*(?P<year>\d{4})\s*年?(?:第[一二三四五六七八九十\d]+次)?(?:修订|修正|颁布|发布|通过|施行|版)\s*[）)]\s*$"
 )
+_YEAR_IN_TEXT = re.compile(r"(19\d{2}|20\d{2})")
+# 这些官方站点的每份发文都对应独立不可变 URL（docId / 时间戳文件名 / content_id）；
+# 修订后会发布新 URL，而部分站点（如 NFRA）每次下载会动态生成 PDF 导致 SHA-256 漂移。
+_IMMUTABLE_URL_ADAPTERS = frozenset({"nfra", "csrc", "szse", "gov_cn", "pbc", "safe"})
 
 
 def _dedup_title_key(title: str) -> str:
-    stripped = _REVISION_SUFFIX.sub("", title.strip())
+    stripped = _LEADING_BRACKET_PREFIX.sub("", title.strip())
+    stripped = _REVISION_SUFFIX.sub("", stripped)
     return canonical_key(stripped)
+
+
+def _extract_revision_year(title: str | None) -> int | None:
+    if not title:
+        return None
+    text = title.strip()
+    if text.lower().endswith((".pdf", ".md", ".docx", ".doc")):
+        text = text.rsplit(".", 1)[0]
+    match = _REVISION_SUFFIX.search(text)
+    if match is None:
+        return None
+    return int(match.group("year"))
+
+
+def _build_ingested_title_index(
+    rows: list[tuple[UUID, str, str | None, str | None, date | None, date | None]],
+) -> dict[str, int]:
+    """构建 {规范化制度名: 库内已知最大年份(无年份则为 0)}，供增量跳过已入库制度。"""
+    index: dict[str, int] = {}
+    for _doc_id, title, file_name, doc_number, pub_date, eff_date in rows:
+        key = _dedup_title_key(title)
+        if not key or is_generic(key):
+            continue
+        years: list[int] = []
+        for candidate in (title, file_name):
+            y = _extract_revision_year(candidate)
+            if y is not None:
+                years.append(y)
+        if doc_number:
+            for m in _YEAR_IN_TEXT.finditer(doc_number):
+                years.append(int(m.group(1)))
+        if pub_date is not None:
+            years.append(pub_date.year)
+        if eff_date is not None:
+            years.append(eff_date.year)
+        max_year = max(years, default=0)
+        if key not in index or max_year > index[key]:
+            index[key] = max_year
+    return index
+
+
+def _is_title_already_ingested(
+    title: str | None, ingested_max_year: dict[str, int]
+) -> bool:
+    if not title or not title.strip():
+        return False
+    key = _dedup_title_key(title)
+    if not key or is_generic(key) or key not in ingested_max_year:
+        return False
+    rev_year = _extract_revision_year(title)
+    if rev_year is None:
+        return True
+    return ingested_max_year[key] >= rev_year
 
 
 def _config_from_source(source: CrawlSource) -> CrawlConfig:
@@ -156,18 +216,45 @@ async def execute_crawl_run(
             return
         config = _config_from_source(source)
         source_id = source.id
+        source_adapter = source.adapter
         source_issuer = source.default_issuer
         source_category = source.default_category
         source_tags = list(source.default_tags) if source.default_tags else None
         created_by = run.created_by
+        raw_known_urls = await CrawlItemRepository(session).list_known_urls(source_id)
+        ingested_rows = await DocumentRepository(session).list_ingested_title_metadata()
+
+    own_known_urls: set[str] = set()
+    for url in raw_known_urls:
+        try:
+            own_known_urls.add(normalize_url(url))
+        except ValueError:
+            own_known_urls.add(url)
+    ingested_max_year = _build_ingested_title_index(ingested_rows)
+    is_immutable_adapter = source_adapter in _IMMUTABLE_URL_ADAPTERS
+
+    def _should_skip(url: str, title: str | None) -> bool:
+        if is_immutable_adapter:
+            if url in own_known_urls:
+                return True
+            return _is_title_already_ingested(title, ingested_max_year)
+        # generic 适配器：同源同 URL 保留原地更新检测，仅跨来源已入库同名制度自动跳过
+        if url in own_known_urls:
+            return False
+        return _is_title_already_ingested(title, ingested_max_year)
 
     try:
         fetcher = fetcher_factory(config) if fetcher_factory else None
         outcome: CrawlOutcome = await run_sync_to_completion(
-            crawl_source, config, fetcher=fetcher
+            crawl_source, config, fetcher=fetcher, should_skip=_should_skip
         )
 
-        counts = {"created": 0, "updated": 0, "unchanged": 0, "failed": 0}
+        counts = {
+            "created": 0,
+            "updated": 0,
+            "unchanged": outcome.skipped_existing,
+            "failed": 0,
+        }
 
         for doc in outcome.documents:
             status = await _sync_single_document(
@@ -180,6 +267,7 @@ async def execute_crawl_run(
                 default_category=source_category,
                 default_tags=source_tags,
                 created_by=created_by,
+                ingested_max_year=ingested_max_year,
                 clock=clock,
             )
             counts[status if status in counts else "failed"] += 1
@@ -200,7 +288,9 @@ async def execute_crawl_run(
             source_id=source_id,
             status="succeeded",
             finished_at=clock(),
-            discovered_count=len(outcome.documents) + len(outcome.failures),
+            discovered_count=len(outcome.documents)
+            + len(outcome.failures)
+            + outcome.skipped_existing,
             counts=counts,
         )
     except Exception as exc:
@@ -259,6 +349,7 @@ async def _sync_single_document(
     default_category: str | None,
     default_tags: list[str] | None,
     created_by: UUID | None,
+    ingested_max_year: dict[str, int] | None = None,
     clock: Clock,
 ) -> str:
     url_hash = url_digest(doc.download_url)
@@ -318,7 +409,10 @@ async def _sync_single_document(
                         existing_ver = await versions_repo.get_by_sha256(
                             candidate_id, doc.sha256
                         )
-                        if existing_ver is not None:
+                        if existing_ver is not None or (
+                            ingested_max_year is not None
+                            and _is_title_already_ingested(title, ingested_max_year)
+                        ):
                             is_new = item is None
                             if item is None:
                                 item = CrawlItem(
@@ -335,7 +429,8 @@ async def _sync_single_document(
                             item.last_status = "unchanged"
                             item.last_error = None
                             item.document_id = candidate_id
-                            item.latest_version_id = existing_ver.id
+                            if existing_ver is not None:
+                                item.latest_version_id = existing_ver.id
                             item.last_seen_at = now
                             if is_new:
                                 await items.add(item)

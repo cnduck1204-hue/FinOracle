@@ -43,6 +43,24 @@ class DocumentRepository:
         ).all()
         return [(row[0], row[1]) for row in rows]
 
+    async def list_ingested_title_metadata(
+        self,
+    ) -> list[tuple[UUID, str, str | None, str | None, date | None, date | None]]:
+        """返回已有版本的制度标题与版本年份元数据，用于增量采集自动跳过已入库制度。"""
+        rows = (
+            await self.session.execute(
+                select(
+                    Document.id,
+                    Document.title,
+                    DocumentVersion.file_name,
+                    DocumentVersion.document_number,
+                    DocumentVersion.published_date,
+                    DocumentVersion.effective_date,
+                ).join(DocumentVersion, DocumentVersion.document_id == Document.id)
+            )
+        ).all()
+        return [(r[0], r[1], r[2], r[3], r[4], r[5]) for r in rows]
+
     async def list_page(
         self,
         *,
@@ -345,6 +363,22 @@ class VersionIndexRepository:
 class DocumentChunkRepository:
     def __init__(self, session: AsyncSession) -> None:
         self.session = session
+
+    async def get_for_version(
+        self,
+        version_id: UUID,
+        chunk_id: int,
+        *,
+        ingest: str = DEFAULT_INGEST,
+    ) -> DocumentChunk | None:
+        result = await self.session.execute(
+            select(DocumentChunk).where(
+                DocumentChunk.id == chunk_id,
+                DocumentChunk.version_id == version_id,
+                DocumentChunk.ingest == ingest,
+            )
+        )
+        return result.scalar_one_or_none()
 
     async def replace_for_version(
         self,

@@ -23,7 +23,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base, utc_now
 
-CrawlAdapter = Literal["generic", "szse", "nfra", "csrc", "gov_cn"]
+CrawlAdapter = Literal["generic", "szse", "nfra", "csrc", "gov_cn", "pbc", "safe"]
 CrawlSourceStatus = Literal["idle", "queued", "running", "succeeded", "failed"]
 CrawlTrigger = Literal["manual", "scheduled"]
 CrawlRunStatus = Literal["queued", "running", "succeeded", "failed"]

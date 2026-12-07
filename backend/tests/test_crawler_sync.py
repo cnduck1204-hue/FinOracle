@@ -468,3 +468,220 @@ def test_deleted_crawl_item_not_recreated_when_content_unchanged():
                 assert len(list((await session.scalars(select(Document))).all())) == 0
 
     asyncio.run(scenario())
+
+
+def test_nfra_incremental_skips_known_urls_and_advances_to_new_items():
+    """NFRA 等不可变 URL 源在增量采集时自动跳过已采 URL，不占用 max_tasks 且不因动态 PDF 重复建版本。"""
+
+    class _NfraFetcher:
+        def __init__(self, pdf_payload: bytes) -> None:
+            self.pdf_payload = pdf_payload
+            self.downloaded_urls: list[str] = []
+
+        def get(self, url: str, *, robots: bool = True) -> FetchResult:
+            if "guizhang.html" in url:
+                return FetchResult(
+                    body=b"<html><body></body></html>",
+                    final_url=url,
+                    headers={"Content-Type": "text/html; charset=utf-8"},
+                    encoding="utf-8",
+                )
+            self.downloaded_urls.append(url)
+            return FetchResult(
+                body=self.pdf_payload,
+                final_url=url,
+                headers={"Content-Type": "application/pdf"},
+                encoding="utf-8",
+            )
+
+        def post_json(
+            self, url: str, payload: dict[str, object], *, robots: bool = True
+        ) -> FetchResult:
+            body = (
+                '{"rptCode": 200, "data": {"total": 2, "lists": ['
+                '{"docId": "1001", "itemId": "4214", "docTitle": "规章一办法"},'
+                '{"docId": "1002", "itemId": "4214", "docTitle": "规章二办法"}'
+                "]}}"
+            ).encode("utf-8")
+            return FetchResult(
+                body=body,
+                final_url=url,
+                headers={"Content-Type": "application/json; charset=utf-8"},
+                encoding="utf-8",
+            )
+
+    async def scenario():
+        async with _open_env() as (sessions, storage):
+            seed = "https://www.nfra.gov.cn/cn/view/pages/zhengwuxinxi/guizhang.html"
+            pdf1 = "https://www.nfra.gov.cn/cbircweb/download/downloadguizPdf?docId=1001"
+            pdf2 = "https://www.nfra.gov.cn/cbircweb/download/downloadguizPdf?docId=1002"
+            source_id = uuid4()
+            async with sessions() as session, session.begin():
+                session.add(
+                    CrawlSource(
+                        id=source_id,
+                        name="NFRA增量源",
+                        adapter="nfra",
+                        enabled=True,
+                        allowed_hosts=["www.nfra.gov.cn"],
+                        seeds=[seed],
+                        link_pattern=r"^https://www\.nfra\.gov\.cn/cbircweb/download/downloadguizPdf\?docId=",
+                        max_depth=1,
+                        max_tasks=2,  # 1 种子 + 1 篇新制度
+                        interval_seconds=0,
+                    )
+                )
+
+            f1 = _NfraFetcher(PDF_V1)
+            run1_id = uuid4()
+            async with sessions() as session, session.begin():
+                session.add(CrawlRun(id=run1_id, source_id=source_id, trigger="manual"))
+            await execute_crawl_run(
+                run1_id, sessions, storage, fetcher_factory=lambda _c: f1
+            )
+            assert f1.downloaded_urls == [pdf1]
+
+            # 第二轮即使 PDF_V2 字节不同（模拟动态 PDF），也不应重下 pdf1，而应跳过并抓取 pdf2
+            f2 = _NfraFetcher(PDF_V2)
+            run2_id = uuid4()
+            async with sessions() as session, session.begin():
+                session.add(CrawlRun(id=run2_id, source_id=source_id, trigger="manual"))
+            await execute_crawl_run(
+                run2_id, sessions, storage, fetcher_factory=lambda _c: f2
+            )
+            assert f2.downloaded_urls == [pdf2]
+
+            async with sessions() as session:
+                run2 = await session.get(CrawlRun, run2_id)
+                assert run2 is not None
+                assert (
+                    run2.discovered_count,
+                    run2.created_count,
+                    run2.updated_count,
+                    run2.unchanged_count,
+                ) == (2, 1, 0, 1)
+                docs = list((await session.scalars(select(Document))).all())
+                assert len(docs) == 2
+
+    asyncio.run(scenario())
+
+
+def test_incremental_skips_already_ingested_library_titles_unless_newer_revision():
+    """库内已有版本的同名制度在发现阶段自动跳过且不占配额；有更新修订年份的仍会采集为新版本。"""
+    from datetime import date
+
+    async def scenario():
+        async with _open_env() as (sessions, storage):
+            seed = "https://investor.szse.cn/lawrules/index.html"
+            pdf_cap = "https://investor.szse.cn/lawrules/P1.pdf"
+            pdf_aml_old = "https://investor.szse.cn/lawrules/P2.pdf"
+            pdf_aml_new = "https://investor.szse.cn/lawrules/P3.pdf"
+            pdf_brand_new = "https://investor.szse.cn/lawrules/P4.pdf"
+            html_body = (
+                "<html><body>"
+                f'<a href="{pdf_cap}">【证监会公告〔2026〕8号】商业银行资本管理办法</a>'
+                f'<a href="{pdf_aml_old}">中华人民共和国反洗钱法（2006年修订）</a>'
+                f'<a href="{pdf_aml_new}">中华人民共和国反洗钱法（2024年修订）</a>'
+                f'<a href="{pdf_brand_new}">证券经纪业务管理办法</a>'
+                "</body></html>"
+            ).encode("utf-8")
+
+            cap_id = uuid4()
+            aml_id = uuid4()
+            source_id = uuid4()
+            async with sessions() as session, session.begin():
+                session.add(Document(id=cap_id, title="商业银行资本管理办法"))
+                session.add(
+                    DocumentVersion(
+                        document_id=cap_id,
+                        status="published",
+                        published_date=date(2023, 10, 26),
+                        file_name="商业银行资本管理办法.pdf",
+                        file_type="pdf",
+                        size_bytes=100,
+                        sha256="a" * 64,
+                        object_key="orig/cap.pdf",
+                        parse_options={},
+                    )
+                )
+                session.add(Document(id=aml_id, title="中华人民共和国反洗钱法"))
+                session.add(
+                    DocumentVersion(
+                        document_id=aml_id,
+                        status="published",
+                        published_date=date(2006, 10, 31),
+                        file_name="中华人民共和国反洗钱法.pdf",
+                        file_type="pdf",
+                        size_bytes=100,
+                        sha256="b" * 64,
+                        object_key="orig/aml.pdf",
+                        parse_options={},
+                    )
+                )
+                session.add(
+                    CrawlSource(
+                        id=source_id,
+                        name="深交所法律",
+                        adapter="szse",
+                        enabled=True,
+                        allowed_hosts=["investor.szse.cn"],
+                        seeds=[seed],
+                        link_pattern=r"\.pdf($|\?)",
+                        max_depth=1,
+                        max_tasks=3,  # 1 种子 + 2 篇新文件
+                        interval_seconds=0,
+                    )
+                )
+
+            fetched: list[str] = []
+
+            class _TrackingFetcher(_ScriptedFetcher):
+                def get(self, url: str, *, robots: bool = True) -> FetchResult:
+                    fetched.append(url)
+                    return super().get(url, robots=robots)
+
+            run_id = uuid4()
+            async with sessions() as session, session.begin():
+                session.add(CrawlRun(id=run_id, source_id=source_id, trigger="manual"))
+
+            await execute_crawl_run(
+                run_id,
+                sessions,
+                storage,
+                fetcher_factory=lambda _c: _TrackingFetcher(
+                    {
+                        seed: FetchResult(
+                            body=html_body,
+                            final_url=seed,
+                            headers={"Content-Type": "text/html; charset=utf-8"},
+                            encoding="utf-8",
+                        ),
+                        pdf_aml_new: FetchResult(
+                            body=PDF_V1,
+                            final_url=pdf_aml_new,
+                            headers={"Content-Type": "application/pdf"},
+                            encoding="utf-8",
+                        ),
+                        pdf_brand_new: FetchResult(
+                            body=PDF_V2,
+                            final_url=pdf_brand_new,
+                            headers={"Content-Type": "application/pdf"},
+                            encoding="utf-8",
+                        ),
+                    }
+                ),
+            )
+
+            # 已入库的 pdf_cap 与 pdf_aml_old 未被下载，且不占用 max_tasks 配额
+            assert fetched == [seed, pdf_aml_new, pdf_brand_new]
+            async with sessions() as session:
+                run = await session.get(CrawlRun, run_id)
+                assert run is not None
+                assert (
+                    run.discovered_count,
+                    run.created_count,
+                    run.updated_count,
+                    run.unchanged_count,
+                ) == (4, 1, 1, 2)
+
+    asyncio.run(scenario())

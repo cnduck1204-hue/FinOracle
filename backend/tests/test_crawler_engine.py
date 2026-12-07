@@ -15,6 +15,10 @@ from app.crawler import (
     extract_gov_cn_search_payload,
     extract_links,
     extract_nfra_rules_payload,
+    extract_pbc_article_markdown,
+    extract_pbc_list_page,
+    extract_safe_article_markdown,
+    extract_safe_list_page,
     normalize_url,
     validate_host_ssrf,
 )
@@ -567,3 +571,179 @@ def test_title_include_and_exclude_patterns_filter_non_regulations():
     outcome = crawl_source(config, fetcher=fetcher)
     assert len(outcome.failures) == 0
     assert [doc.download_url for doc in outcome.documents] == [keep_url, keep_print_url]
+
+
+def test_pbc_adapter_paginates_skips_and_extracts_markdown():
+    seed = "http://www.pbc.gov.cn/tiaofasi/144941/144957/index.html"
+    page2 = "http://www.pbc.gov.cn/tiaofasi/144941/144957/21892-2.html"
+    art1 = "http://www.pbc.gov.cn/tiaofasi/144941/144957/2026112716494015022/index.html"
+    art2 = "http://www.pbc.gov.cn/tiaofasi/144941/144957/5414094/index.html"
+
+    page1_html = f"""
+    <html><body>
+      <a href="/tiaofasi/144941/144957/2026112716494015022/index.html">中国人民银行令〔2026〕第5号（人民币存贷款利率管理规定）</a>
+      <a style="cursor:pointer" tagname="/tiaofasi/144941/144957/21892-2.html" class="pagingNormal">下一页</a>
+    </body></html>
+    """
+    page2_html = """
+    <html><body>
+      <a href="/tiaofasi/144941/144957/5414094/index.html">中国人民银行令〔2024〕第4号（非银行支付机构监督管理条例实施...</a>
+    </body></html>
+    """
+    art2_html = """
+    <html>
+      <head><title>中国人民银行令〔2024〕第4号（非银行支付机构监督管理条例实施细则）</title></head>
+      <body>
+        <h2>中国人民银行令〔2024〕第4号（非银行支付机构监督管理条例实施细则）</h2>
+        <div id="zoom">
+          <p>第一章 总则</p>
+          <p>第一条 为了规范非银行支付机构监督管理，根据有关法律法规制定本细则。</p>
+        </div>
+      </body>
+    </html>
+    """
+
+    items1, next_url = extract_pbc_list_page(page1_html, seed)
+    assert len(items1) == 1
+    assert items1[0][0] == art1
+    assert next_url == page2
+
+    full_title, md = extract_pbc_article_markdown(art2_html, title="截断标题...")
+    assert full_title == "中国人民银行令〔2024〕第4号（非银行支付机构监督管理条例实施细则）"
+    assert md is not None and "第一条 为了规范非银行支付机构监督管理" in md
+
+    fetcher = _FakeFetcher(
+        responses={
+            seed: FetchResult(
+                body=page1_html.encode("utf-8"),
+                final_url=seed,
+                headers={"Content-Type": "text/html; charset=utf-8"},
+                encoding="utf-8",
+            ),
+            page2: FetchResult(
+                body=page2_html.encode("utf-8"),
+                final_url=page2,
+                headers={"Content-Type": "text/html; charset=utf-8"},
+                encoding="utf-8",
+            ),
+            art2: FetchResult(
+                body=art2_html.encode("utf-8"),
+                final_url=art2,
+                headers={"Content-Type": "text/html; charset=utf-8"},
+                encoding="utf-8",
+            ),
+        }
+    )
+    config = CrawlConfig(
+        adapter="pbc",
+        allowed_hosts=("www.pbc.gov.cn",),
+        seeds=(seed,),
+        link_pattern=r"^https?://www\.pbc\.gov\.cn/tiaofasi/144941/\d+/\d+/index\.html$",
+        max_depth=1,
+        max_tasks=2,  # 1 种子 + 1 篇新规章
+        interval_seconds=0,
+        allow_private_ips=True,
+    )
+    # 模拟 art1 已入库，跳过 art1 后自动翻到第 2 页抓 art2 并还原完整标题
+    outcome = crawl_source(
+        config,
+        fetcher=fetcher,
+        should_skip=lambda url, _title: url == art1,
+    )
+    assert len(outcome.failures) == 0
+    assert outcome.skipped_existing == 1
+    assert len(outcome.documents) == 1
+    assert outcome.documents[0].download_url == art2
+    assert outcome.documents[0].file_type == "md"
+    assert (
+        outcome.documents[0].title
+        == "中国人民银行令〔2024〕第4号（非银行支付机构监督管理条例实施细则）"
+    )
+    assert art1 not in fetcher.calls
+
+
+def test_safe_adapter_paginates_skips_and_extracts_markdown():
+    seed = "https://www.safe.gov.cn/safe/zcfg/index.html"
+    page2 = "https://www.safe.gov.cn/safe/zcfg/index_2.html"
+    art1 = "https://www.safe.gov.cn/safe/2026/0929/27935.html"
+    art2 = "https://www.safe.gov.cn/safe/2024/1227/25585.html"
+
+    page1_html = """
+    <html><body>
+      <a href="/safe/2026/0929/27935.html">外汇领域行刑反向衔接工作指引</a>
+      <a href="/safe/zcfg/index_2.html" title="下一页">下一页</a>
+    </body></html>
+    """
+    page2_html = """
+    <html><body>
+      <a href="/safe/2024/1227/25585.html">国家外汇管理局关于印发《银行外汇风险交易报告管理办法（试行）...</a>
+    </body></html>
+    """
+    art2_html = """
+    <html>
+      <head><title>国家外汇管理局关于印发《银行外汇风险交易报告管理办法（试行）》的通知_政策法规_国家外汇管理局门户网站</title></head>
+      <body>
+        <div id="content" class="detail_content">
+          <p>第一条 为加强银行外汇风险交易管理，防范跨境资金流动风险，制定本办法。</p>
+          <p>第二条 银行应当建立健全外汇风险交易监测与报告机制。</p>
+        </div>
+      </body>
+    </html>
+    """
+
+    items1, next_url = extract_safe_list_page(page1_html, seed)
+    assert len(items1) == 1
+    assert items1[0][0] == art1
+    assert next_url == page2
+
+    full_title, md = extract_safe_article_markdown(art2_html, title="截断标题...")
+    assert full_title == "国家外汇管理局关于印发《银行外汇风险交易报告管理办法（试行）》的通知"
+    assert md is not None and "第一条 为加强银行外汇风险交易管理" in md
+
+    fetcher = _FakeFetcher(
+        responses={
+            seed: FetchResult(
+                body=page1_html.encode("utf-8"),
+                final_url=seed,
+                headers={"Content-Type": "text/html; charset=utf-8"},
+                encoding="utf-8",
+            ),
+            page2: FetchResult(
+                body=page2_html.encode("utf-8"),
+                final_url=page2,
+                headers={"Content-Type": "text/html; charset=utf-8"},
+                encoding="utf-8",
+            ),
+            art2: FetchResult(
+                body=art2_html.encode("utf-8"),
+                final_url=art2,
+                headers={"Content-Type": "text/html; charset=utf-8"},
+                encoding="utf-8",
+            ),
+        }
+    )
+    config = CrawlConfig(
+        adapter="safe",
+        allowed_hosts=("www.safe.gov.cn",),
+        seeds=(seed,),
+        link_pattern=r"^https://www\.safe\.gov\.cn/safe/\d{4}/\d{4}/\d+\.html$",
+        max_depth=1,
+        max_tasks=2,
+        interval_seconds=0,
+        allow_private_ips=True,
+    )
+    outcome = crawl_source(
+        config,
+        fetcher=fetcher,
+        should_skip=lambda url, _title: url == art1,
+    )
+    assert len(outcome.failures) == 0
+    assert outcome.skipped_existing == 1
+    assert len(outcome.documents) == 1
+    assert outcome.documents[0].download_url == art2
+    assert outcome.documents[0].file_type == "md"
+    assert (
+        outcome.documents[0].title
+        == "国家外汇管理局关于印发《银行外汇风险交易报告管理办法（试行）》的通知"
+    )
+    assert art1 not in fetcher.calls

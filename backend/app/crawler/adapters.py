@@ -352,12 +352,244 @@ def extract_gov_cn_search_payload(
     return items, max_bucket_total
 
 
+_PBC_ARTICLE_PATH_RE = re.compile(r"/tiaofasi/\d+/\d+/\d{5,}/index\.html$", re.IGNORECASE)
+_PBC_NEXT_PAGE_RE = re.compile(
+    r"""<a\b[^>]*?(?:tagname\s*=\s*["']([^"']+\.html)["']|onclick\s*=\s*["'][^"']*queryArticleByCondition\([^,]+,\s*['"]([^'"]+\.html)['"]\))[^>]*>\s*下一页\s*</a>""",
+    re.IGNORECASE | re.DOTALL,
+)
+_PBC_H2_RE = re.compile(r"<h2\b[^>]*>(.*?)</h2>", re.IGNORECASE | re.DOTALL)
+_PBC_TITLE_TAG_RE = re.compile(r"<title\b[^>]*>(.*?)</title>", re.IGNORECASE | re.DOTALL)
+
+
+class _PbcArticleParser(HTMLParser):
+    """提取中国人民银行条法司详情页 `#zoom` 正文容器并转为纯文本段落。"""
+
+    _SKIP_TAGS = {"script", "style", "noscript"}
+    _BLOCK_TAGS = {"p", "div", "br", "tr", "li", "h1", "h2", "h3", "h4", "h5", "h6"}
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=False)
+        self._capture_depth = 0
+        self._skip_depth = 0
+        self._chunks: list[str] = []
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        tag_lower = tag.lower()
+        attr_map = {k.lower(): (v or "") for k, v in attrs}
+        if self._capture_depth == 0:
+            if attr_map.get("id", "").strip().lower() == "zoom":
+                self._capture_depth = 1
+            return
+        self._capture_depth += 1
+        if tag_lower in self._SKIP_TAGS:
+            self._skip_depth += 1
+        elif self._skip_depth == 0 and tag_lower == "br":
+            self._chunks.append("\n")
+
+    def handle_endtag(self, tag: str) -> None:
+        if self._capture_depth == 0:
+            return
+        tag_lower = tag.lower()
+        if tag_lower in self._SKIP_TAGS and self._skip_depth > 0:
+            self._skip_depth -= 1
+        elif self._skip_depth == 0 and tag_lower in self._BLOCK_TAGS:
+            self._chunks.append("\n\n")
+        self._capture_depth -= 1
+
+    def handle_data(self, data: str) -> None:
+        if self._capture_depth > 0 and self._skip_depth == 0:
+            self._chunks.append(data)
+
+    def render(self) -> str:
+        raw = html.unescape("".join(self._chunks))
+        lines = [
+            re.sub(r"[ \t\u00a0\u3000]+", " ", line).strip()
+            for line in raw.splitlines()
+        ]
+        paragraphs = [line for line in lines if line]
+        return "\n\n".join(paragraphs).strip()
+
+
+def extract_pbc_list_page(
+    html_text: str,
+    base_url: str,
+) -> tuple[list[StructuredRuleItem], str | None]:
+    """解析中国人民银行条法司栏目列表页，返回 (文章列表, 下一页 URL)。"""
+    items: list[StructuredRuleItem] = []
+    seen_urls: set[str] = set()
+    for href, link_title in extract_html_links(html_text):
+        abs_url = urljoin(base_url, href.strip())
+        if not _PBC_ARTICLE_PATH_RE.search(abs_url):
+            continue
+        cleaned = html.unescape(link_title).strip()
+        if not cleaned or cleaned in ("更多", "更多>>"):
+            continue
+        if abs_url in seen_urls:
+            continue
+        seen_urls.add(abs_url)
+        items.append((abs_url, cleaned, base_url))
+
+    next_url: str | None = None
+    match = _PBC_NEXT_PAGE_RE.search(html_text)
+    if match:
+        raw_next = (match.group(1) or match.group(2) or "").strip()
+        if raw_next:
+            next_url = urljoin(base_url, raw_next)
+    return items, next_url
+
+
+def extract_pbc_article_markdown(
+    html_text: str,
+    *,
+    title: str | None = None,
+) -> tuple[str | None, str | None]:
+    """从人民银行条法司详情页提取完整标题与正文 Markdown；无正文返回 (None, None)。"""
+    parser = _PbcArticleParser()
+    parser.feed(html_text)
+    body = parser.render()
+    if len(body) < 20:
+        return None, None
+
+    resolved_title = (title or "").strip()
+    h2_match = _PBC_H2_RE.search(html_text)
+    if h2_match:
+        candidate = html.unescape(_HTML_TAG_RE.sub("", h2_match.group(1))).strip()
+        if candidate:
+            resolved_title = candidate
+    if not resolved_title:
+        t_match = _PBC_TITLE_TAG_RE.search(html_text)
+        if t_match:
+            resolved_title = html.unescape(_HTML_TAG_RE.sub("", t_match.group(1))).strip()
+
+    if resolved_title and not body.startswith(resolved_title):
+        md = f"# {resolved_title}\n\n{body}\n"
+    else:
+        md = f"{body}\n"
+    return resolved_title or None, md
+
+
+_SAFE_ARTICLE_PATH_RE = re.compile(r"/safe/\d{4}/\d{4}/\d+\.html$", re.IGNORECASE)
+_SAFE_NEXT_PAGE_RE = re.compile(
+    r"""<a\b[^>]*?href\s*=\s*["']([^"']+\.html)["'][^>]*>\s*下一页\s*</a>""",
+    re.IGNORECASE | re.DOTALL,
+)
+_SAFE_TITLE_TAG_RE = re.compile(r"<title\b[^>]*>(.*?)</title>", re.IGNORECASE | re.DOTALL)
+
+
+class _SafeArticleParser(HTMLParser):
+    """提取国家外汇管理局详情页 `#content` 正文容器并转为纯文本段落。"""
+
+    _SKIP_TAGS = {"script", "style", "noscript"}
+    _BLOCK_TAGS = {"p", "div", "br", "tr", "li", "h1", "h2", "h3", "h4", "h5", "h6"}
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=False)
+        self._capture_depth = 0
+        self._skip_depth = 0
+        self._chunks: list[str] = []
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        tag_lower = tag.lower()
+        attr_map = {k.lower(): (v or "") for k, v in attrs}
+        if self._capture_depth == 0:
+            if attr_map.get("id", "").strip().lower() == "content":
+                self._capture_depth = 1
+            return
+        self._capture_depth += 1
+        if tag_lower in self._SKIP_TAGS:
+            self._skip_depth += 1
+        elif self._skip_depth == 0 and tag_lower == "br":
+            self._chunks.append("\n")
+
+    def handle_endtag(self, tag: str) -> None:
+        if self._capture_depth == 0:
+            return
+        tag_lower = tag.lower()
+        if tag_lower in self._SKIP_TAGS and self._skip_depth > 0:
+            self._skip_depth -= 1
+        elif self._skip_depth == 0 and tag_lower in self._BLOCK_TAGS:
+            self._chunks.append("\n\n")
+        self._capture_depth -= 1
+
+    def handle_data(self, data: str) -> None:
+        if self._capture_depth > 0 and self._skip_depth == 0:
+            self._chunks.append(data)
+
+    def render(self) -> str:
+        raw = html.unescape("".join(self._chunks))
+        lines = [
+            re.sub(r"[ \t\u00a0\u200b\u3000]+", " ", line).strip()
+            for line in raw.splitlines()
+        ]
+        paragraphs = [line for line in lines if line]
+        return "\n\n".join(paragraphs).strip()
+
+
+def extract_safe_list_page(
+    html_text: str,
+    base_url: str,
+) -> tuple[list[StructuredRuleItem], str | None]:
+    """解析国家外汇管理局政策法规栏目列表页，返回 (文章列表, 下一页 URL)。"""
+    items: list[StructuredRuleItem] = []
+    seen_urls: set[str] = set()
+    for href, link_title in extract_html_links(html_text):
+        abs_url = urljoin(base_url, href.strip())
+        if not _SAFE_ARTICLE_PATH_RE.search(abs_url):
+            continue
+        cleaned = html.unescape(link_title).replace("\u200b", "").strip()
+        if not cleaned:
+            continue
+        if abs_url in seen_urls:
+            continue
+        seen_urls.add(abs_url)
+        items.append((abs_url, cleaned, base_url))
+
+    next_url: str | None = None
+    match = _SAFE_NEXT_PAGE_RE.search(html_text)
+    if match:
+        raw_next = match.group(1).strip()
+        if raw_next:
+            next_url = urljoin(base_url, raw_next)
+    return items, next_url
+
+
+def extract_safe_article_markdown(
+    html_text: str,
+    *,
+    title: str | None = None,
+) -> tuple[str | None, str | None]:
+    """从国家外汇管理局详情页提取完整标题与正文 Markdown；无正文返回 (None, None)。"""
+    parser = _SafeArticleParser()
+    parser.feed(html_text)
+    body = parser.render()
+    if len(body) < 20:
+        return None, None
+
+    resolved_title = (title or "").replace("\u200b", "").strip()
+    t_match = _SAFE_TITLE_TAG_RE.search(html_text)
+    if t_match:
+        raw_t = html.unescape(_HTML_TAG_RE.sub("", t_match.group(1))).replace("\u200b", "").strip()
+        # 去掉末尾的 "_栏目名_国家外汇管理局门户网站"
+        if "_" in raw_t:
+            raw_t = raw_t.split("_", 1)[0].strip()
+        if raw_t:
+            resolved_title = raw_t
+
+    if resolved_title and not body.startswith(resolved_title):
+        md = f"# {resolved_title}\n\n{body}\n"
+    else:
+        md = f"{body}\n"
+    return resolved_title or None, md
+
+
 ADAPTER_EXTRACTORS: dict[str, AdapterExtractor] = {
     "generic": extract_html_links,
     "szse": lambda text: extract_html_links(text) + extract_szse_links(text),
     "nfra": extract_html_links,
     "csrc": extract_html_links,
     "gov_cn": extract_html_links,
+    "pbc": extract_html_links,
+    "safe": extract_html_links,
 }
 
 

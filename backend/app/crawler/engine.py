@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import re
 from collections import deque
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from urllib.parse import parse_qsl, urlencode, urljoin, urlsplit
 
@@ -16,6 +17,10 @@ from app.crawler.adapters import (
     extract_gov_cn_search_payload,
     extract_links,
     extract_nfra_rules_payload,
+    extract_pbc_article_markdown,
+    extract_pbc_list_page,
+    extract_safe_article_markdown,
+    extract_safe_list_page,
 )
 from app.crawler.fetch import (
     CrawlConfig,
@@ -50,6 +55,10 @@ class CrawlOutcome:
     documents: list[CrawledDocument] = field(default_factory=list)
     failures: list[CrawlFailure] = field(default_factory=list)
     skipped_task_limit: int = 0
+    skipped_existing: int = 0
+
+
+SkipPredicate = Callable[[str, str | None], bool]
 
 
 def url_digest(url: str) -> str:
@@ -85,6 +94,8 @@ _CSRC_POLICY_CHANNELS_PATH = "/getChannelList?channelCode=c106255"
 _GOV_CN_SEARCH_PATH = "/search-gov/data"
 _GOV_CN_PAGE_SIZE = 20
 _GOV_CN_MAX_PAGES = 50
+_PBC_MAX_PAGES = 30
+_SAFE_MAX_PAGES = 30
 
 
 def _discover_nfra_rules(
@@ -98,6 +109,8 @@ def _discover_nfra_rules(
     fetcher: FetcherProtocol,
     resolver: HostResolver | None,
     seen: set[str],
+    skipped_seen: set[str],
+    should_skip: SkipPredicate | None,
     queue: deque[tuple[str, str | None, str | None, int]],
     outcome: CrawlOutcome,
 ) -> None:
@@ -141,7 +154,11 @@ def _discover_nfra_rules(
                 continue
             if not _title_matches(link_title, title_include_re, title_exclude_re):
                 continue
-            if target in seen:
+            if target in seen or target in skipped_seen:
+                continue
+            if should_skip is not None and should_skip(target, _clean_title(link_title)):
+                skipped_seen.add(target)
+                outcome.skipped_existing += 1
                 continue
             if len(seen) >= config.max_tasks:
                 outcome.skipped_task_limit += 1
@@ -165,6 +182,8 @@ def _discover_csrc_channel(
     fetcher: FetcherProtocol,
     resolver: HostResolver | None,
     seen: set[str],
+    skipped_seen: set[str],
+    should_skip: SkipPredicate | None,
     queue: deque[tuple[str, str | None, str | None, int]],
     outcome: CrawlOutcome,
 ) -> None:
@@ -196,6 +215,8 @@ def _discover_csrc_channel(
             result = fetcher.get(api_url)
             text = result.body.decode(result.encoding, errors="replace")
             items, total = extract_csrc_search_payload(text, origin)
+            if not items:
+                break
             hit_limit = False
             for pdf_url, link_title, detail_url in items:
                 try:
@@ -211,7 +232,13 @@ def _discover_csrc_channel(
                     continue
                 if not _title_matches(link_title, title_include_re, title_exclude_re):
                     continue
-                if target in seen:
+                if target in seen or target in skipped_seen:
+                    continue
+                if should_skip is not None and should_skip(
+                    target, _clean_title(link_title)
+                ):
+                    skipped_seen.add(target)
+                    outcome.skipped_existing += 1
                     continue
                 if len(seen) >= config.max_tasks:
                     outcome.skipped_task_limit += 1
@@ -234,6 +261,8 @@ def _discover_gov_cn_policies(
     fetcher: FetcherProtocol,
     resolver: HostResolver | None,
     seen: set[str],
+    skipped_seen: set[str],
+    should_skip: SkipPredicate | None,
     queue: deque[tuple[str, str | None, str | None, int]],
     outcome: CrawlOutcome,
 ) -> None:
@@ -300,7 +329,11 @@ def _discover_gov_cn_policies(
                 continue
             if not _title_matches(link_title, title_include_re, title_exclude_re):
                 continue
-            if target in seen:
+            if target in seen or target in skipped_seen:
+                continue
+            if should_skip is not None and should_skip(target, _clean_title(link_title)):
+                skipped_seen.add(target)
+                outcome.skipped_existing += 1
                 continue
             if len(seen) >= config.max_tasks:
                 outcome.skipped_task_limit += 1
@@ -318,11 +351,158 @@ def _discover_gov_cn_policies(
             break
 
 
+def _discover_pbc_rules(
+    *,
+    base_url: str,
+    html_text: str,
+    depth: int,
+    config: CrawlConfig,
+    pattern: re.Pattern[str],
+    title_include_re: re.Pattern[str] | None,
+    title_exclude_re: re.Pattern[str] | None,
+    fetcher: FetcherProtocol,
+    resolver: HostResolver | None,
+    seen: set[str],
+    skipped_seen: set[str],
+    should_skip: SkipPredicate | None,
+    queue: deque[tuple[str, str | None, str | None, int]],
+    outcome: CrawlOutcome,
+) -> None:
+    """分页遍历中国人民银行条法司栏目列表页，将匹配的新规章详情页加入队列。"""
+    current_url = base_url
+    current_html = html_text
+    visited_pages: set[str] = {normalize_url(base_url)}
+
+    for _page_idx in range(_PBC_MAX_PAGES):
+        items, next_url = extract_pbc_list_page(current_html, current_url)
+        if not items:
+            break
+        hit_limit = False
+        for doc_url, link_title, list_page_url in items:
+            try:
+                target = check_url(
+                    doc_url,
+                    config.allowed_hosts,
+                    allow_private_ips=config.allow_private_ips,
+                    resolver=resolver,
+                )
+            except ValueError:
+                continue
+            if not pattern.search(target):
+                continue
+            if not _title_matches(link_title, title_include_re, title_exclude_re):
+                continue
+            if target in seen or target in skipped_seen:
+                continue
+            if should_skip is not None and should_skip(target, _clean_title(link_title)):
+                skipped_seen.add(target)
+                outcome.skipped_existing += 1
+                continue
+            if len(seen) >= config.max_tasks:
+                outcome.skipped_task_limit += 1
+                hit_limit = True
+                continue
+            seen.add(target)
+            queue.append((target, list_page_url or base_url, link_title, depth + 1))
+
+        if hit_limit or len(seen) >= config.max_tasks or not next_url:
+            break
+        try:
+            validated_next = check_url(
+                next_url,
+                config.allowed_hosts,
+                allow_private_ips=config.allow_private_ips,
+                resolver=resolver,
+            )
+        except ValueError:
+            break
+        if validated_next in visited_pages:
+            break
+        visited_pages.add(validated_next)
+        res = fetcher.get(validated_next)
+        current_url = res.final_url or validated_next
+        current_html = res.body.decode(res.encoding, errors="replace")
+
+
+def _discover_safe_rules(
+    *,
+    base_url: str,
+    html_text: str,
+    depth: int,
+    config: CrawlConfig,
+    pattern: re.Pattern[str],
+    title_include_re: re.Pattern[str] | None,
+    title_exclude_re: re.Pattern[str] | None,
+    fetcher: FetcherProtocol,
+    resolver: HostResolver | None,
+    seen: set[str],
+    skipped_seen: set[str],
+    should_skip: SkipPredicate | None,
+    queue: deque[tuple[str, str | None, str | None, int]],
+    outcome: CrawlOutcome,
+) -> None:
+    """分页遍历国家外汇管理局政策法规栏目列表页，将匹配的新法规详情页加入队列。"""
+    current_url = base_url
+    current_html = html_text
+    visited_pages: set[str] = {normalize_url(base_url)}
+
+    for _page_idx in range(_SAFE_MAX_PAGES):
+        items, next_url = extract_safe_list_page(current_html, current_url)
+        if not items:
+            break
+        hit_limit = False
+        for doc_url, link_title, list_page_url in items:
+            try:
+                target = check_url(
+                    doc_url,
+                    config.allowed_hosts,
+                    allow_private_ips=config.allow_private_ips,
+                    resolver=resolver,
+                )
+            except ValueError:
+                continue
+            if not pattern.search(target):
+                continue
+            if not _title_matches(link_title, title_include_re, title_exclude_re):
+                continue
+            if target in seen or target in skipped_seen:
+                continue
+            if should_skip is not None and should_skip(target, _clean_title(link_title)):
+                skipped_seen.add(target)
+                outcome.skipped_existing += 1
+                continue
+            if len(seen) >= config.max_tasks:
+                outcome.skipped_task_limit += 1
+                hit_limit = True
+                continue
+            seen.add(target)
+            queue.append((target, list_page_url or base_url, link_title, depth + 1))
+
+        if hit_limit or len(seen) >= config.max_tasks or not next_url:
+            break
+        try:
+            validated_next = check_url(
+                next_url,
+                config.allowed_hosts,
+                allow_private_ips=config.allow_private_ips,
+                resolver=resolver,
+            )
+        except ValueError:
+            break
+        if validated_next in visited_pages:
+            break
+        visited_pages.add(validated_next)
+        res = fetcher.get(validated_next)
+        current_url = res.final_url or validated_next
+        current_html = res.body.decode(res.encoding, errors="replace")
+
+
 def crawl_source(
     config: CrawlConfig,
     *,
     fetcher: FetcherProtocol | None = None,
     resolver: HostResolver | None = None,
+    should_skip: SkipPredicate | None = None,
 ) -> CrawlOutcome:
     """按广度优先策略遍历采集源，产出所有合法 PDF 原件与单条失败记录。"""
     pattern = re.compile(config.link_pattern)
@@ -342,6 +522,7 @@ def crawl_source(
     # queue item: (url, source_page_url, title, depth)
     queue: deque[tuple[str, str | None, str | None, int]] = deque()
     seen: set[str] = set()
+    skipped_seen: set[str] = set()
 
     for seed in config.seeds:
         try:
@@ -410,6 +591,40 @@ def crawl_source(
                                 file_type="md",
                             )
                         )
+                elif config.adapter == "pbc" and depth > 0:
+                    resolved_title, md_text = extract_pbc_article_markdown(
+                        text, title=title
+                    )
+                    if md_text:
+                        md_bytes = md_text.encode("utf-8")
+                        final_url = normalize_url(base_url)
+                        outcome.documents.append(
+                            CrawledDocument(
+                                download_url=final_url,
+                                source_page_url=source_page_url or final_url,
+                                title=_clean_title(resolved_title or title),
+                                content_bytes=md_bytes,
+                                sha256=hashlib.sha256(md_bytes).hexdigest(),
+                                file_type="md",
+                            )
+                        )
+                elif config.adapter == "safe" and depth > 0:
+                    resolved_title, md_text = extract_safe_article_markdown(
+                        text, title=title
+                    )
+                    if md_text:
+                        md_bytes = md_text.encode("utf-8")
+                        final_url = normalize_url(base_url)
+                        outcome.documents.append(
+                            CrawledDocument(
+                                download_url=final_url,
+                                source_page_url=source_page_url or final_url,
+                                title=_clean_title(resolved_title or title),
+                                content_bytes=md_bytes,
+                                sha256=hashlib.sha256(md_bytes).hexdigest(),
+                                file_type="md",
+                            )
+                        )
                 if depth < config.max_depth:
                     if config.adapter == "nfra":
                         _discover_nfra_rules(
@@ -422,6 +637,8 @@ def crawl_source(
                             fetcher=active_fetcher,
                             resolver=resolver,
                             seen=seen,
+                            skipped_seen=skipped_seen,
+                            should_skip=should_skip,
                             queue=queue,
                             outcome=outcome,
                         )
@@ -437,6 +654,8 @@ def crawl_source(
                             fetcher=active_fetcher,
                             resolver=resolver,
                             seen=seen,
+                            skipped_seen=skipped_seen,
+                            should_skip=should_skip,
                             queue=queue,
                             outcome=outcome,
                         )
@@ -451,6 +670,42 @@ def crawl_source(
                             fetcher=active_fetcher,
                             resolver=resolver,
                             seen=seen,
+                            skipped_seen=skipped_seen,
+                            should_skip=should_skip,
+                            queue=queue,
+                            outcome=outcome,
+                        )
+                    elif config.adapter == "pbc" and depth == 0:
+                        _discover_pbc_rules(
+                            base_url=base_url,
+                            html_text=text,
+                            depth=depth,
+                            config=config,
+                            pattern=pattern,
+                            title_include_re=title_include_re,
+                            title_exclude_re=title_exclude_re,
+                            fetcher=active_fetcher,
+                            resolver=resolver,
+                            seen=seen,
+                            skipped_seen=skipped_seen,
+                            should_skip=should_skip,
+                            queue=queue,
+                            outcome=outcome,
+                        )
+                    elif config.adapter == "safe" and depth == 0:
+                        _discover_safe_rules(
+                            base_url=base_url,
+                            html_text=text,
+                            depth=depth,
+                            config=config,
+                            pattern=pattern,
+                            title_include_re=title_include_re,
+                            title_exclude_re=title_exclude_re,
+                            fetcher=active_fetcher,
+                            resolver=resolver,
+                            seen=seen,
+                            skipped_seen=skipped_seen,
+                            should_skip=should_skip,
                             queue=queue,
                             outcome=outcome,
                         )
@@ -469,7 +724,13 @@ def crawl_source(
                             continue
                         if not _title_matches(link_title, title_include_re, title_exclude_re):
                             continue
-                        if target in seen:
+                        if target in seen or target in skipped_seen:
+                            continue
+                        if should_skip is not None and should_skip(
+                            target, _clean_title(link_title)
+                        ):
+                            skipped_seen.add(target)
+                            outcome.skipped_existing += 1
                             continue
                         if len(seen) >= config.max_tasks:
                             outcome.skipped_task_limit += 1

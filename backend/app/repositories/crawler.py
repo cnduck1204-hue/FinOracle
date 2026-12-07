@@ -213,6 +213,17 @@ class CrawlItemRepository:
             )
         )
 
+    async def list_known_urls(self, source_id: UUID) -> set[str]:
+        """返回该数据源已成功采集过（非失败且已记录指纹）的下载地址集合，供增量跳过。"""
+        rows = await self.session.scalars(
+            select(CrawlItem.download_url).where(
+                CrawlItem.source_id == source_id,
+                CrawlItem.last_status != "failed",
+                CrawlItem.last_sha256.is_not(None),
+            )
+        )
+        return {url for url in rows if url}
+
     async def add(self, item: CrawlItem) -> None:
         self.session.add(item)
         await self.session.flush()
