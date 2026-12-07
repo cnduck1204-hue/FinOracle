@@ -72,7 +72,8 @@ _TOOL_SCHEMAS = {
     ),
     ARTICLE_TOOL: (
         ArticleArguments,
-        "按制度和条号精确读取发布版本的条文。多个候选时返回定位选项。",
+        "按制度和条号精确读取发布版本的条文。多个候选时返回定位选项。"
+        "用户询问某条文的相关条文、关联条文或上下文规定时，将 include_related 设为 true 以同时召回同节相邻条文与本制度内引用该条文的条文。",
     ),
     STATUS_TOOL: (
         StatusArguments,
@@ -86,7 +87,7 @@ _TOOL_SCHEMAS = {
     ),
     COMPARE_VERSIONS_TOOL: (
         CompareVersionsArguments,
-        "对比同一制度的新旧版本（当前发布版与历史归档版）条文差异，返回新增、删除与修订条文摘要。",
+        "对比同一制度的新旧版本，或对比现行制度与其废止的前身制度（如新版《商业银行资本管理办法》与旧版试行办法）的条文差异，返回新增、删除与修订条文摘要。",
     ),
     CALC_TOOL: (
         CalculateArguments,
@@ -205,6 +206,7 @@ class ChatTools:
         self.search_pipeline = search_pipeline
         self.max_tool_executions = max_tool_executions
         self.executed: set[tuple[str, str]] = set()
+        self.empty_search_streak = 0
 
     @property
     def remaining_calls(self) -> int:
@@ -248,6 +250,11 @@ class ChatTools:
             )
         if isinstance(args, ReuseEvidenceArguments):
             return await self._reuse_evidence(args.turn_id, context)
+        if self.empty_search_streak >= 2:
+            return {
+                "evidence": [],
+                "note": "连续检索未新增有效依据，请停止重复检索并直接基于已有依据或说明库内缺口作答。",
+            }
         available_names = {p.name for p in self.pipelines.all()}
         chosen_pipeline = (
             self.search_pipeline
@@ -261,13 +268,18 @@ class ChatTools:
                 pipeline=chosen_pipeline,
                 include_repealed=args.include_repealed,
                 include_not_yet_effective=args.include_not_yet_effective,
-                top_k=5,
+                top_k=7,
             ),
             self.session,
             self.pipelines,
             as_of=context.as_of,
         )
-        return {"evidence": context.add_evidence(response.results)}
+        added = context.add_evidence(response.results)
+        if added:
+            self.empty_search_streak = 0
+        else:
+            self.empty_search_streak += 1
+        return {"evidence": added}
 
     async def _reuse_evidence(self, turn_id: UUID, context: ChatContext) -> dict:
         turn = self.approved_turns.get(turn_id)

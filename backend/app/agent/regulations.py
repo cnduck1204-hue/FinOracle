@@ -15,8 +15,9 @@ from app.repositories.graph import GraphRepository
 from app.schemas.chat import ChatVersionMetadata, ChatVersionReference
 
 MAX_DOCUMENT_MATCHES = 5
-_YEAR_HINT = re.compile(r"([0-9]{4})年?版?")
+_YEAR_HINT = re.compile(r"([0-9]{4})(?:年?(?:发布|修订|修正)?版?)?")
 _YEAR_IN_NUMBER = re.compile(r"(?<![0-9])([0-9]{4})(?:年|[〕\])】])")
+_DECREE_NUMBER_HINT = re.compile(r"(?:第\s*[0-9]+\s*号|[〔\[]\s*[0-9]{4}\s*[〕\]]\s*第?\s*[0-9]+\s*号)")
 
 
 class DocumentLookupArguments(BaseModel):
@@ -80,6 +81,8 @@ def _matches_version(version: ChatVersionMetadata, hint: str | None) -> bool:
     number = _normalize(version.document_number or "")
     note = _normalize(version.version_note or "")
     if requested == number or requested == note:
+        return True
+    if number and _DECREE_NUMBER_HINT.search(requested) and requested in number:
         return True
     year = _YEAR_HINT.fullmatch(requested)
     if not year:
@@ -224,22 +227,33 @@ async def get_document_status(
     evidence = context.add_version_evidence(
         source, requested_version_found=matches_hint
     )
-    result: dict = {"evidence": [evidence]}
+    evidence_list = [evidence]
+    result: dict = {"evidence": evidence_list}
     if repealed_sources and source.document.id in source_doc_ids:
-        result["repealed_documents"] = [
-            {
-                "document_id": str(item.document.id),
-                "title": item.document.title,
-                "document_number": item.version.document_number,
-                "effective_date": (
-                    item.version.effective_date.isoformat()
-                    if item.version.effective_date
-                    else None
-                ),
-                "validity_status": item.version.validity_status,
-            }
-            for item in repealed_sources[:MAX_DOCUMENT_MATCHES]
-        ]
+        repealed_items = []
+        for item in repealed_sources[:MAX_DOCUMENT_MATCHES]:
+            rep_ev = context.add_version_evidence(item, requested_version_found=True)
+            evidence_list.append(rep_ev)
+            repealed_items.append(
+                {
+                    "document_id": str(item.document.id),
+                    "title": item.document.title,
+                    "document_number": item.version.document_number,
+                    "effective_date": (
+                        item.version.effective_date.isoformat()
+                        if item.version.effective_date
+                        else None
+                    ),
+                    "expiry_date": (
+                        item.version.expiry_date.isoformat()
+                        if getattr(item.version, "expiry_date", None)
+                        else None
+                    ),
+                    "validity_status": item.version.validity_status,
+                    "evidence_id": rep_ev["id"],
+                }
+            )
+        result["repealed_documents"] = repealed_items
     if not matches_hint:
         result["error"] = "VERSION_NOT_FOUND"
     return result

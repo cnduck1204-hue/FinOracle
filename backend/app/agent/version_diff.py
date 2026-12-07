@@ -15,7 +15,9 @@ from app.agent.regulations import (
 from app.core.exceptions import AppException
 from app.graph import canonical_key
 from app.repositories.documents import DocumentVersionRepository
+from app.repositories.graph import GraphRepository
 from app.services.version_diff import (
+    compare_document_pair,
     compare_document_versions as run_version_diff,
 )
 from app.services.version_diff import (
@@ -90,10 +92,52 @@ async def compare_versions_tool(
     if err is not None or document_id is None:
         return err or {"error": "DOCUMENT_NOT_FOUND"}
 
+    base_document_title: str | None = None
     try:
         diff = await run_version_diff(document_id, session)
     except AppException as error:
-        return {"error": error.code, "message": error.message}
+        if error.code != "VERSION_DIFF_UNAVAILABLE":
+            return {"error": error.code, "message": error.message}
+        # 若同文档无归档旧版，尝试通过知识图谱的 repeals 关系找到被废止的前身制度进行跨文档对比
+        predecessor_id: UUID | None = None
+        async with session.begin():
+            graph = GraphRepository(session)
+            repeal_edges = [
+                rel
+                for rel in await graph.visible_touching(
+                    {document_id}, [], ["repeals"]
+                )
+                if rel.source_document_id == document_id
+                and rel.target_document_id is not None
+                and rel.target_document_id != document_id
+                and (document_ids is None or rel.target_document_id in document_ids)
+            ]
+            if repeal_edges:
+                pub_map = await graph.published_documents(
+                    [document_id, *(rel.target_document_id for rel in repeal_edges if rel.target_document_id)]
+                )
+                cur_pair = pub_map.get(document_id)
+                cur_key = canonical_key(cur_pair[0].title) if cur_pair else ""
+                best_score = -1
+                for rel in repeal_edges:
+                    target_pair = pub_map.get(rel.target_document_id) if rel.target_document_id else None
+                    if target_pair is None:
+                        continue
+                    cand_title = target_pair[0].title
+                    cand_key = canonical_key(cand_title)
+                    overlap = sum(1 for ch in set(cur_key) if ch in cand_key)
+                    if cur_key and (cur_key in cand_key or cand_key in cur_key):
+                        overlap += 20
+                    if overlap > best_score:
+                        best_score = overlap
+                        predecessor_id = rel.target_document_id
+                        base_document_title = cand_title
+        if predecessor_id is None:
+            return {"error": error.code, "message": error.message}
+        try:
+            diff = await compare_document_pair(predecessor_id, document_id, session)
+        except AppException as pair_error:
+            return {"error": pair_error.code, "message": pair_error.message}
 
     async with session.begin():
         records = await DocumentVersionRepository(session).published_with_document(
@@ -149,6 +193,7 @@ async def compare_versions_tool(
     result: dict = {
         "document": diff.document_title,
         "document_id": str(diff.document_id),
+        "base_document": base_document_title or diff.document_title,
         "version_evidence_id": version_evidence_id,
         "base_version": {
             "version_note": diff.base_version.version_note,

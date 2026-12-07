@@ -35,6 +35,10 @@ from app.schemas.chat import (
     ChatToolStep,
     ChatTurn,
 )
+from app.services.chat_attachments import (
+    StoredChatAttachment,
+    format_attachments_for_prompt,
+)
 from app.services.chat_sessions import StartedTurn
 
 logger = logging.getLogger(__name__)
@@ -83,6 +87,8 @@ async def run_updates(
     settings: ChatSettings,
     request_id: str,
     turn: StartedTurn,
+    *,
+    attachments: Sequence[StoredChatAttachment] = (),
 ) -> AsyncIterator[ChatUpdate]:
     loop = asyncio.get_running_loop()
     started = loop.time()
@@ -93,7 +99,14 @@ async def run_updates(
             httpx.AsyncClient(timeout=None, trust_env=False) as client,
             aclosing(
                 _run_turn(
-                    client, request, session, pipelines, settings, turn, request_id
+                    client,
+                    request,
+                    session,
+                    pipelines,
+                    settings,
+                    turn,
+                    request_id,
+                    attachments=attachments,
                 )
             ) as updates,
         ):
@@ -181,6 +194,8 @@ async def _run_turn(
     settings: ChatSettings,
     turn: StartedTurn,
     request_id: str,
+    *,
+    attachments: Sequence[StoredChatAttachment] = (),
 ) -> AsyncIterator[ChatUpdate]:
     secret = settings.chat_dsh_token
     if secret is None or not secret.get_secret_value():
@@ -210,6 +225,13 @@ async def _run_turn(
         max_tool_executions=max_tools,
     )
 
+    attachment_block = format_attachments_for_prompt(attachments)
+    prompt_question = (
+        f"{request.question}\n\n{attachment_block}"
+        if attachment_block
+        else request.question
+    )
+
     async with aclosing(
         _frames(
             client,
@@ -218,7 +240,7 @@ async def _run_turn(
             {
                 "session_id": str(turn.session_id),
                 "turn_id": str(turn.id),
-                "question": request.question,
+                "question": prompt_question,
                 "contract": {
                     "system_prompt": (
                         f"{SYSTEM_PROMPT}\n"

@@ -48,7 +48,7 @@ _HISTORICAL_QUESTION = re.compile(
 )
 _HEADING_ONLY = re.compile(r"^\s*#{1,6}\s+\S[^\n]*\Z")
 _SELF_DECLARED_GAP = re.compile(
-    r"(?:说明与|需要说明的|资料|信息)缺口|无法确认的部分|目前无法确认|本轮检索未命中|未在本库中检索到|在本库中没有对应|库中(?:暂)?未收录|库内(?:暂)?未收录|"
+    r"(?:说明与|需要说明的|资料|信息)缺口|无法确认的部分|目前无法确认|无法确认(?:存在|这一说法|该说法)|本轮检索未命中|未在本库中检索到|在本库中没有对应|库中(?:暂)?未收录|库内(?:暂)?未收录|"
     r"本库(?:中)?未(?:检索到|收录)|暂未收录该制度|未检索到(?:该|相关)制度条文|缺少可核对的(?:历史版本)?条文|"
     r"无查证依据|无库内依据|工具库内没有|库内未见|未取到依据|没有查到.{0,12}条文|制度库里只有|未召回|只能确认.{0,12}(?:一条|原则性|法律层面)"
 )
@@ -147,6 +147,10 @@ def compute_confidence(
     if status == "answered" and _has_self_declared_gap(paragraphs) and score > 72:
         score = 72
         reasons.append("答复中声明存在部分资料缺口，可信度已按保守口径封顶")
+
+    # 部分交付状态不可评为高可信，避免前端“缺少依据”提示与“高可信”标签自相矛盾
+    if status == "partial" and score > 74:
+        score = 74
 
     clamped = max(0, min(100, score))
     level: ChatConfidenceLevel = (

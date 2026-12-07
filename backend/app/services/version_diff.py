@@ -246,6 +246,69 @@ async def compare_document_versions(
 
     base_chunks = [c for c in chunks_rows if c.version_id == base.id]
     target_chunks = [c for c in chunks_rows if c.version_id == target.id]
+    return _build_diff_response(
+        document_id=document.id,
+        document_title=document.title,
+        base=base,
+        target=target,
+        base_chunks=base_chunks,
+        target_chunks=target_chunks,
+        include_unchanged=include_unchanged,
+    )
+
+
+async def compare_document_pair(
+    base_document_id: UUID,
+    target_document_id: UUID,
+    session: AsyncSession,
+    *,
+    include_unchanged: bool = False,
+) -> VersionDiffResponse:
+    """对比两部存在新旧替代关系的已发布制度（如现行版 vs 已废止试行版）的条文差异。"""
+    async with session.begin():
+        _, base_versions = await _load_document_and_versions(base_document_id, session)
+        target_doc, target_versions = await _load_document_and_versions(
+            target_document_id, session
+        )
+        base = next((v for v in base_versions if v.status == "published"), None)
+        target = next((v for v in target_versions if v.status == "published"), None)
+        if base is None or target is None:
+            raise version_diff_unavailable()
+        chunks_rows = list(
+            (
+                await session.scalars(
+                    select(DocumentChunk)
+                    .where(
+                        DocumentChunk.version_id.in_((base.id, target.id)),
+                        DocumentChunk.ingest == DEFAULT_INGEST,
+                    )
+                    .order_by(DocumentChunk.ordinal, DocumentChunk.part)
+                )
+            ).all()
+        )
+    base_chunks = [c for c in chunks_rows if c.version_id == base.id]
+    target_chunks = [c for c in chunks_rows if c.version_id == target.id]
+    return _build_diff_response(
+        document_id=target_doc.id,
+        document_title=target_doc.title,
+        base=base,
+        target=target,
+        base_chunks=base_chunks,
+        target_chunks=target_chunks,
+        include_unchanged=include_unchanged,
+    )
+
+
+def _build_diff_response(
+    *,
+    document_id: UUID,
+    document_title: str,
+    base: DocumentVersion,
+    target: DocumentVersion,
+    base_chunks: Sequence[DocumentChunk],
+    target_chunks: Sequence[DocumentChunk],
+    include_unchanged: bool = False,
+) -> VersionDiffResponse:
     base_articles = _group_chunks_by_article(base_chunks)
     target_articles = _group_chunks_by_article(target_chunks)
 
@@ -315,8 +378,8 @@ async def compare_document_versions(
                 )
 
     return VersionDiffResponse(
-        document_id=document.id,
-        document_title=document.title,
+        document_id=document_id,
+        document_title=document_title,
         base_version=_to_comparable(base),
         target_version=_to_comparable(target),
         summary=VersionDiffSummary(

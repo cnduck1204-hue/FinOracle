@@ -9,7 +9,7 @@ from uuid import UUID
 from pydantic import Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.agent.citations import reference_from_chunk
+from app.agent.citations import reference_from_chunk, reference_from_version
 from app.agent.context import ChatContext
 from app.agent.regulations import (
     MAX_DOCUMENT_MATCHES,
@@ -25,7 +25,7 @@ from app.repositories.documents import (
 from app.repositories.graph import GraphRepository
 
 MAX_OUTLINE_CHUNKS = 14
-_EXCERPT_LIMIT = 450
+_EXCERPT_LIMIT = 700
 
 
 class OutlineArguments(DocumentLookupArguments):
@@ -125,8 +125,7 @@ async def get_document_outline(
         reference_from_chunk(chunk, version, document) for chunk in ordered_chunks
     ]
     evidence = context.add_evidence(references, excerpt_limit=_EXCERPT_LIMIT)
-
-    return {
+    result: dict = {
         "document": document.title,
         "document_number": version.document_number,
         "effective_date": (
@@ -137,3 +136,10 @@ async def get_document_outline(
         "chapters": chapters[:30],
         "evidence": evidence,
     }
+    if hasattr(version, "validity_checked_at"):
+        version_evidence = context.add_version_evidence(
+            reference_from_version(version, document), requested_version_found=True
+        )
+        result["version_evidence"] = version_evidence
+        result["version_evidence_id"] = version_evidence["id"]
+    return result
