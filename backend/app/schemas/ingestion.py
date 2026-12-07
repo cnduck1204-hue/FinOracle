@@ -299,6 +299,45 @@ class JobPage(BaseModel):
     page_size: int
 
 
+class ImportTaskResponse(BaseModel):
+    """按文件版本聚合的导入任务，同一次导入的解析、向量化与发布状态在同一行展示。"""
+
+    version_id: UUID
+    document_id: UUID
+    document_title: str
+    file_name: str
+    version_status: VersionStatus
+    parse_status: ParseStatus | None
+    published_at: UtcDateTime | None
+    created_at: UtcDateTime
+    updated_at: UtcDateTime
+    latest_job_id: UUID
+    parse_job: JobResponse | None = None
+    index_job: JobResponse | None = None
+    pipeline_jobs: list[JobResponse] = Field(default_factory=list)
+    has_active_job: bool
+    can_approve: bool
+    can_publish: bool
+    can_retry: bool
+    replaces_published: bool
+
+
+class ImportTaskPage(BaseModel):
+    items: list[ImportTaskResponse]
+    total: int
+    # 当前可直接一键发布的制度数量（同一制度多个待发布版本按最新计 1 个）
+    ready_count: int
+    page: int
+    page_size: int
+
+
+class BatchPublishResponse(BaseModel):
+    published_count: int
+    skipped_count: int
+    failed_count: int
+    published_version_ids: list[UUID] = Field(default_factory=list)
+
+
 class VersionResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -355,6 +394,30 @@ class ChunkResponse(BaseModel):
     page_start: int | None
     page_end: int | None
     sources: list[str]
+
+
+class ChunkUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    chapter: str | None = Field(default=None, max_length=255)
+    section: str | None = Field(default=None, max_length=255)
+    article: str | None = Field(default=None, max_length=255)
+    heading: str | None = Field(default=None, max_length=512)
+    content: str | None = Field(default=None, min_length=1, max_length=20000)
+
+    @field_validator("chapter", "section", "article", "heading")
+    @classmethod
+    def strip_location(cls, value: str | None) -> str | None:
+        return value.strip() if value is not None else None
+
+    @field_validator("content")
+    @classmethod
+    def check_content_not_blank(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        if not value.strip():
+            raise ValueError("切片正文不能为空")
+        return value.strip()
 
 
 class ChunkPage(BaseModel):

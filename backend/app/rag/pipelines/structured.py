@@ -1,10 +1,12 @@
 """结构化解析器：转换、解析、OCR、按条文切片。支持全部上传格式。"""
 
 import asyncio
+import logging
 import tempfile
 from collections.abc import Callable
 from pathlib import Path
 
+from PIL import Image, ImageSequence
 from pydantic import TypeAdapter, ValidationError
 
 from app.core.config import ParsingSettings
@@ -20,7 +22,49 @@ from app.rag.parsing.parameters import ParseRequest, parse_options
 from app.rag.parsing.providers import create_document_converter, ocr_provider
 from app.storage.keys import blocks_key, converted_pdf_key
 
+logger = logging.getLogger(__name__)
 _BLOCKS = TypeAdapter(list[TextBlock])
+_TIFF_TYPES = frozenset({"tif", "tiff"})
+_PREVIEW_PDF_TYPES = frozenset({"docx"}) | _TIFF_TYPES
+
+
+def _flatten_rgb(image: Image.Image) -> Image.Image:
+    if image.mode in ("RGBA", "LA", "P", "PA"):
+        rgba = image.convert("RGBA")
+        rgb = Image.new("RGB", rgba.size, "white")
+        rgb.paste(rgba, mask=rgba.getchannel("A"))
+        return rgb
+    return image.copy() if image.mode == "RGB" else image.convert("RGB")
+
+
+def _tiff_to_pdf(path: Path, workdir: Path) -> Path:
+    output = workdir / "preview.pdf"
+    with Image.open(path) as image:
+        pages = [_flatten_rgb(frame) for frame in ImageSequence.Iterator(image)]
+    if not pages:
+        raise ValueError("TIFF image has no frames")
+    pages[0].save(output, format="PDF", save_all=True, append_images=pages[1:])
+    return output
+
+
+def _render_preview_pdf(
+    path: Path,
+    file_type: str,
+    workdir: Path,
+    converter_factory: Callable[[], ConverterProvider],
+) -> Path | None:
+    """为 .docx / .tiff 生成仅供原文对照使用的 PDF 副本；失败时降级返回 None。"""
+    workdir.mkdir(parents=True, exist_ok=True)
+    try:
+        if file_type == "docx":
+            return converter_factory().to_pdf(path, workdir)
+        if file_type in _TIFF_TYPES:
+            return _tiff_to_pdf(path, workdir)
+    except Exception:
+        logger.warning(
+            "Preview PDF generation failed for %s", file_type, exc_info=True
+        )
+    return None
 
 
 class StructuredParser:
@@ -75,6 +119,22 @@ class StructuredParser:
             )
             if result.status == "empty":
                 raise document_empty()
+            if pdf_key is None and source.file_type in _PREVIEW_PDF_TYPES:
+                preview = await asyncio.to_thread(
+                    _render_preview_pdf,
+                    original,
+                    source.file_type,
+                    workdir / "preview",
+                    lambda: self.converter_factory(self.settings),
+                )
+                if preview is not None:
+                    pdf_key = converted_pdf_key(source.document_id, source.version_id)
+                    await run.run_owned(
+                        run.storage.put_file,
+                        pdf_key,
+                        preview,
+                        content_type="application/pdf",
+                    )
             run.report("saving")
             blocks = workdir / "blocks.json"
             blocks.write_bytes(_BLOCKS.dump_json(result.blocks or []))

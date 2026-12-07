@@ -7,7 +7,15 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.dependencies import require_admin
 from app.db.session import get_db
 from app.models.user import User
-from app.schemas.ingestion import ImportForm, JobKind, JobPage, JobResponse, JobStatus
+from app.schemas.ingestion import (
+    ImportForm,
+    ImportTaskPage,
+    JobKind,
+    JobPage,
+    JobResponse,
+    JobStatus,
+    VersionStatus,
+)
 from app.services import document_imports, document_library
 from app.storage import ObjectStorage, get_storage
 
@@ -52,6 +60,32 @@ async def list_jobs(
         kind=kind,
         document_id=document_id,
         version_id=version_id,
+    )
+
+
+@router.get(
+    "/tasks",
+    response_model=ImportTaskPage,
+    summary="按文件聚合的导入任务列表（从新到旧）",
+    description="每个文档版本占一行，同时展示解析、向量化与发布阶段，避免同一文件被拆分到多条任务或不同分页。",
+)
+async def list_import_tasks(
+    response: Response,
+    session: Annotated[AsyncSession, Depends(get_db)],
+    page: Annotated[int, Query(ge=1)] = 1,
+    page_size: Annotated[int, Query(ge=1, le=100)] = 20,
+    status: VersionStatus | None = None,
+    q: Annotated[str | None, Query(min_length=1, max_length=255)] = None,
+    document_id: UUID | None = None,
+) -> ImportTaskPage:
+    response.headers["Cache-Control"] = "no-store"
+    return await document_library.list_import_tasks(
+        session,
+        page=page,
+        page_size=page_size,
+        version_status=status,
+        q=q,
+        document_id=document_id,
     )
 
 

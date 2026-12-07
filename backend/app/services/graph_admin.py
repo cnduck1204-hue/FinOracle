@@ -25,6 +25,8 @@ from app.schemas.graph_admin import (
     DuplicateGroup,
     DuplicateGroups,
     GraphSummary,
+    RelationBatchConfirm,
+    RelationBatchConfirmResponse,
     RelationCreate,
     RelationReview,
 )
@@ -152,6 +154,27 @@ async def review_relation(
     if affects_search:
         await invalidate_search_cache()
     return result
+
+
+async def confirm_all_relations(
+    payload: RelationBatchConfirm, user: User, session: AsyncSession
+) -> RelationBatchConfirmResponse:
+    """批量确认符合筛选条件的待复核关系；已驳回与已确认关系不受影响。"""
+    async with session.begin():
+        confirmed_count, affects_search = await GraphRepository(
+            session
+        ).confirm_auto_relations(
+            q=payload.q.strip() if payload.q else None,
+            relation_type=payload.relation_type,
+            method=payload.method,
+            max_confidence=payload.max_confidence,
+            unresolved=payload.unresolved,
+            reviewed_by=user.id,
+            reviewed_at=utc_now(),
+        )
+    if confirmed_count > 0 and affects_search:
+        await invalidate_search_cache()
+    return RelationBatchConfirmResponse(confirmed_count=confirmed_count)
 
 
 async def create_relation(

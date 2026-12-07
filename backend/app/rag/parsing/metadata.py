@@ -27,11 +27,12 @@ class ExtractedMetadata:
 
 
 _DOC_NUMBER_BRACKET = re.compile(
-    r"(?P<prefix>[\u4e00-\u9fff]{1,12}?)\s*[〔\[（(]\s*(?P<year>(?:19|20)\d{2})\s*[〕\]）)]\s*第?\s*(?P<seq>\d{1,5})\s*号"
+    r"(?P<prefix>[\u4e00-\u9fff、\s]{1,42}?)\s*[〔\[（(]\s*(?P<year>(?:19|20)\d{2})\s*[〕\]）)]\s*第?\s*(?P<seq>\d{1,5})\s*号"
 )
 _DOC_NUMBER_ORDER = re.compile(
-    r"(?P<prefix>[\u4e00-\u9fff]{2,18}?令)\s*第?\s*(?:(?P<year>(?:19|20)\d{2})\s*年\s*第\s*)?(?P<seq>\d{1,5})\s*号"
+    r"(?P<prefix>[\u4e00-\u9fff、\s]{2,42}?令)\s*第?\s*(?:(?P<year>(?:19|20)\d{2})\s*年\s*第\s*)?(?P<seq>\d{1,5})\s*号"
 )
+_STRAY_PREFIX_LEAD = re.compile(r"^[\s日月年和与及、，,：:；;（(《〈]+")
 
 _ENACTMENT_DATE = re.compile(
     r"(?P<year>(?:19|20)\d{2})\s*年\s*(?P<month>\d{1,2})\s*月\s*(?P<day>\d{1,2})\s*日"
@@ -82,24 +83,45 @@ def _collapse_inline(text: str) -> str:
     return re.sub(r"(?<=[\u4e00-\u9fff0-9（(《〈])\s*\n\s*(?=[\u4e00-\u9fff0-9）)》〉])", "", normalized)
 
 
+def _clean_number_prefix(raw: str) -> str:
+    cleaned = re.sub(r"\s+", "", raw)
+    cleaned = _STRAY_PREFIX_LEAD.sub("", cleaned)
+    # 若前缀里混入了前文短语（如“公布”“修订”等），截断到最早出现的已知机关名起点
+    earliest = min(
+        (idx for issuer in _KNOWN_ISSUERS if (idx := cleaned.find(issuer)) != -1),
+        default=-1,
+    )
+    if earliest > 0:
+        cleaned = cleaned[earliest:]
+    return cleaned
+
+
 def _extract_document_number(header: str) -> str | None:
-    # 只在首块前 600 字内找文号，避免误抽正文里引用的其他制度文号
-    snippet = header[:600]
+    # 只在首块前 800 字内逐行找文号，避免误抽正文里引用的其他制度文号或把标题行粘到文号前
+    snippet = unicodedata.normalize("NFKC", header[:800])
     for line in snippet.splitlines():
         compact_line = line.strip()
-        if not compact_line or "《" in compact_line:
+        if not compact_line:
             continue
-        if match := _DOC_NUMBER_BRACKET.search(compact_line):
-            return f"{match['prefix']}〔{match['year']}〕{int(match['seq'])}号"
-        if match := _DOC_NUMBER_ORDER.search(compact_line):
+        candidate = re.sub(r"《[^》]{1,80}》", "", compact_line)
+        if match := _DOC_NUMBER_BRACKET.search(candidate):
+            prefix = _clean_number_prefix(match["prefix"])
+            if prefix:
+                return f"{prefix}〔{match['year']}〕{int(match['seq'])}号"
+        if match := _DOC_NUMBER_ORDER.search(candidate):
+            prefix = _clean_number_prefix(match["prefix"])
+            if not prefix:
+                continue
             year = match["year"]
             if year:
-                return f"{match['prefix']}{year}年第{int(match['seq'])}号"
-            return f"{match['prefix']}第{int(match['seq'])}号"
+                return f"{prefix}{year}年第{int(match['seq'])}号"
+            return f"{prefix}第{int(match['seq'])}号"
     return None
 
 
-def _extract_issuer(header: str, footer: str) -> str | None:
+def _extract_issuer(
+    header: str, footer: str, document_number: str | None = None
+) -> str | None:
     header_joined = _collapse_inline(header[:1200])
     # 1. 立法沿革括号内：优先以最后一次通过/修订/修正的机关为准（如全国人大常委会）
     last_npc_standing = header_joined.rfind("全国人民代表大会常务委员会")
@@ -123,7 +145,13 @@ def _extract_issuer(header: str, footer: str) -> str | None:
             if compact_line == issuer:
                 return issuer
 
-    # 3. 标题首行前缀（如“国务院办公厅关于……的指导意见”）
+    # 3. 从文号中的权威发布机关提取（如“国家金融监督管理总局令2026年第5号”）
+    if document_number:
+        for issuer in _KNOWN_ISSUERS:
+            if issuer in document_number:
+                return issuer
+
+    # 4. 标题首行前缀（如“国务院办公厅关于……的指导意见”）
     first_line = header_joined.splitlines()[0].strip() if header_joined.splitlines() else ""
     for issuer in _KNOWN_ISSUERS:
         if first_line.startswith(issuer):
@@ -152,15 +180,25 @@ def _extract_published_date(header: str, footer: str) -> date | None:
 
 
 def _extract_effective_date(
-    footer: str, published_date: date | None
+    header: str, footer: str, published_date: date | None
 ) -> date | None:
-    tail_joined = _collapse_inline(footer[-1200:])
+    tail_joined = _collapse_inline(footer[-2000:])
     matches = list(_EFFECTIVE_DATE.finditer(tail_joined))
     if matches:
         last = matches[-1]
         if parsed := _safe_date(last["year"], last["month"], last["day"]):
             return parsed
-    if published_date is not None and _EFFECTIVE_ON_PUBLISH.search(tail_joined):
+    # 许多规章在标题下方括号内直接载明“自XXXX年X月X日起施行”
+    head_joined = _collapse_inline(header[:1200])
+    head_matches = list(_EFFECTIVE_DATE.finditer(head_joined))
+    if head_matches:
+        last = head_matches[-1]
+        if parsed := _safe_date(last["year"], last["month"], last["day"]):
+            return parsed
+    if published_date is not None and (
+        _EFFECTIVE_ON_PUBLISH.search(tail_joined)
+        or _EFFECTIVE_ON_PUBLISH.search(head_joined)
+    ):
         return published_date
     return None
 
@@ -171,13 +209,13 @@ def extract_document_metadata(chunks: Sequence[_TextUnit]) -> ExtractedMetadata:
         return ExtractedMetadata()
 
     header = chunks[0].content or ""
-    # 末尾最多拼接最后 2 个切片，覆盖附则与落款分在两块的情况
-    footer = "\n".join(unit.content or "" for unit in chunks[-2:])
+    # 末尾最多拼接最后 4 个切片，覆盖附则、附件目录与落款分在多块的情况
+    footer = "\n".join(unit.content or "" for unit in chunks[-4:])
 
     document_number = _extract_document_number(header)
-    issuer = _extract_issuer(header, footer)
+    issuer = _extract_issuer(header, footer, document_number)
     published_date = _extract_published_date(header, footer)
-    effective_date = _extract_effective_date(footer, published_date)
+    effective_date = _extract_effective_date(header, footer, published_date)
 
     # 修正版法律的附则里可能保留了原法首次施行日期（早于最新修订日期），此时不把旧施行日当作本次修订生效日
     if (

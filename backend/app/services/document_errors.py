@@ -15,6 +15,10 @@ def version_not_found() -> AppException:
     )
 
 
+def chunk_not_found() -> AppException:
+    return AppException(code="CHUNK_NOT_FOUND", message="切片不存在", status_code=404)
+
+
 def relation_not_found() -> AppException:
     return AppException(
         code="RELATION_NOT_FOUND", message="制度关系不存在", status_code=404

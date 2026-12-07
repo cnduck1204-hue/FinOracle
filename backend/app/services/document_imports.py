@@ -27,13 +27,15 @@ from app.rag.parsing.options import MIB
 from app.rag.parsing.parameters import ParseOptionsInput
 from app.rag.pipelines import PipelineRegistry
 from app.repositories.documents import (
+    DocumentChunkRepository,
     DocumentRepository,
     DocumentVersionRepository,
     VersionIndexRepository,
 )
 from app.repositories.import_jobs import ImportJobRepository
-from app.schemas.ingestion import ImportForm, JobResponse
+from app.schemas.ingestion import ChunkResponse, ChunkUpdate, ImportForm, JobResponse
 from app.services.document_errors import (
+    chunk_not_found,
     document_not_found,
     duplicate_version,
     import_in_progress,
@@ -55,6 +57,8 @@ _REPARSABLE = frozenset({"parsed", "failed", "ready"})
 _DELETABLE = frozenset({"uploaded", "parsed", "failed", "ready"})
 # 可批准向量化的状态：解析完成，或下架后需要重新上线
 _APPROVABLE = frozenset({"parsed", "archived"})
+# 可手工修订切片的状态；ready 修改后回退到 parsed，避免与向量库不一致
+_CHUNK_EDITABLE = frozenset({"parsed", "ready"})
 
 
 def clean_file_name(name: str | None) -> str:
@@ -185,6 +189,42 @@ async def retry_job(job_id: UUID, session: AsyncSession) -> JobResponse:
             version.status = "uploaded" if job.kind == "parse" else "indexing"
         await session.flush()
         return job_response(await jobs.get_with_context(job_id))
+
+
+async def update_chunk(
+    version_id: UUID,
+    chunk_id: int,
+    payload: ChunkUpdate,
+    session: AsyncSession,
+) -> ChunkResponse:
+    """人工修订切片正文或条号；若版本已向量化（ready），回退到 parsed 等待重新向量化。"""
+    changes = payload.model_dump(exclude_unset=True, exclude_none=True)
+    async with session.begin():
+        version = await lock_idle_version(session, version_id)
+        if version.status not in _CHUNK_EDITABLE:
+            raise version_state_conflict("只能修改待批准或待发布版本的切片")
+        chunk = await DocumentChunkRepository(session).get_for_version(
+            version_id, chunk_id
+        )
+        if chunk is None:
+            raise chunk_not_found()
+        changed = False
+        for field in ("chapter", "section", "article", "heading", "content"):
+            if field in changes and getattr(chunk, field) != changes[field]:
+                setattr(chunk, field, changes[field])
+                changed = True
+        if "content" in changes:
+            chunk.content_sha256 = hashlib.sha256(
+                chunk.content.encode("utf-8")
+            ).hexdigest()
+        if changed:
+            if version.status == "ready":
+                version.status = "parsed"
+                version.index_model = None
+                version.indexed_at = None
+            version.updated_at = utc_now()
+            await session.flush()
+        return ChunkResponse.model_validate(chunk)
 
 
 async def reparse_version(

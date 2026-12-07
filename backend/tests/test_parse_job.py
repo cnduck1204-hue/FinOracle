@@ -12,7 +12,7 @@ from app.rag.pipelines import structured as parse_worker
 from app.storage.keys import blocks_key, converted_pdf_key
 from app.worker.parse import ParseHandler
 from app.worker.runtime import ClaimedJob, JobContext, LeaseLost, Worker
-from tests.parsing_samples import OLE2_HEADER, FakeConverter
+from tests.parsing_samples import OLE2_HEADER, FakeConverter, make_docx, text_image
 from tests.worker_support import NO_OCR_OPTIONS, load, run_with_database, seed
 
 REGULATION = (
@@ -312,5 +312,80 @@ def test_parse_job_backfills_metadata_and_fixes_crawled_issuer(tmp_path):
         assert version.effective_date == date(2026, 6, 3)
         assert version.validity_status == "unknown"
         assert doc.issuer == "国务院办公厅"
+
+    run_with_database(tmp_path, scenario)
+
+
+def test_docx_keeps_word_parsing_and_stores_preview_pdf(tmp_path):
+    docx_bytes = make_docx(tmp_path / "rules.docx").read_bytes()
+
+    async def scenario(env):
+        ids = await seed(env, file_name="办法.docx", content=docx_bytes)
+        converter = FakeConverter([["预览内容"]])
+        handler = ParseHandler(
+            parse_worker.StructuredParser(SETTINGS, lambda settings: converter)
+        )
+        assert await make_worker(env, handler).run_once()
+
+        pdf_key = converted_pdf_key(ids.document_id, ids.version_id)
+        version = await load(env, DocumentVersion, ids.version_id)
+        assert (version.status, version.parse_status) == ("parsed", "completed")
+        assert version.page_count is None
+        assert version.pdf_object_key == pdf_key
+        assert env.storage.objects[pdf_key].startswith(b"%PDF")
+        assert env.storage.content_types[pdf_key] == "application/pdf"
+        assert converter.calls[0].name == "original.docx"
+        chunks = await stored_chunks(env, ids.version_id)
+        assert any("第一条" in c.content for c in chunks)
+
+    run_with_database(tmp_path, scenario)
+
+
+def test_docx_still_parses_when_preview_conversion_fails(tmp_path):
+    docx_bytes = make_docx(tmp_path / "rules.docx").read_bytes()
+
+    class FailingConverter:
+        name = "failing"
+
+        def to_pdf(self, source, workdir):
+            raise RuntimeError("gotenberg unavailable")
+
+    async def scenario(env):
+        ids = await seed(env, file_name="办法.docx", content=docx_bytes)
+        handler = ParseHandler(
+            parse_worker.StructuredParser(SETTINGS, lambda settings: FailingConverter())
+        )
+        assert await make_worker(env, handler).run_once()
+
+        version = await load(env, DocumentVersion, ids.version_id)
+        assert (version.status, version.parse_status) == ("parsed", "completed")
+        assert version.pdf_object_key is None
+        assert version.chunk_count > 0
+
+    run_with_database(tmp_path, scenario)
+
+
+def test_multipage_tiff_generates_preview_pdf(tmp_path):
+    import fitz
+
+    tiff_path = tmp_path / "scan.tiff"
+    frames = [text_image("第1页"), text_image("第2页")]
+    frames[0].save(tiff_path, save_all=True, append_images=frames[1:])
+    tiff_bytes = tiff_path.read_bytes()
+
+    async def scenario(env):
+        ids = await seed(env, file_name="扫描件.tiff", content=tiff_bytes)
+        assert await make_worker(env).run_once()
+
+        pdf_key = converted_pdf_key(ids.document_id, ids.version_id)
+        version = await load(env, DocumentVersion, ids.version_id)
+        assert (version.status, version.parse_status) == ("parsed", "needs_ocr")
+        assert version.page_count == 2
+        assert version.pdf_object_key == pdf_key
+        pdf_bytes = env.storage.objects[pdf_key]
+        assert pdf_bytes.startswith(b"%PDF")
+        assert env.storage.content_types[pdf_key] == "application/pdf"
+        with fitz.open(stream=pdf_bytes, filetype="pdf") as pdf:
+            assert pdf.page_count == 2
 
     run_with_database(tmp_path, scenario)

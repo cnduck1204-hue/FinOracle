@@ -3,7 +3,7 @@
 from datetime import datetime, timedelta
 from uuid import UUID
 
-from sqlalchemy import ColumnElement, Row, and_, func, select, update
+from sqlalchemy import ColumnElement, Row, and_, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import InstrumentedAttribute
 
@@ -95,6 +95,87 @@ class ImportJobRepository:
             .limit(limit)
         )
         return list(result.all()), int(total or 0)
+
+    async def list_version_tasks_page(
+        self,
+        *,
+        version_status: str | None,
+        q: str | None,
+        document_id: UUID | None,
+        offset: int,
+        limit: int,
+    ) -> tuple[list[Row], int, int]:
+        """按版本分页返回最近有导入任务的文档版本 (DocumentVersion, Document, last_job_at)。
+
+        同时返回满足筛选条件的版本总数，以及当前可直接一键发布的待发布制度数（ready 且无进行中任务）。
+        """
+        latest_job_subq = (
+            select(
+                ImportJob.version_id.label("version_id"),
+                func.max(ImportJob.created_at).label("last_job_at"),
+            )
+            .group_by(ImportJob.version_id)
+            .subquery()
+        )
+        filters: list[ColumnElement[bool]] = []
+        if version_status:
+            filters.append(DocumentVersion.status == version_status)
+        if document_id:
+            filters.append(DocumentVersion.document_id == document_id)
+        if q:
+            filters.append(
+                or_(
+                    Document.title.contains(q, autoescape=True),
+                    DocumentVersion.file_name.contains(q, autoescape=True),
+                )
+            )
+        base = (
+            select(DocumentVersion, Document, latest_job_subq.c.last_job_at)
+            .join(latest_job_subq, latest_job_subq.c.version_id == DocumentVersion.id)
+            .join(Document, Document.id == DocumentVersion.document_id)
+            .where(*filters)
+        )
+        total = await self.session.scalar(
+            select(func.count())
+            .select_from(DocumentVersion)
+            .join(latest_job_subq, latest_job_subq.c.version_id == DocumentVersion.id)
+            .join(Document, Document.id == DocumentVersion.document_id)
+            .where(*filters)
+        )
+        has_active = (
+            select(ImportJob.id)
+            .where(
+                ImportJob.version_id == DocumentVersion.id,
+                ImportJob.status.in_(ACTIVE_JOB_STATUSES),
+            )
+            .exists()
+        )
+        ready_count = await self.session.scalar(
+            select(func.count(func.distinct(DocumentVersion.document_id)))
+            .select_from(DocumentVersion)
+            .where(DocumentVersion.status == "ready", ~has_active)
+        )
+        result = await self.session.execute(
+            base.order_by(
+                latest_job_subq.c.last_job_at.desc(),
+                DocumentVersion.created_at.desc(),
+                DocumentVersion.id,
+            )
+            .offset(offset)
+            .limit(limit)
+        )
+        return list(result.all()), int(total or 0), int(ready_count or 0)
+
+    async def list_for_versions(self, version_ids: list[UUID]) -> list[Row]:
+        """批量查询指定版本的全部任务（从新到旧），行内容同 get_with_context。"""
+        if not version_ids:
+            return []
+        result = await self.session.execute(
+            _WITH_CONTEXT.where(ImportJob.version_id.in_(version_ids)).order_by(
+                ImportJob.created_at.desc(), ImportJob.id
+            )
+        )
+        return list(result.all())
 
     async def claim_next(
         self, *, worker_id: str, now: datetime, lease_seconds: float

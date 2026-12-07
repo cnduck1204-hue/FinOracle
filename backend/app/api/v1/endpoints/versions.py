@@ -11,7 +11,15 @@ from app.models.user import User
 from app.rag.indexing import VectorStore, get_vector_store
 from app.rag.parsing.parameters import ParseOptionsInput
 from app.rag.pipelines import PipelineRegistry, get_pipeline_registry
-from app.schemas.ingestion import ChunkPage, JobResponse, VersionResponse, VersionUpdate
+from app.schemas.ingestion import (
+    BatchPublishResponse,
+    ChunkPage,
+    ChunkResponse,
+    ChunkUpdate,
+    JobResponse,
+    VersionResponse,
+    VersionUpdate,
+)
 from app.schemas.pipeline import VersionPipelineResponse
 from app.services import (
     document_imports,
@@ -22,6 +30,22 @@ from app.services import (
 from app.storage import ObjectStorage, get_storage
 
 router = APIRouter(dependencies=[Depends(require_admin)])
+
+
+@router.post(
+    "/publish-all",
+    response_model=BatchPublishResponse,
+    summary="一键发布全部待发布版本",
+    description="发布当前全部处于待发布（ready）且无进行中任务的版本；同一制度有多个待发布版本时仅发布最新一个。",
+)
+async def publish_all_versions(
+    response: Response,
+    user: Annotated[User, Depends(require_admin)],
+    session: Annotated[AsyncSession, Depends(get_db)],
+    store: Annotated[VectorStore, Depends(get_vector_store)],
+) -> BatchPublishResponse:
+    response.headers["Cache-Control"] = "no-store"
+    return await document_publishing.publish_all_ready(user, session, store)
 
 
 @router.get("/{version_id}", response_model=VersionResponse, summary="版本详情")
@@ -64,6 +88,23 @@ async def list_chunks(
     return await document_library.list_chunks(
         version_id, session, page=page, page_size=page_size
     )
+
+
+@router.patch(
+    "/{version_id}/chunks/{chunk_id}",
+    response_model=ChunkResponse,
+    summary="修订单个切片",
+    description="支持在待批准或待发布状态下修改切片正文及条号；待发布版本修改后会回退到待批准，需重新向量化。",
+)
+async def update_chunk(
+    version_id: UUID,
+    chunk_id: int,
+    payload: ChunkUpdate,
+    response: Response,
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> ChunkResponse:
+    response.headers["Cache-Control"] = "no-store"
+    return await document_imports.update_chunk(version_id, chunk_id, payload, session)
 
 
 @router.get(

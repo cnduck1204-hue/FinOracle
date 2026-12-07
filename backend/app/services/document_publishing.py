@@ -6,16 +6,20 @@
 
 from uuid import UUID
 
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.cache.search_cache import invalidate_search_cache
 from app.core.concurrency import run_sync_to_completion
+from app.core.exceptions import AppException
 from app.db.base import utc_now
+from app.models.document import DocumentVersion
+from app.models.import_job import ACTIVE_JOB_STATUSES, ImportJob
 from app.models.user import User
 from app.rag.indexing import VectorStore
 from app.repositories.documents import DocumentRepository, DocumentVersionRepository
 from app.repositories.import_jobs import ImportJobRepository
-from app.schemas.ingestion import VersionResponse
+from app.schemas.ingestion import BatchPublishResponse, VersionResponse
 from app.services.document_errors import version_state_conflict
 from app.services.document_imports import delete_vectors_quietly, lock_idle_version
 from app.services.document_library import version_response
@@ -65,6 +69,85 @@ async def withdraw_version(
     await _delete_archived_vectors(version_id, session, store)
     await invalidate_search_cache()
     return response
+
+
+async def publish_all_ready(
+    user: User, session: AsyncSession, store: VectorStore
+) -> BatchPublishResponse:
+    """一键发布全部待发布（ready 且无进行中任务）版本。
+
+    同一制度若存在多个待发布版本，仅发布最新创建的一个，其余计入 skipped_count。
+    """
+    async with session.begin():
+        has_active = (
+            select(ImportJob.id)
+            .where(
+                ImportJob.version_id == DocumentVersion.id,
+                ImportJob.status.in_(ACTIVE_JOB_STATUSES),
+            )
+            .exists()
+        )
+        rows = (
+            await session.execute(
+                select(DocumentVersion.id, DocumentVersion.document_id)
+                .where(DocumentVersion.status == "ready", ~has_active)
+                .order_by(DocumentVersion.created_at.desc(), DocumentVersion.id.desc())
+            )
+        ).all()
+
+    seen_docs: set[UUID] = set()
+    target_version_ids: list[UUID] = []
+    skipped_count = 0
+    for version_id, document_id in rows:
+        if document_id in seen_docs:
+            skipped_count += 1
+            continue
+        seen_docs.add(document_id)
+        target_version_ids.append(version_id)
+
+    published_ids: list[UUID] = []
+    archived_ids: list[UUID] = []
+    failed_count = 0
+
+    for version_id in target_version_ids:
+        try:
+            async with session.begin():
+                version = await lock_idle_version(session, version_id)
+                if version.status != "ready":
+                    skipped_count += 1
+                    continue
+                await DocumentRepository(session).get(
+                    version.document_id, for_update=True
+                )
+                versions = DocumentVersionRepository(session)
+                current = await versions.get_published(
+                    version.document_id, for_update=True
+                )
+                replaced = current.id if current is not None else None
+                if current is not None:
+                    current.status = "archived"
+                    await session.flush()
+                version.status = "published"
+                version.published_at = utc_now()
+                version.published_by = user.id
+                await session.flush()
+            published_ids.append(version_id)
+            if replaced is not None:
+                archived_ids.append(replaced)
+        except AppException:
+            failed_count += 1
+
+    for archived_id in archived_ids:
+        await _delete_archived_vectors(archived_id, session, store)
+    if published_ids:
+        await invalidate_search_cache()
+
+    return BatchPublishResponse(
+        published_count=len(published_ids),
+        skipped_count=skipped_count,
+        failed_count=failed_count,
+        published_version_ids=published_ids,
+    )
 
 
 async def _delete_archived_vectors(

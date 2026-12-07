@@ -8,13 +8,14 @@ from typing import Literal
 from urllib.parse import quote
 from uuid import UUID
 
-from sqlalchemy import Row
+from sqlalchemy import Row, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.concurrency import run_in_threadpool
 
 from app.cache.search_cache import invalidate_search_cache
 from app.db.base import utc_now
 from app.models.document import Document, DocumentVersion
+from app.models.import_job import ACTIVE_JOB_STATUSES
 from app.rag.parsing.errors import file_missing
 from app.repositories.documents import (
     DocumentChunkRepository,
@@ -28,6 +29,8 @@ from app.schemas.ingestion import (
     DocumentPage,
     DocumentResponse,
     DocumentUpdate,
+    ImportTaskPage,
+    ImportTaskResponse,
     JobPage,
     JobResponse,
     ValidityStatus,
@@ -294,6 +297,96 @@ async def list_jobs(
         return JobPage(
             items=[job_response(row) for row in rows],
             total=total,
+            page=page,
+            page_size=page_size,
+        )
+
+
+async def list_import_tasks(
+    session: AsyncSession,
+    *,
+    page: int,
+    page_size: int,
+    version_status: str | None,
+    q: str | None,
+    document_id: UUID | None,
+) -> ImportTaskPage:
+    """按文件版本聚合导入任务，每个文件在一行内同时展示解析、向量化与发布状态。"""
+    async with session.begin():
+        jobs_repo = ImportJobRepository(session)
+        version_rows, total, ready_count = await jobs_repo.list_version_tasks_page(
+            version_status=version_status,
+            q=q.strip() if q else None,
+            document_id=document_id,
+            offset=(page - 1) * page_size,
+            limit=page_size,
+        )
+        version_ids = [version.id for version, _, _ in version_rows]
+        doc_ids = list({version.document_id for version, _, _ in version_rows})
+        job_rows = await jobs_repo.list_for_versions(version_ids)
+        published_doc_ids: set[UUID] = set()
+        if doc_ids:
+            published_doc_ids = set(
+                await session.scalars(
+                    select(DocumentVersion.document_id).where(
+                        DocumentVersion.document_id.in_(doc_ids),
+                        DocumentVersion.status == "published",
+                    )
+                )
+            )
+        jobs_by_version: dict[UUID, list[JobResponse]] = {}
+        for row in job_rows:
+            item = job_response(row)
+            jobs_by_version.setdefault(item.version_id, []).append(item)
+
+        items: list[ImportTaskResponse] = []
+        for version, document, _ in version_rows:
+            v_jobs = jobs_by_version.get(version.id, [])
+            if not v_jobs:
+                continue
+            latest_job = v_jobs[0]
+            parse_job = next((j for j in v_jobs if j.kind == "parse"), None)
+            index_job = next((j for j in v_jobs if j.kind == "index"), None)
+            seen_ingests: set[str | None] = set()
+            pipeline_jobs: list[JobResponse] = []
+            for j in v_jobs:
+                if j.kind == "pipeline" and j.ingest not in seen_ingests:
+                    seen_ingests.add(j.ingest)
+                    pipeline_jobs.append(j)
+            has_active_job = any(j.status in ACTIVE_JOB_STATUSES for j in v_jobs)
+            updated_at = max(
+                [version.updated_at, *(j.updated_at for j in v_jobs)],
+                key=lambda dt: dt.replace(tzinfo=None),
+            )
+            items.append(
+                ImportTaskResponse(
+                    version_id=version.id,
+                    document_id=document.id,
+                    document_title=document.title,
+                    file_name=version.file_name,
+                    version_status=version.status,
+                    parse_status=version.parse_status,
+                    published_at=version.published_at,
+                    created_at=version.created_at,
+                    updated_at=updated_at,
+                    latest_job_id=latest_job.id,
+                    parse_job=parse_job,
+                    index_job=index_job,
+                    pipeline_jobs=pipeline_jobs,
+                    has_active_job=has_active_job,
+                    can_approve=not has_active_job
+                    and version.status in ("parsed", "archived"),
+                    can_publish=not has_active_job and version.status == "ready",
+                    can_retry=version.status == "failed"
+                    and latest_job.status == "failed",
+                    replaces_published=version.document_id in published_doc_ids
+                    and version.status != "published",
+                )
+            )
+        return ImportTaskPage(
+            items=items,
+            total=total,
+            ready_count=ready_count,
             page=page,
             page_size=page_size,
         )

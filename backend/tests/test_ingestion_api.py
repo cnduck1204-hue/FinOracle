@@ -974,3 +974,135 @@ def test_delete_document_rejects_active_job_and_handles_empty_or_missing(api):
     assert api.client.get(f"{API}/documents/{document_id}/versions").json() == []
     assert api.client.delete(f"{API}/documents/{document_id}").status_code == 204
     assert api.client.get(f"{API}/documents/{document_id}").status_code == 404
+
+
+def test_update_chunk_edits_content_and_resets_ready_version_to_parsed(api):
+    # parsed 状态下可直接修改切片并保持 parsed
+    job = imported(api, title="可修订制度")
+    api.run_worker()
+    version_id = job["version_id"]
+    chunks = api.client.get(f"{API}/versions/{version_id}/chunks").json()["items"]
+    first_id = chunks[0]["id"]
+
+    edited = api.client.patch(
+        f"{API}/versions/{version_id}/chunks/{first_id}",
+        json={"content": "第一条 修订后的正文内容。", "article": "第一条"},
+    )
+    assert edited.status_code == 200
+    assert edited.json()["content"] == "第一条 修订后的正文内容。"
+    assert api.client.get(f"{API}/versions/{version_id}").json()["status"] == "parsed"
+
+    # 空白正文应拒绝，不存在的切片返回 404
+    assert (
+        api.client.patch(
+            f"{API}/versions/{version_id}/chunks/{first_id}",
+            json={"content": "   "},
+        ).status_code
+        == 422
+    )
+    missing = api.client.patch(
+        f"{API}/versions/{version_id}/chunks/999999",
+        json={"content": "不存在"},
+    )
+    assert missing.status_code == 404
+    assert missing.json()["code"] == "CHUNK_NOT_FOUND"
+
+    # ready 状态修改切片后回退到 parsed，清除索引标记
+    ready = ready_version(api, title="待发布可修订制度")
+    ready_vid = ready["version_id"]
+    ready_chunks = api.client.get(f"{API}/versions/{ready_vid}/chunks").json()["items"]
+    res = api.client.patch(
+        f"{API}/versions/{ready_vid}/chunks/{ready_chunks[0]['id']}",
+        json={"content": "修订后的待发布正文。"},
+    )
+    assert res.status_code == 200
+    after = api.client.get(f"{API}/versions/{ready_vid}").json()
+    assert after["status"] == "parsed"
+    assert after["index_model"] is None and after["indexed_at"] is None
+
+    # published 状态禁止直接修改切片
+    pub = ready_version(api, title="已发布锁定制度")
+    pub_vid = pub["version_id"]
+    assert api.client.post(f"{API}/versions/{pub_vid}/publish").status_code == 200
+    pub_chunks = api.client.get(f"{API}/versions/{pub_vid}/chunks").json()["items"]
+    locked = api.client.patch(
+        f"{API}/versions/{pub_vid}/chunks/{pub_chunks[0]['id']}",
+        json={"content": "不应允许修改"},
+    )
+    assert locked.status_code == 409
+    assert locked.json()["code"] == "VERSION_STATE_CONFLICT"
+
+
+def test_import_tasks_group_parse_and_index_per_version(api):
+    first = ready_version(api, title="统一任务制度A")
+    second = ready_version(api, title="统一任务制度B", content=REGULATION + b"\n")
+
+    listed = api.client.get(f"{API}/imports/tasks")
+    assert listed.status_code == 200
+    body = listed.json()
+    assert body["total"] == 2
+    assert body["ready_count"] == 2
+    assert len(body["items"]) == 2
+
+    by_version = {item["version_id"]: item for item in body["items"]}
+    item_a = by_version[first["version_id"]]
+    assert item_a["document_title"] == "统一任务制度A"
+    assert item_a["version_status"] == "ready"
+    assert item_a["parse_job"]["kind"] == "parse"
+    assert item_a["parse_job"]["status"] == "succeeded"
+    assert item_a["index_job"]["kind"] == "index"
+    assert item_a["index_job"]["status"] == "succeeded"
+    assert item_a["can_publish"] is True
+    assert item_a["replaces_published"] is False
+
+    # 筛选与关键词搜索
+    filtered = api.client.get(f"{API}/imports/tasks", params={"q": "制度B"}).json()
+    assert filtered["total"] == 1
+    assert filtered["items"][0]["version_id"] == second["version_id"]
+
+    # 发布后状态同步更新且 ready_count 减少
+    assert api.client.post(f"{API}/versions/{first['version_id']}/publish").status_code == 200
+    after = api.client.get(f"{API}/imports/tasks", params={"status": "published"}).json()
+    assert after["total"] == 1
+    assert after["ready_count"] == 1
+    assert after["items"][0]["version_id"] == first["version_id"]
+    assert after["items"][0]["published_at"] is not None
+    assert after["items"][0]["can_publish"] is False
+
+
+def test_publish_all_ready_versions_publishes_latest_per_document_and_archives_old(api):
+    # 制度 1：已有已发布版本 + 两个新的待发布版本（只应发布最新一个，旧待发布跳过，原已发布归档）
+    doc1_v1 = ready_version(api, title="批量发布制度一")
+    assert api.client.post(f"{API}/versions/{doc1_v1['version_id']}/publish").status_code == 200
+    doc1_v2 = ready_version(
+        api,
+        document_id=doc1_v1["document_id"],
+        title=None,
+        content=REGULATION + b"\n ",
+    )
+    doc1_v3 = ready_version(
+        api,
+        document_id=doc1_v1["document_id"],
+        title=None,
+        content=REGULATION + b"\n  ",
+    )
+    # 制度 2：单个待发布版本
+    doc2_v1 = ready_version(api, title="批量发布制度二")
+
+    res = api.client.post(f"{API}/versions/publish-all")
+    assert res.status_code == 200
+    body = res.json()
+    assert body["published_count"] == 2
+    assert body["skipped_count"] == 1
+    assert body["failed_count"] == 0
+    assert set(body["published_version_ids"]) == {
+        doc1_v3["version_id"],
+        doc2_v1["version_id"],
+    }
+
+    assert api.client.get(f"{API}/versions/{doc1_v1['version_id']}").json()["status"] == "archived"
+    assert api.client.get(f"{API}/versions/{doc1_v2['version_id']}").json()["status"] == "ready"
+    assert api.client.get(f"{API}/versions/{doc1_v3['version_id']}").json()["status"] == "published"
+    assert api.client.get(f"{API}/versions/{doc2_v1['version_id']}").json()["status"] == "published"
+    assert api.vectors.by_version(UUID(doc1_v1["version_id"])) == []
+

@@ -2,7 +2,7 @@
 
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Query, Response, status
+from fastapi import APIRouter, Body, Depends, Query, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.dependencies import require_admin
@@ -14,6 +14,8 @@ from app.schemas.graph_admin import (
     AdminRelationPage,
     DuplicateGroups,
     GraphSummary,
+    RelationBatchConfirm,
+    RelationBatchConfirmResponse,
     RelationCreate,
     RelationReview,
 )
@@ -75,6 +77,24 @@ async def list_relations(
         review_status=review_status,
         max_confidence=max_confidence,
         unresolved=unresolved,
+    )
+
+
+@router.post(
+    "/relations/confirm-all",
+    response_model=RelationBatchConfirmResponse,
+    summary="一键确认全部待复核关系",
+    description="按筛选条件批量将待复核（auto）关系标记为已确认；已驳回的关系不会被覆盖。",
+)
+async def confirm_all_relations(
+    response: Response,
+    user: Annotated[User, Depends(require_admin)],
+    session: Annotated[AsyncSession, Depends(get_db)],
+    payload: Annotated[RelationBatchConfirm | None, Body()] = None,
+) -> RelationBatchConfirmResponse:
+    response.headers["Cache-Control"] = "no-store"
+    return await graph_admin.confirm_all_relations(
+        payload or RelationBatchConfirm(), user, session
     )
 
 

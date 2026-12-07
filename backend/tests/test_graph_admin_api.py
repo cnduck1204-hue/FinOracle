@@ -339,3 +339,48 @@ def test_documents_with_the_same_name_are_listed_for_the_administrator(admin):
 def test_a_library_without_duplicates_reports_none(admin):
     assert admin.client.get(f"{ADMIN}/duplicates").json() == {"groups": []}
     assert admin.client.get(f"{ADMIN}/summary").json()["duplicate_groups"] == 0
+
+
+def test_confirm_all_relations_respects_filters_and_preserves_rejected(admin):
+    ids = admin.ids
+    low = relate(admin, ids.securities, "cites", "低置信度制度", confidence=50)
+    high = relate(
+        admin,
+        ids.securities,
+        "based_on",
+        "高置信度制度",
+        confidence=92,
+        target=ids.payment,
+    )
+    rejected = relate(
+        admin,
+        ids.securities,
+        "amends",
+        "已驳回制度",
+        confidence=40,
+        review_status="rejected",
+    )
+
+    # 先按筛选条件确认（低置信度）
+    filtered = admin.client.post(
+        f"{ADMIN}/relations/confirm-all", json={"max_confidence": 69}
+    )
+    assert filtered.status_code == 200
+    assert filtered.json() == {"confirmed_count": 1}
+    assert row(admin, low).review_status == "confirmed"
+    assert row(admin, high).review_status == "auto"
+    assert row(admin, rejected).review_status == "rejected"
+
+    # 再无筛选一键确认全部剩余待复核
+    all_res = admin.client.post(f"{ADMIN}/relations/confirm-all", json={})
+    assert all_res.status_code == 200
+    assert all_res.json() == {"confirmed_count": 1}
+    assert row(admin, high).review_status == "confirmed"
+    # 已驳回的永远不会被覆盖
+    assert row(admin, rejected).review_status == "rejected"
+
+    # 再次调用确认数为 0
+    again = admin.client.post(f"{ADMIN}/relations/confirm-all")
+    assert again.status_code == 200
+    assert again.json() == {"confirmed_count": 0}
+

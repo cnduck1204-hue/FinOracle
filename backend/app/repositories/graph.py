@@ -537,6 +537,61 @@ class GraphRepository:
         )
         return list(rows.all()), int(total or 0)
 
+    async def confirm_auto_relations(
+        self,
+        *,
+        q: str | None,
+        relation_type: str | None,
+        method: str | None,
+        max_confidence: int | None,
+        unresolved: bool | None,
+        reviewed_by: UUID,
+        reviewed_at,
+    ) -> tuple[int, bool]:
+        """批量确认符合筛选条件的待复核（auto）关系，返回 (确认条数, 是否影响检索缓存)。"""
+        target = aliased(Document)
+        filters = self._admin_filters(
+            q=q,
+            relation_type=relation_type,
+            method=method,
+            review_status="auto",
+            max_confidence=max_confidence,
+            unresolved=unresolved,
+            target=target,
+        )
+        id_rows = (
+            await self.session.execute(
+                select(DocumentRelation.id, DocumentRelation.method)
+                .join(
+                    DocumentVersion,
+                    DocumentVersion.id == DocumentRelation.source_version_id,
+                )
+                .join(Document, Document.id == DocumentRelation.source_document_id)
+                .outerjoin(target, target.id == DocumentRelation.target_document_id)
+                .where(*filters)
+            )
+        ).all()
+        if not id_rows:
+            return 0, False
+        ids = [row[0] for row in id_rows]
+        affects_search = any(row[1] != "semantic" for row in id_rows)
+        updated = 0
+        for batch in _batches(ids):
+            result = await self.session.execute(
+                update(DocumentRelation)
+                .where(
+                    DocumentRelation.id.in_(batch),
+                    DocumentRelation.review_status == "auto",
+                )
+                .values(
+                    review_status="confirmed",
+                    reviewed_by=reviewed_by,
+                    reviewed_at=reviewed_at,
+                )
+            )
+            updated += int(result.rowcount or 0)
+        return updated, affects_search
+
     async def admin_row(self, relation_id: int) -> Row | None:
         """一条关系及其来源制度、来源版本、目标制度（未解析时为 None）。"""
         target = aliased(Document)

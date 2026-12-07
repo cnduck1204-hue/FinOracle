@@ -5,7 +5,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from app.models.graph import RelationType, ReviewStatus
+from app.models.graph import RelationMethod, RelationType, ReviewStatus
 from app.schemas.ingestion import UtcDateTime
 
 
@@ -105,6 +105,22 @@ class DuplicateGroup(BaseModel):
 
 class DuplicateGroups(BaseModel):
     groups: list[DuplicateGroup]
+
+
+class RelationBatchConfirm(BaseModel):
+    """按筛选条件批量确认待复核（auto）关系；不传筛选条件时确认全部待复核关系。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    q: str | None = Field(default=None, max_length=255)
+    relation_type: RelationType | None = None
+    method: RelationMethod | None = None
+    max_confidence: int | None = Field(default=None, ge=0, le=100)
+    unresolved: bool | None = None
+
+
+class RelationBatchConfirmResponse(BaseModel):
+    confirmed_count: int
 
 
 ReviewFilter = Literal["auto", "confirmed", "rejected"]

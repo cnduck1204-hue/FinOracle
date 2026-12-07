@@ -77,3 +77,33 @@ def test_effective_on_publish_uses_published_date():
     assert meta.issuer == "全国人民代表大会常务委员会"
     assert meta.published_date == date(2023, 9, 1)
     assert meta.effective_date == date(2023, 9, 1)
+
+
+def test_strips_stray_leading_day_char_and_extracts_issuer_from_decree():
+    chunks = [
+        _Chunk(
+            "资产管理信托管理办法\n"
+            "（2026年10月17日国家金融监督管理总局令2026年第5号公布 自2027年1月1日起施行）"
+        ),
+        _Chunk("第一章 总则"),
+    ]
+    meta = extract_document_metadata(chunks)
+    assert meta.document_number == "国家金融监督管理总局令2026年第5号"
+    assert meta.issuer == "国家金融监督管理总局"
+    assert meta.published_date == date(2026, 10, 17)
+    assert meta.effective_date == date(2027, 1, 1)
+
+
+def test_extracts_joint_issuer_decree_and_header_effective_date():
+    chunks = [
+        _Chunk(
+            "金融机构客户尽职调查和客户身份资料及交易记录保存管理办法\n"
+            "（2025年10月31日中国人民银行 国家金融监督管理总局 中国证券监督管理委员会令〔2025〕第11号公布 自2026年1月1日起施行）"
+        ),
+        _Chunk("第一条 为预防洗钱和恐怖融资活动，制定本办法。"),
+    ]
+    meta = extract_document_metadata(chunks)
+    assert meta.document_number == "中国人民银行国家金融监督管理总局中国证券监督管理委员会令〔2025〕11号"
+    assert meta.issuer == "国家金融监督管理总局"
+    assert meta.published_date == date(2025, 10, 31)
+    assert meta.effective_date == date(2026, 1, 1)
