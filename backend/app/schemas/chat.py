@@ -24,6 +24,17 @@ class ChatConfidence(BaseModel):
     reasons: list[str] = Field(default_factory=list)
 
 
+class ChatAttachmentResponse(BaseModel):
+    id: UUID
+    file_name: str
+    file_type: str
+    char_count: int
+    page_count: int | None = None
+    ocr_used: bool = False
+    truncated: bool = False
+    excerpt: str
+
+
 class ChatRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -31,6 +42,7 @@ class ChatRequest(BaseModel):
         str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000)
     ]
     document_ids: list[UUID] | None = Field(default=None, min_length=1, max_length=200)
+    attachment_ids: list[UUID] | None = Field(default=None, min_length=1, max_length=3)
     session_id: UUID | None = Field(default=None, description="省略时创建本人会话")
     request_id: UUID | None = None
 

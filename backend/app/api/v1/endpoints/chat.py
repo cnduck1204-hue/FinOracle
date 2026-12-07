@@ -6,21 +6,24 @@ from typing import Annotated
 from uuid import UUID
 
 import anyio
-from fastapi import APIRouter, Depends, Path, Query, Request, Response
+from fastapi import APIRouter, Depends, File, Path, Query, Request, Response, UploadFile
 from fastapi.sse import EventSourceResponse, ServerSentEvent
+from redis.asyncio import Redis
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agent import dsh
 from app.agent.citations import get_reference, get_version_reference
 from app.api.dependencies import require_current_user
-from app.core.config import ChatSettings
+from app.cache.redis import get_redis
+from app.core.config import ChatSettings, ParsingSettings, get_parsing_settings
 from app.core.exceptions import AppException, get_request_id
 from app.db.session import get_db
 from app.models.user import User
 from app.rag.pipelines import PipelineRegistry, get_pipeline_registry
 from app.schemas.chat import (
     ChatAnswerDelta,
+    ChatAttachmentResponse,
     ChatExecutionStep,
     ChatModelStep,
     ChatParagraph,
@@ -37,7 +40,7 @@ from app.schemas.chat import (
     ChatTurnEnd,
     ChatVersionReference,
 )
-from app.services import chat_sessions
+from app.services import chat_attachments, chat_sessions
 
 router = APIRouter(dependencies=[Depends(require_current_user)])
 logger = logging.getLogger(__name__)
@@ -47,6 +50,7 @@ logger = logging.getLogger(__name__)
 class PreparedStream:
     payload: ChatRequest
     turn: chat_sessions.StartedTurn
+    attachments: list[chat_attachments.StoredChatAttachment] = field(default_factory=list)
     paragraphs: list[ChatParagraph] = field(default_factory=list)
     execution: dict[int | str, ChatExecutionStep] = field(default_factory=dict)
     finished: bool = False
@@ -102,23 +106,60 @@ async def prepare_stream(
     payload: ChatRequest,
     user: Annotated[User, Depends(require_current_user)],
     session: Annotated[AsyncSession, Depends(get_db)],
+    cache: Annotated[Redis, Depends(get_redis)],
 ) -> AsyncIterator[PreparedStream]:
     prepared = None
     try:
         with anyio.CancelScope(shield=True):
+            attachments = (
+                await chat_attachments.load_attachments(
+                    payload.attachment_ids, user.id, cache
+                )
+                if payload.attachment_ids
+                else []
+            )
+            stored_question = payload.question
+            if attachments:
+                names = "、".join(item.file_name for item in attachments)
+                prefix = f"[附件：{names}]\n"
+                stored_question = (prefix + payload.question)[:2000]
             turn = await chat_sessions.start_turn(
                 session,
                 user.id,
                 payload.session_id,
-                payload.question,
+                stored_question,
                 request_id=payload.request_id,
                 document_ids=payload.document_ids,
             )
-            prepared = PreparedStream(payload, turn, finished=turn.replay is not None)
+            prepared = PreparedStream(
+                payload,
+                turn,
+                attachments=attachments,
+                finished=turn.replay is not None,
+            )
         yield prepared
     finally:
         if prepared is not None:
             await finish_incomplete(prepared, session)
+
+
+@router.post(
+    "/attachments",
+    response_model=ChatAttachmentResponse,
+    summary="上传对话临时附件并解析/OCR",
+    description="支持 PDF、Word、Markdown、TXT、HTML 及常见图片扫描件（自动 OCR），仅本人 2 小时内有效，不入正式制度库。",
+)
+async def upload_attachment(
+    file: Annotated[UploadFile, File(description="待解析或 OCR 的临时文件")],
+    response: Response,
+    user: Annotated[User, Depends(require_current_user)],
+    cache: Annotated[Redis, Depends(get_redis)],
+    settings: Annotated[ParsingSettings, Depends(get_parsing_settings)],
+) -> ChatAttachmentResponse:
+    response.headers["Cache-Control"] = "no-store"
+    return await chat_attachments.parse_and_store_attachment(
+        file, user.id, cache, settings
+    )
 
 
 def stream_cache_control(response: Response) -> None:
@@ -168,7 +209,13 @@ async def ask_stream(
                 )
             return
         updates = dsh.run_updates(
-            prepared.payload, session, pipelines, ChatSettings(), request_id, turn
+            prepared.payload,
+            session,
+            pipelines,
+            ChatSettings(),
+            request_id,
+            turn,
+            attachments=prepared.attachments,
         )
         async with aclosing(updates):
             async for update in updates:
