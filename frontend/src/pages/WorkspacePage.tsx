@@ -10,17 +10,18 @@ import {
   Archive,
   ArchiveRestore,
   ArrowLeft,
+  ArrowDown,
   ArrowUpRight,
+  ChevronDown,
   FileCode2,
   FileText,
-  FolderOpen,
   Image as ImageIcon,
-  Info,
   Loader2,
   Paperclip,
   Pencil,
   ScanText,
   Square,
+  Trash2,
   X,
 } from 'lucide-react'
 import { Link, Outlet, useLocation, useMatch, useNavigate, type Path } from 'react-router-dom'
@@ -86,7 +87,8 @@ type AttachmentVisual = {
 function getAttachmentVisual(fileName: string, fileType?: string): AttachmentVisual {
   const ext = (fileType || fileName.split('.').pop() || '').toLowerCase()
   if (ext === 'pdf') return { kind: 'pdf', label: 'PDF', Icon: FileText }
-  if (ext === 'doc' || ext === 'docx') return { kind: 'word', label: ext.toUpperCase(), Icon: FileText }
+  if (ext === 'doc' || ext === 'docx')
+    return { kind: 'word', label: ext.toUpperCase(), Icon: FileText }
   if (['png', 'jpg', 'jpeg', 'webp', 'bmp', 'tif', 'tiff'].includes(ext)) {
     return { kind: 'image', label: ext.toUpperCase(), Icon: ImageIcon }
   }
@@ -116,33 +118,81 @@ function recordStep(steps: ChatExecutionStep[], update: ChatExecutionStep) {
 
 function ExecutionTimeline({ turn }: { turn: WorkspaceTurn }) {
   const steps = turn.execution ?? turn.tool_steps
+  const running = turn.state === 'running'
+  const [open, setOpen] = useState(running)
+  const wasRunning = useRef(running)
+  useEffect(() => {
+    // 运行中实时展开；生成结束后自动收成一行小计。
+    if (running) setOpen(true)
+    else if (wasRunning.current) setOpen(false)
+    wasRunning.current = running
+  }, [running])
   if (!steps?.length) return null
+  const tools = steps.filter((step) => 'tool' in step)
+  const models = steps.length - tools.length
+  const issues = steps.filter((step) => step.state === 'failed' || step.state === 'interrupted')
+  const expanded = running || open
+  const bodyId = `timeline-${turn.id}`
   return (
-    <ol
-      className="chat-tool-steps"
-      aria-label="执行过程"
-      aria-live={turn.state === 'running' ? 'polite' : undefined}
-    >
-      {steps.map((step) => (
-        <li key={stepKey(step)}>
-          <span className="chat-step-main">
-            <span className={`step-dot step-dot-${step.state}`} aria-hidden="true" />
+    <div className={`chat-timeline${expanded ? ' is-open' : ''}`}>
+      {!running && (
+        <button
+          type="button"
+          className="chat-timeline-summary"
+          aria-expanded={expanded}
+          aria-controls={bodyId}
+          onClick={() => setOpen((value) => !value)}
+        >
+          <span className="chat-timeline-label">执行过程</span>
+          <span className="chat-timeline-figures">
+            {tools.length > 0 && (
+              <span>
+                检索 <b>{tools.length}</b> 项
+              </span>
+            )}
             <span>
-              {'attempt' in step ? `第 ${step.attempt} 次模型调用` : toolLabels[step.tool]}
+              模型调用 <b>{models}</b> 次
             </span>
+            {issues.length > 0 && (
+              <span className="chat-timeline-issue">
+                异常 <b>{issues.length}</b>
+              </span>
+            )}
           </span>
-          <span className="chat-step-state" data-state={step.state}>
-            {'attempt' in step && step.state === 'failed' ? '调用失败' : toolStates[step.state]}
+          <span className="chat-timeline-toggle">
+            {expanded ? '收起' : '展开过程'}
+            <ChevronDown size={13} aria-hidden="true" />
           </span>
-          {'tool' in step && (step.target || step.summary) && (
-            <div className="chat-execution-details">
-              {step.target && <span>{step.target}</span>}
-              {step.summary && <span>{step.summary}</span>}
-            </div>
-          )}
-        </li>
-      ))}
-    </ol>
+        </button>
+      )}
+      <div className="chat-timeline-body" id={bodyId}>
+        <ol
+          className="chat-tool-steps"
+          aria-label="执行过程"
+          aria-live={running ? 'polite' : undefined}
+        >
+          {steps.map((step) => (
+            <li key={stepKey(step)}>
+              <span className="chat-step-main">
+                <span className={`step-dot step-dot-${step.state}`} aria-hidden="true" />
+                <span>
+                  {'attempt' in step ? `第 ${step.attempt} 次模型调用` : toolLabels[step.tool]}
+                </span>
+              </span>
+              <span className="chat-step-state" data-state={step.state}>
+                {'attempt' in step && step.state === 'failed' ? '调用失败' : toolStates[step.state]}
+              </span>
+              {'tool' in step && (step.target || step.summary) && (
+                <div className="chat-execution-details">
+                  {step.target && <span>{step.target}</span>}
+                  {step.summary && <span>{step.summary}</span>}
+                </div>
+              )}
+            </li>
+          ))}
+        </ol>
+      </div>
+    </div>
   )
 }
 
@@ -305,6 +355,7 @@ function Workspace({
   const textarea = useRef<HTMLTextAreaElement>(null)
   const messageScroll = useRef<HTMLElement>(null)
   const followingReply = useRef(false)
+  const [awayFromBottom, setAwayFromBottom] = useState(false)
   const wasAsking = useRef(false)
   const asking = stage !== null
   const sessionControlsDisabled = asking || managing
@@ -570,7 +621,9 @@ function Workspace({
     }
     const remainingSlots = Math.max(0, 3 - attachments.length - uploadingFiles.length)
     if (remainingSlots <= 0) {
-      setAttachmentError(new ApiError('单次提问最多附带 3 个临时文件。', 422, 'TOO_MANY_ATTACHMENTS'))
+      setAttachmentError(
+        new ApiError('单次提问最多附带 3 个临时文件。', 422, 'TOO_MANY_ATTACHMENTS'),
+      )
       return
     }
     const selected = Array.from(files).slice(0, remainingSlots)
@@ -845,6 +898,22 @@ function Workspace({
 
   const composerSection = (
     <div className="workspace-composer-dock">
+      {hasConversation && awayFromBottom && (
+        <button
+          type="button"
+          className="workspace-jump-bottom"
+          aria-label="回到底部"
+          title="回到底部"
+          onClick={() => {
+            const scroll = messageScroll.current
+            if (!scroll) return
+            if (asking) followingReply.current = true
+            scroll.scrollTo({ top: scroll.scrollHeight, behavior: 'smooth' })
+          }}
+        >
+          <ArrowDown size={16} aria-hidden="true" />
+        </button>
+      )}
       <form
         className={`composer${dragOver ? ' composer-drag-over' : ''}`}
         onSubmit={ask}
@@ -950,7 +1019,9 @@ function Workspace({
             <button
               type="button"
               className="composer-attach-btn"
-              disabled={asking || archived || managing || attachments.length + uploadingFiles.length >= 3}
+              disabled={
+                asking || archived || managing || attachments.length + uploadingFiles.length >= 3
+              }
               title="上传临时文件或扫描件图片（PDF / Word / TXT / 图片自动 OCR，最多 3 个）"
               onClick={() => {
                 if (!user) {
@@ -963,10 +1034,6 @@ function Workspace({
               <Paperclip size={13} aria-hidden="true" />
               上传文件 / OCR
             </button>
-            <span className="composer-scope-pill">
-              <FolderOpen size={13} aria-hidden="true" />
-              全部已发布制度
-            </span>
           </div>
           {asking ? (
             <button key="stop" className="btn btn-danger" type="button" onClick={stop}>
@@ -995,10 +1062,16 @@ function Workspace({
       </form>
       <div className="composer-caption">
         <span id="question-help">
-          <Info size={12} aria-hidden="true" />
-          支持上传 PDF / Word / 图片扫描件（自动 OCR）联合库内现行制度问答。Enter 发送，Shift+Enter 换行。
+          <kbd>Enter</kbd> 发送 · <kbd>Shift</kbd> + <kbd>Enter</kbd> 换行 · 回答均可溯源到制度原文
         </span>
-        <span className="composer-count">{question.length} / 2000</span>
+        <span
+          className={`composer-count${question.length >= 1200 ? ' is-visible' : ''}${
+            question.length >= 1900 ? ' is-near-limit' : ''
+          }`}
+          aria-hidden={question.length < 1200}
+        >
+          {question.length} / 2000
+        </span>
       </div>
       {Boolean(attachmentError) && (
         <div className="admin-inline-notice">
@@ -1062,6 +1135,17 @@ function Workspace({
           <Archive size={16} aria-hidden="true" />
         )}
       </button>
+      <span className="workspace-header-divider" aria-hidden="true" />
+      <button
+        type="button"
+        className="icon-button icon-button-danger"
+        disabled={managing || asking || waiting}
+        aria-label="删除当前会话"
+        title="删除会话"
+        onClick={() => handleSessionAction('delete', sessionSummary)}
+      >
+        <Trash2 size={15} aria-hidden="true" />
+      </button>
     </div>
   )
 
@@ -1112,9 +1196,12 @@ function Workspace({
             aria-label="问答内容"
             tabIndex={0}
             onScroll={(event) => {
-              if (!asking) return
               const { scrollHeight, scrollTop, clientHeight } = event.currentTarget
-              followingReply.current = scrollHeight - scrollTop - clientHeight <= 64
+              const distance = scrollHeight - scrollTop - clientHeight
+              const away = distance > 240
+              if (away !== awayFromBottom) setAwayFromBottom(away)
+              if (!asking) return
+              followingReply.current = distance <= 64
             }}
           >
             {!hasConversation ? (
@@ -1200,17 +1287,24 @@ function Workspace({
                                       className={`chat-turn-file-chip is-${kind}`}
                                       title={fname}
                                     >
-                                      <span className={`attachment-icon-mini is-${kind}`} aria-hidden="true">
+                                      <span
+                                        className={`attachment-icon-mini is-${kind}`}
+                                        aria-hidden="true"
+                                      >
                                         <Icon size={13} />
                                       </span>
                                       <span className="chat-turn-file-name">{fname}</span>
-                                      <span className={`attachment-ext-tag is-${kind}`}>{label}</span>
+                                      <span className={`attachment-ext-tag is-${kind}`}>
+                                        {label}
+                                      </span>
                                     </span>
                                   )
                                 })}
                               </div>
                             )}
-                            {parsedQuestion.text && <p className="chat-turn-question-text">{parsedQuestion.text}</p>}
+                            {parsedQuestion.text && (
+                              <p className="chat-turn-question-text">{parsedQuestion.text}</p>
+                            )}
                           </div>
                           <div className="chat-turn-assistant">
                             {turn.state === 'running' && (
@@ -1232,6 +1326,7 @@ function Workspace({
                             {outcome && (
                               <ChatAnswer
                                 outcome={outcome}
+                                question={parsedQuestion.text}
                                 live={turn === latestTurn && asking && turn.state === 'running'}
                                 onFollowUp={
                                   turn === latestTurn && !asking && !archived

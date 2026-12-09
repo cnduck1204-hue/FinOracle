@@ -1,5 +1,6 @@
-import { useState } from 'react'
-import { ArrowDown, ArrowRight, Check, Copy, FileText } from 'lucide-react'
+import { useState, type ReactNode } from 'react'
+import { ArrowDown, ArrowRight, Check, Copy, FileText, MessageSquarePlus } from 'lucide-react'
+import type { ChatCitation } from '../lib/types'
 
 export type MetricCardItem = {
   label: string
@@ -161,6 +162,78 @@ export type QuizSpec = {
   questions: QuizQuestion[]
 }
 
+export type VersionDiffItem = {
+  article: string
+  change_type: 'modified' | 'added' | 'removed'
+  old_text?: string
+  new_text?: string
+}
+
+export type VersionDiffSummary = {
+  added: number
+  removed: number
+  modified: number
+  unchanged?: number
+}
+
+export type VersionDiffSpec = {
+  type: 'version-diff'
+  title?: string
+  document?: string
+  base_label: string
+  target_label: string
+  summary?: VersionDiffSummary
+  items: VersionDiffItem[]
+  truncated?: boolean
+}
+
+export type EvidenceMatrixCell = {
+  status: 'supported' | 'partial' | 'missing'
+  note?: string
+}
+
+export type EvidenceMatrixRow = {
+  dimension: string
+  cells: EvidenceMatrixCell[]
+}
+
+export type EvidenceMatrixSource = {
+  name: string
+  desc?: string
+}
+
+export type EvidenceMatrixSpec = {
+  type: 'evidence-matrix'
+  title?: string
+  columns: string[]
+  rows: EvidenceMatrixRow[]
+  suggested_sources?: EvidenceMatrixSource[]
+  note?: string
+}
+
+export type ChartSeries = {
+  name: string
+  values: (number | null)[]
+  tone?: 'primary' | 'secondary' | 'accent' | 'muted'
+}
+
+export type ChartThreshold = {
+  label: string
+  value: number
+  tone?: 'danger' | 'warn' | 'safe'
+}
+
+export type ChartSpec = {
+  type: 'chart'
+  title?: string
+  chart_type: 'line' | 'bar'
+  unit?: string
+  labels: string[]
+  series: ChartSeries[]
+  thresholds?: ChartThreshold[]
+  note?: string
+}
+
 export type WidgetSpec =
   | MetricCardsSpec
   | TierListSpec
@@ -173,6 +246,9 @@ export type WidgetSpec =
   | DeadlineSpec
   | LayersSpec
   | QuizSpec
+  | VersionDiffSpec
+  | EvidenceMatrixSpec
+  | ChartSpec
 
 function asString(value: unknown): string | undefined {
   return typeof value === 'string' && value.trim() ? value.trim() : undefined
@@ -460,6 +536,155 @@ export function parseWidgetBlock(language: string, raw: string): WidgetSpec | nu
     }
   }
 
+  if (kind === 'version-diff' && Array.isArray(data.items)) {
+    const items: VersionDiffItem[] = []
+    for (const entry of data.items) {
+      if (!entry || typeof entry !== 'object') continue
+      const row = entry as Record<string, unknown>
+      const article = asString(row.article)
+      if (!article) continue
+      const change_type =
+        row.change_type === 'added' || row.change_type === 'removed' ? row.change_type : 'modified'
+      const old_text = asString(row.old_text) ?? asString(row.base_content)
+      const new_text = asString(row.new_text) ?? asString(row.target_content)
+      if (!old_text && !new_text) continue
+      items.push({ article, change_type, old_text, new_text })
+    }
+    if (!items.length) return null
+    let summary: VersionDiffSummary | undefined
+    if (data.summary && typeof data.summary === 'object') {
+      const s = data.summary as Record<string, unknown>
+      summary = {
+        added: asNumber(s.added ?? s.added_count, 0),
+        removed: asNumber(s.removed ?? s.removed_count, 0),
+        modified: asNumber(s.modified ?? s.modified_count, 0),
+        unchanged:
+          typeof (s.unchanged ?? s.unchanged_count) === 'number'
+            ? asNumber(s.unchanged ?? s.unchanged_count, 0)
+            : undefined,
+      }
+    }
+    return {
+      type: 'version-diff',
+      title: asString(data.title),
+      document: asString(data.document),
+      base_label: asString(data.base_label) ?? '旧版',
+      target_label: asString(data.target_label) ?? '新版',
+      summary,
+      items,
+      truncated: Boolean(data.truncated),
+    }
+  }
+
+  if (kind === 'evidence-matrix' && Array.isArray(data.columns) && Array.isArray(data.rows)) {
+    const columns = data.columns
+      .map((c) => asString(c))
+      .filter((c): c is string => Boolean(c))
+    if (!columns.length) return null
+    const rows: EvidenceMatrixRow[] = []
+    for (const entry of data.rows) {
+      if (!entry || typeof entry !== 'object') continue
+      const row = entry as Record<string, unknown>
+      const dimension = asString(row.dimension) ?? asString(row.label)
+      if (!dimension || !Array.isArray(row.cells)) continue
+      const cells: EvidenceMatrixCell[] = columns.map((_, idx) => {
+        const rawCell = row.cells instanceof Array ? row.cells[idx] : undefined
+        if (typeof rawCell === 'string') {
+          const s = rawCell.trim().toLowerCase()
+          const status =
+            s === 'supported' || s === 'yes' || s === '✓'
+              ? 'supported'
+              : s === 'partial'
+                ? 'partial'
+                : 'missing'
+          return { status }
+        }
+        if (rawCell && typeof rawCell === 'object') {
+          const c = rawCell as Record<string, unknown>
+          const status =
+            c.status === 'supported' || c.status === 'partial' ? c.status : 'missing'
+          return { status, note: asString(c.note) }
+        }
+        return { status: 'missing' }
+      })
+      rows.push({ dimension, cells })
+    }
+    if (!rows.length) return null
+    const suggested_sources: EvidenceMatrixSource[] = []
+    if (Array.isArray(data.suggested_sources)) {
+      for (const entry of data.suggested_sources) {
+        if (!entry || typeof entry !== 'object') continue
+        const s = entry as Record<string, unknown>
+        const name = asString(s.name)
+        if (!name) continue
+        suggested_sources.push({ name, desc: asString(s.desc) })
+      }
+    }
+    return {
+      type: 'evidence-matrix',
+      title: asString(data.title) ?? '问题证据覆盖情况',
+      columns,
+      rows,
+      suggested_sources: suggested_sources.length ? suggested_sources : undefined,
+      note: asString(data.note),
+    }
+  }
+
+  if (kind === 'chart' && Array.isArray(data.labels) && Array.isArray(data.series)) {
+    const labels = data.labels.map((l) => asString(l)).filter((l): l is string => Boolean(l))
+    if (!labels.length) return null
+    const series: ChartSeries[] = []
+    for (const entry of data.series) {
+      if (!entry || typeof entry !== 'object') continue
+      const row = entry as Record<string, unknown>
+      const name = asString(row.name)
+      if (!name || !Array.isArray(row.values)) continue
+      const values = labels.map((_, idx) => {
+        const rawVal = row.values instanceof Array ? row.values[idx] : null
+        if (rawVal === null || rawVal === undefined || rawVal === '') return null
+        const num = typeof rawVal === 'number' ? rawVal : Number(rawVal)
+        return Number.isFinite(num) ? num : null
+      })
+      if (!values.some((v) => v !== null)) continue
+      const tone =
+        row.tone === 'primary' ||
+        row.tone === 'secondary' ||
+        row.tone === 'accent' ||
+        row.tone === 'muted'
+          ? row.tone
+          : series.length === 0
+            ? 'primary'
+            : series.length === 1
+              ? 'secondary'
+              : 'accent'
+      series.push({ name, values, tone })
+    }
+    if (!series.length) return null
+    const thresholds: ChartThreshold[] = []
+    if (Array.isArray(data.thresholds)) {
+      for (const entry of data.thresholds) {
+        if (!entry || typeof entry !== 'object') continue
+        const t = entry as Record<string, unknown>
+        const label = asString(t.label)
+        const val = typeof t.value === 'number' ? t.value : Number(t.value)
+        if (!label || !Number.isFinite(val)) continue
+        const tone =
+          t.tone === 'danger' || t.tone === 'warn' || t.tone === 'safe' ? t.tone : 'danger'
+        thresholds.push({ label, value: val, tone })
+      }
+    }
+    return {
+      type: 'chart',
+      title: asString(data.title),
+      chart_type: data.chart_type === 'bar' ? 'bar' : 'line',
+      unit: asString(data.unit) ?? '',
+      labels,
+      series,
+      thresholds: thresholds.length ? thresholds : undefined,
+      note: asString(data.note),
+    }
+  }
+
   return null
 }
 
@@ -517,6 +742,52 @@ export function stripWidgetBlocksForCopy(markdown: string): string {
       }
       if (spec.type === 'quiz') {
         return spec.questions.map((q, idx) => `${idx + 1}. ${q.question}`).join('\n')
+      }
+      if (spec.type === 'version-diff') {
+        const changeLabels = { modified: '修订', added: '新增', removed: '删除' } as const
+        return spec.items
+          .map((item) => {
+            const head = `- ${item.article} [${changeLabels[item.change_type]}]`
+            if (item.change_type === 'added') return `${head} 新版：${item.new_text ?? ''}`
+            if (item.change_type === 'removed') return `${head} 旧版：${item.old_text ?? ''}`
+            return `${head}\n  旧版：${item.old_text ?? ''}\n  新版：${item.new_text ?? ''}`
+          })
+          .join('\n')
+      }
+      if (spec.type === 'evidence-matrix') {
+        const statusLabels = {
+          supported: '有依据',
+          partial: '部分依据',
+          missing: '缺少依据',
+        } as const
+        return spec.rows
+          .map(
+            (row) =>
+              `- ${row.dimension}：` +
+              row.cells
+                .map(
+                  (cell, idx) =>
+                    `${spec.columns[idx] ?? ''}=${statusLabels[cell.status]}${cell.note ? `（${cell.note}）` : ''}`,
+                )
+                .join('；'),
+          )
+          .join('\n')
+      }
+      if (spec.type === 'chart') {
+        const unit = spec.unit ?? ''
+        const lines = spec.series.map(
+          (s) =>
+            `- ${s.name}：` +
+            spec.labels
+              .map((label, idx) => `${label} ${s.values[idx] !== null ? `${s.values[idx]}${unit}` : '—'}`)
+              .join('，'),
+        )
+        if (spec.thresholds?.length) {
+          lines.push(
+            `- 监管阈值：${spec.thresholds.map((t) => `${t.label}（${t.value}${unit}）`).join('；')}`,
+          )
+        }
+        return lines.join('\n')
       }
       return spec.title ?? '指标测算'
     },
@@ -693,7 +964,94 @@ function TierListWidget({ spec }: { spec: TierListSpec }) {
   )
 }
 
-function CalculatorWidget({ spec }: { spec: CalculatorSpec }) {
+export type DiffSegment = {
+  kind: 'same' | 'del' | 'add'
+  text: string
+}
+
+/** 轻量无依赖条文行内差异计算：先剥离公共前后缀，中间段较短时跑字符级 LCS。 */
+export function computeTextDiff(oldText: string, newText: string): DiffSegment[] {
+  if (oldText === newText) return oldText ? [{ kind: 'same', text: oldText }] : []
+  if (!oldText) return [{ kind: 'add', text: newText }]
+  if (!newText) return [{ kind: 'del', text: oldText }]
+
+  const a = Array.from(oldText)
+  const b = Array.from(newText)
+  let prefix = 0
+  const minLen = Math.min(a.length, b.length)
+  while (prefix < minLen && a[prefix] === b[prefix]) prefix++
+
+  let suffix = 0
+  while (
+    suffix < minLen - prefix &&
+    a[a.length - 1 - suffix] === b[b.length - 1 - suffix]
+  ) {
+    suffix++
+  }
+
+  const midA = a.slice(prefix, a.length - suffix)
+  const midB = b.slice(prefix, b.length - suffix)
+  const raw: DiffSegment[] = []
+  if (prefix > 0) raw.push({ kind: 'same', text: a.slice(0, prefix).join('') })
+
+  if (midA.length === 0) {
+    if (midB.length > 0) raw.push({ kind: 'add', text: midB.join('') })
+  } else if (midB.length === 0) {
+    raw.push({ kind: 'del', text: midA.join('') })
+  } else if (midA.length * midB.length <= 40_000) {
+    const m = midA.length
+    const n = midB.length
+    const dp = new Uint16Array((m + 1) * (n + 1))
+    const stride = n + 1
+    for (let i = m - 1; i >= 0; i--) {
+      for (let j = n - 1; j >= 0; j--) {
+        dp[i * stride + j] =
+          midA[i] === midB[j]
+            ? dp[(i + 1) * stride + (j + 1)] + 1
+            : Math.max(dp[(i + 1) * stride + j], dp[i * stride + (j + 1)])
+      }
+    }
+    let i = 0
+    let j = 0
+    while (i < m && j < n) {
+      if (midA[i] === midB[j]) {
+        raw.push({ kind: 'same', text: midA[i] })
+        i++
+        j++
+      } else if (dp[(i + 1) * stride + j] >= dp[i * stride + (j + 1)]) {
+        raw.push({ kind: 'del', text: midA[i] })
+        i++
+      } else {
+        raw.push({ kind: 'add', text: midB[j] })
+        j++
+      }
+    }
+    while (i < m) raw.push({ kind: 'del', text: midA[i++] })
+    while (j < n) raw.push({ kind: 'add', text: midB[j++] })
+  } else {
+    raw.push({ kind: 'del', text: midA.join('') })
+    raw.push({ kind: 'add', text: midB.join('') })
+  }
+
+  if (suffix > 0) raw.push({ kind: 'same', text: a.slice(a.length - suffix).join('') })
+
+  const merged: DiffSegment[] = []
+  for (const seg of raw) {
+    if (!seg.text) continue
+    const last = merged.at(-1)
+    if (last && last.kind === seg.kind) last.text += seg.text
+    else merged.push({ ...seg })
+  }
+  return merged
+}
+
+function CalculatorWidget({
+  spec,
+  onFollowUp,
+}: {
+  spec: CalculatorSpec
+  onFollowUp?: (question: string) => void
+}) {
   const [values, setValues] = useState<Record<string, number>>(() => ({ ...spec.inputs }))
   const [rating, setRating] = useState(spec.risk_rating ?? '')
 
@@ -729,10 +1087,18 @@ function CalculatorWidget({ spec }: { spec: CalculatorSpec }) {
             className="chat-overdue-slider"
           />
           <div className="chat-overdue-ticks">
-            <span>0</span>
-            <span>90</span>
-            <span>270</span>
-            <span>360+</span>
+            <span className="chat-overdue-tick" style={{ left: '0%' }}>
+              0
+            </span>
+            <span className="chat-overdue-tick is-mid" style={{ left: '22.5%' }}>
+              90
+            </span>
+            <span className="chat-overdue-tick is-mid" style={{ left: '67.5%' }}>
+              270
+            </span>
+            <span className="chat-overdue-tick is-end" style={{ left: '90%' }}>
+              360+
+            </span>
           </div>
           <div className="chat-overdue-segments">
             {segments.map((name, idx) => (
@@ -758,9 +1124,25 @@ function CalculatorWidget({ spec }: { spec: CalculatorSpec }) {
           </label>
         </div>
         <div className="chat-calc-conclusion">
-          仅按逾期天数判断的分类下限：
-          <span className={`chat-calc-status tone-${res.tone}`}> {res.conclusion}</span>
-          <span className="chat-overdue-rule">（{res.rule}）</span>
+          <span>
+            仅按逾期天数判断的分类下限：
+            <span className={`chat-calc-status tone-${res.tone}`}> {res.conclusion}</span>
+            <span className="chat-overdue-rule">（{res.rule}）</span>
+          </span>
+          {onFollowUp && (
+            <button
+              type="button"
+              className="chat-widget-followup"
+              onClick={() =>
+                onFollowUp(
+                  `当贷款逾期 ${days} 天${technical ? '（属于操作性/技术性短期逾期）' : ''}、风险分类为${res.tier}时，商业银行还需重点关注哪些监管要求和拨备/处置规定？`,
+                )
+              }
+            >
+              <MessageSquarePlus size={12} aria-hidden="true" />
+              <span>分析监管要求</span>
+            </button>
+          )}
         </div>
       </div>
     )
@@ -798,16 +1180,25 @@ function CalculatorWidget({ spec }: { spec: CalculatorSpec }) {
               />
             </label>
           ))}
-          <label className="chat-calc-field">
+          <div className="chat-calc-field">
             <span>风险综合评级</span>
-            <input
-              type="text"
-              placeholder="A / B / C / D"
-              maxLength={4}
-              value={rating}
-              onChange={(e) => setRating(e.target.value)}
-            />
-          </label>
+            <div className="chat-calc-rating-group" role="group" aria-label="选择风险综合评级">
+              {(['A', 'B', 'C', 'D'] as const).map((grade) => {
+                const active = rating.trim().toUpperCase().startsWith(grade)
+                return (
+                  <button
+                    key={grade}
+                    type="button"
+                    className={`chat-calc-rating-btn${active ? ' is-active' : ''}`}
+                    aria-pressed={active}
+                    onClick={() => setRating(active ? '' : grade)}
+                  >
+                    {grade}类
+                  </button>
+                )
+              })}
+            </div>
+          </div>
         </div>
         <div className="chat-calc-bars">
           {result.rows.map((row) => {
@@ -831,7 +1222,23 @@ function CalculatorWidget({ spec }: { spec: CalculatorSpec }) {
             )
           })}
         </div>
-        <div className="chat-calc-conclusion">测算结论：{result.conclusion}</div>
+        <div className="chat-calc-conclusion">
+          <span>测算结论：{result.conclusion}</span>
+          {onFollowUp && (
+            <button
+              type="button"
+              className="chat-widget-followup"
+              onClick={() =>
+                onFollowUp(
+                  `当前保险公司核心偿付能力充足率 ${result.rows[0].value.toFixed(2)}%、综合偿付能力充足率 ${result.rows[1].value.toFixed(2)}%${result.rating ? `、风险综合评级 ${result.rating} 类` : ''}（${result.conclusion}），依据《保险公司偿付能力管理规定》会触发哪些监管措施？`,
+                )
+              }
+            >
+              <MessageSquarePlus size={12} aria-hidden="true" />
+              <span>分析监管措施</span>
+            </button>
+          )}
+        </div>
       </div>
     )
   }
@@ -901,7 +1308,23 @@ function CalculatorWidget({ spec }: { spec: CalculatorSpec }) {
           )
         })}
       </div>
-      <div className="chat-calc-conclusion">测算结论：{result.conclusion}</div>
+      <div className="chat-calc-conclusion">
+        <span>测算结论：{result.conclusion}</span>
+        {onFollowUp && (
+          <button
+            type="button"
+            className="chat-widget-followup"
+            onClick={() =>
+              onFollowUp(
+                `当前商业银行核心一级资本充足率 ${result.rows[0].value.toFixed(2)}%、一级资本充足率 ${result.rows[1].value.toFixed(2)}%、资本充足率 ${result.rows[2].value.toFixed(2)}%（${result.conclusion}），依据《商业银行资本管理办法》对应哪类商业银行及适用哪些监管措施？`,
+              )
+            }
+          >
+            <MessageSquarePlus size={12} aria-hidden="true" />
+            <span>分析监管措施</span>
+          </button>
+        )}
+      </div>
     </div>
   )
 }
@@ -914,7 +1337,7 @@ function TimelineWidget({ spec }: { spec: TimelineSpec }) {
         {spec.events.map((event) => (
           <li key={`${event.date}-${event.title}`} className={`chat-timeline-item status-${event.status ?? 'past'}`}>
             <span className="chat-timeline-dot" aria-hidden="true" />
-            <div className="chat-timeline-body">
+            <div className="chat-timeline-item-body">
               <div className="chat-timeline-head">
                 <span className="chat-timeline-date">{event.date}</span>
                 <strong>{event.title}</strong>
@@ -928,10 +1351,17 @@ function TimelineWidget({ spec }: { spec: TimelineSpec }) {
   )
 }
 
-function ChecklistWidget({ spec }: { spec: ChecklistSpec }) {
+function ChecklistWidget({
+  spec,
+  onFollowUp,
+}: {
+  spec: ChecklistSpec
+  onFollowUp?: (question: string) => void
+}) {
   const [checked, setChecked] = useState<boolean[]>(() => spec.items.map(() => false))
   const [copied, setCopied] = useState(false)
   const doneCount = checked.filter(Boolean).length
+  const uncheckedItems = spec.items.filter((_, i) => !checked[i])
 
   function toggle(index: number) {
     setChecked((prev) => prev.map((v, i) => (i === index ? !v : v)))
@@ -950,6 +1380,21 @@ function ChecklistWidget({ spec }: { spec: ChecklistSpec }) {
     }
   }
 
+  function askNextSteps() {
+    if (!onFollowUp) return
+    if (doneCount > 0 && uncheckedItems.length > 0) {
+      const pending = uncheckedItems
+        .slice(0, 4)
+        .map((item) => item.text)
+        .join('；')
+      onFollowUp(
+        `在「${spec.title}」中，我们尚有 ${uncheckedItems.length} 项待检查（包括：${pending}），请结合现行制度给出重点核查要点与整改建议。`,
+      )
+      return
+    }
+    onFollowUp(`请针对「${spec.title}」给出实务自查的关键核验材料与高发违规风险点。`)
+  }
+
   return (
     <div className="chat-widget chat-widget-checklist" role="region" aria-label={spec.title}>
       <div className="chat-widget-head">
@@ -962,6 +1407,12 @@ function ChecklistWidget({ spec }: { spec: ChecklistSpec }) {
             {copied ? <Check size={12} aria-hidden="true" /> : <Copy size={12} aria-hidden="true" />}
             <span>{copied ? '已复制' : '复制清单'}</span>
           </button>
+          {onFollowUp && (
+            <button type="button" className="chat-widget-followup" onClick={askNextSteps}>
+              <MessageSquarePlus size={12} aria-hidden="true" />
+              <span>{doneCount > 0 && uncheckedItems.length > 0 ? '未检项建议' : '核查建议'}</span>
+            </button>
+          )}
         </div>
       </div>
       <ul className="chat-checklist-list">
@@ -984,7 +1435,13 @@ function ChecklistWidget({ spec }: { spec: ChecklistSpec }) {
   )
 }
 
-function DocCardsWidget({ spec }: { spec: DocCardsSpec }) {
+function DocCardsWidget({
+  spec,
+  onFollowUp,
+}: {
+  spec: DocCardsSpec
+  onFollowUp?: (question: string) => void
+}) {
   return (
     <div className="chat-widget chat-widget-docs" role="region" aria-label={spec.title ?? '相关制度'}>
       {spec.title && <div className="chat-widget-title">{spec.title}</div>}
@@ -1001,11 +1458,23 @@ function DocCardsWidget({ spec }: { spec: DocCardsSpec }) {
                   <FileText size={14} aria-hidden="true" />
                   <strong>{item.title}</strong>
                 </div>
-                {item.status && (
-                  <span className={`chat-doc-card-status${isRepealed ? ' is-repealed' : ''}`}>
-                    {item.status}
-                  </span>
-                )}
+                <div className="chat-doc-card-head-right">
+                  {item.status && (
+                    <span className={`chat-doc-card-status${isRepealed ? ' is-repealed' : ''}`}>
+                      {item.status}
+                    </span>
+                  )}
+                  {onFollowUp && (
+                    <button
+                      type="button"
+                      className="chat-widget-followup"
+                      onClick={() => onFollowUp(`请总结《${item.title}》的核心监管要求与适用要点。`)}
+                    >
+                      <MessageSquarePlus size={12} aria-hidden="true" />
+                      <span>解读</span>
+                    </button>
+                  )}
+                </div>
               </div>
               {(item.number || item.issuer || item.effective_date) && (
                 <div className="chat-doc-card-meta">
@@ -1059,7 +1528,13 @@ function ComparisonWidget({ spec }: { spec: ComparisonSpec }) {
   )
 }
 
-function RelationCardsWidget({ spec }: { spec: RelationCardsSpec }) {
+function RelationCardsWidget({
+  spec,
+  onFollowUp,
+}: {
+  spec: RelationCardsSpec
+  onFollowUp?: (question: string) => void
+}) {
   return (
     <div
       className="chat-widget chat-widget-relations"
@@ -1084,6 +1559,20 @@ function RelationCardsWidget({ spec }: { spec: RelationCardsSpec }) {
                 >
                   {item.status}
                 </span>
+              )}
+              {onFollowUp && (
+                <button
+                  type="button"
+                  className="chat-widget-followup"
+                  onClick={() =>
+                    onFollowUp(
+                      `请深入分析《${spec.source}》与《${item.target}》之间的「${item.relation}」关系及关键衔接条文。`,
+                    )
+                  }
+                >
+                  <MessageSquarePlus size={12} aria-hidden="true" />
+                  <span>分析关联</span>
+                </button>
               )}
             </span>
           </li>
@@ -1263,29 +1752,729 @@ function QuizWidget({ spec }: { spec: QuizSpec }) {
   )
 }
 
-export function ChatWidgetBlock({ spec }: { spec: WidgetSpec }) {
+function VersionDiffWidget({
+  spec,
+  onFollowUp,
+}: {
+  spec: VersionDiffSpec
+  onFollowUp?: (question: string) => void
+}) {
+  const [mode, setMode] = useState<'diff' | 'new' | 'old'>('diff')
+  const changeLabels = { modified: '修订', added: '新增', removed: '删除' } as const
+
+  return (
+    <div
+      className="chat-widget chat-widget-vdiff"
+      role="region"
+      aria-label={spec.title ?? '制度条文修订对比'}
+    >
+      <div className="chat-widget-head">
+        <div className="chat-vdiff-head-left">
+          <div className="chat-widget-title">{spec.title ?? '条文修订对比'}</div>
+          {spec.summary && (
+            <div className="chat-vdiff-summary">
+              {spec.summary.modified > 0 && (
+                <span className="chat-vdiff-stat is-modified">修订 {spec.summary.modified}</span>
+              )}
+              {spec.summary.added > 0 && (
+                <span className="chat-vdiff-stat is-added">新增 {spec.summary.added}</span>
+              )}
+              {spec.summary.removed > 0 && (
+                <span className="chat-vdiff-stat is-removed">删除 {spec.summary.removed}</span>
+              )}
+            </div>
+          )}
+        </div>
+        <div className="chat-vdiff-tabs" role="tablist" aria-label="版本对比视图切换">
+          {(
+            [
+              ['diff', '差异对比'],
+              ['new', '仅看新版'],
+              ['old', '仅看旧版'],
+            ] as const
+          ).map(([key, label]) => (
+            <button
+              key={key}
+              type="button"
+              role="tab"
+              aria-selected={mode === key}
+              className={`chat-vdiff-tab${mode === key ? ' is-active' : ''}`}
+              onClick={() => setMode(key)}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      </div>
+      <div className="chat-vdiff-legend">
+        <span className="chat-vdiff-ver is-old">旧：{spec.base_label}</span>
+        <ArrowRight size={12} aria-hidden="true" />
+        <span className="chat-vdiff-ver is-new">新：{spec.target_label}</span>
+      </div>
+      <div className="chat-vdiff-list">
+        {spec.items.map((item) => {
+          const segments =
+            mode === 'diff' && item.change_type === 'modified' && item.old_text && item.new_text
+              ? computeTextDiff(item.old_text, item.new_text)
+              : null
+          return (
+            <div key={`${item.article}-${item.change_type}`} className="chat-vdiff-item">
+              <div className="chat-vdiff-item-head">
+                <div className="chat-vdiff-item-title">
+                  <strong>{item.article}</strong>
+                  <span className={`chat-vdiff-badge is-${item.change_type}`}>
+                    {changeLabels[item.change_type]}
+                  </span>
+                </div>
+                {onFollowUp && (
+                  <button
+                    type="button"
+                    className="chat-widget-followup"
+                    onClick={() =>
+                      onFollowUp(
+                        `请重点解读${spec.document ? `《${spec.document}》` : ''}${item.article}此次${changeLabels[item.change_type]}对金融机构的合规影响。`,
+                      )
+                    }
+                  >
+                    <MessageSquarePlus size={12} aria-hidden="true" />
+                    <span>解读影响</span>
+                  </button>
+                )}
+              </div>
+              <div className="chat-vdiff-body">
+                {mode === 'diff' && segments && (
+                  <p className="chat-vdiff-text">
+                    {segments.map((seg, i) =>
+                      seg.kind === 'del' ? (
+                        <del key={i} className="chat-vdiff-del">
+                          {seg.text}
+                        </del>
+                      ) : seg.kind === 'add' ? (
+                        <ins key={i} className="chat-vdiff-add">
+                          {seg.text}
+                        </ins>
+                      ) : (
+                        <span key={i}>{seg.text}</span>
+                      ),
+                    )}
+                  </p>
+                )}
+                {mode === 'diff' && !segments && item.change_type === 'added' && (
+                  <p className="chat-vdiff-text is-added-block">{item.new_text}</p>
+                )}
+                {mode === 'diff' && !segments && item.change_type === 'removed' && (
+                  <p className="chat-vdiff-text is-removed-block">{item.old_text}</p>
+                )}
+                {mode === 'new' && (
+                  <p className={`chat-vdiff-text${!item.new_text ? ' is-empty' : ''}`}>
+                    {item.new_text ?? '该条文在新版中已删除'}
+                  </p>
+                )}
+                {mode === 'old' && (
+                  <p className={`chat-vdiff-text${!item.old_text ? ' is-empty' : ''}`}>
+                    {item.old_text ?? '该条文为新版新增，旧版无对应条文'}
+                  </p>
+                )}
+              </div>
+            </div>
+          )
+        })}
+      </div>
+      {spec.truncated && (
+        <div className="chat-widget-note">仅展示部分核心修订条文，可指定具体条号继续对比。</div>
+      )}
+    </div>
+  )
+}
+
+const ARTICLE_MENTION_RE =
+  /第\s*[0-9零〇一二两三四五六七八九十百千]+\s*条(?:之[0-9零〇一二两三四五六七八九十百千]+)?/g
+
+function extractArticles(texts: readonly (string | undefined)[]): Set<string> {
+  const out = new Set<string>()
+  for (const text of texts) {
+    if (!text) continue
+    for (const match of text.matchAll(ARTICLE_MENTION_RE)) {
+      out.add(match[0].replace(/\s+/g, ''))
+    }
+  }
+  return out
+}
+
+/** 将卡片内提到的条号或制度名与本轮真实引用列表精确关联，支持点击直达右侧条文溯源面板。 */
+export function matchWidgetCitations(
+  spec: WidgetSpec,
+  citations?: readonly ChatCitation[],
+): ChatCitation[] {
+  if (!citations?.length) return []
+  const docNames = new Set<string>()
+  const textPool: (string | undefined)[] = [spec.title]
+
+  switch (spec.type) {
+    case 'doc-card':
+      for (const item of spec.items) {
+        docNames.add(item.title)
+        textPool.push(item.summary, ...(item.articles ?? []))
+      }
+      break
+    case 'version-diff':
+      if (spec.document) docNames.add(spec.document)
+      for (const item of spec.items) textPool.push(item.article)
+      break
+    case 'relation-cards':
+      docNames.add(spec.source)
+      for (const item of spec.items) {
+        docNames.add(item.target)
+        textPool.push(item.note)
+      }
+      break
+    case 'checklist':
+      for (const item of spec.items) textPool.push(item.basis)
+      break
+    case 'quiz':
+      for (const q of spec.questions) textPool.push(q.basis)
+      break
+    case 'metric-cards':
+      for (const item of spec.items) textPool.push(item.label, item.sub)
+      break
+    case 'evidence-matrix':
+      textPool.push(spec.note)
+      for (const row of spec.rows) {
+        for (const cell of row.cells) textPool.push(cell.note)
+      }
+      break
+    case 'comparison':
+      textPool.push(spec.takeaway)
+      for (const row of spec.rows) textPool.push(row.left, row.right)
+      break
+    case 'timeline':
+      for (const ev of spec.events) textPool.push(ev.title, ev.desc)
+      break
+    case 'chart':
+      textPool.push(spec.note)
+      for (const t of spec.thresholds ?? []) textPool.push(t.label)
+      break
+    default:
+      break
+  }
+
+  const articles = extractArticles(textPool)
+  if (!articles.size && !docNames.size) return []
+
+  const matched: ChatCitation[] = []
+  const seen = new Set<number>()
+  for (const citation of citations) {
+    if (seen.has(citation.number)) continue
+    const artHit =
+      citation.kind === 'chunk' &&
+      Boolean(citation.article) &&
+      articles.has(citation.article.replace(/\s+/g, ''))
+    const docHit =
+      docNames.size > 0 &&
+      [...docNames].some(
+        (name) =>
+          citation.document.title === name ||
+          citation.document.title.includes(name) ||
+          name.includes(citation.document.title),
+      )
+    if (artHit || docHit) {
+      seen.add(citation.number)
+      matched.push(citation)
+      if (matched.length >= 6) break
+    }
+  }
+  return matched.sort((a, b) => a.number - b.number)
+}
+
+function EvidenceMatrixWidget({
+  spec,
+  onFollowUp,
+}: {
+  spec: EvidenceMatrixSpec
+  onFollowUp?: (question: string) => void
+}) {
+  const statusMeta = {
+    supported: { symbol: '✓', label: '有库内依据' },
+    partial: { symbol: '◐', label: '部分依据' },
+    missing: { symbol: '−', label: '缺少依据' },
+  } as const
+
+  const supportedCols = spec.columns.filter((_, colIdx) =>
+    spec.rows.some((row) => row.cells[colIdx]?.status === 'supported'),
+  )
+
+  return (
+    <div
+      className="chat-widget chat-widget-matrix"
+      role="region"
+      aria-label={spec.title ?? '问题证据覆盖情况'}
+    >
+      <div className="chat-widget-head">
+        <div className="chat-widget-title">{spec.title ?? '问题证据覆盖情况'}</div>
+        {onFollowUp && supportedCols.length > 0 && (
+          <button
+            type="button"
+            className="chat-widget-followup"
+            onClick={() =>
+              onFollowUp(
+                `请仅基于知识库中已收录的「${supportedCols.join('、')}」制度原文，逐项展开各维度的具体条文要求。`,
+              )
+            }
+          >
+            <MessageSquarePlus size={12} aria-hidden="true" />
+            <span>展开已覆盖项</span>
+          </button>
+        )}
+      </div>
+      <div className="chat-matrix-scroll">
+        <table className="chat-matrix-table">
+          <thead>
+            <tr>
+              <th scope="col">分析维度</th>
+              {spec.columns.map((col) => (
+                <th key={col} scope="col">
+                  {col}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {spec.rows.map((row) => (
+              <tr key={row.dimension}>
+                <th scope="row">{row.dimension}</th>
+                {row.cells.map((cell, idx) => {
+                  const meta = statusMeta[cell.status]
+                  return (
+                    <td key={`${row.dimension}-${idx}`} className={`chat-matrix-cell is-${cell.status}`}>
+                      <span className="chat-matrix-pill">
+                        <span aria-hidden="true">{meta.symbol}</span>
+                        <span>{meta.label}</span>
+                      </span>
+                      {cell.note && <span className="chat-matrix-note">{cell.note}</span>}
+                    </td>
+                  )
+                })}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {spec.suggested_sources && spec.suggested_sources.length > 0 && (
+        <div className="chat-matrix-sources">
+          <span className="chat-matrix-sources-label">建议补充来源</span>
+          <ul>
+            {spec.suggested_sources.map((src) => (
+              <li key={src.name}>
+                <strong>{src.name}</strong>
+                {src.desc && <span>：{src.desc}</span>}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {spec.note && <div className="chat-widget-note">{spec.note}</div>}
+    </div>
+  )
+}
+
+function ChartWidget({
+  spec,
+  onFollowUp,
+}: {
+  spec: ChartSpec
+  onFollowUp?: (question: string) => void
+}) {
+  const [activeSeries, setActiveSeries] = useState<string>('__all__')
+  const [hoverIdx, setHoverIdx] = useState<number | null>(null)
+  const unit = spec.unit ?? ''
+
+  const visibleSeries =
+    activeSeries === '__all__'
+      ? spec.series
+      : spec.series.filter((s) => s.name === activeSeries)
+
+  const allValues: number[] = []
+  for (const s of visibleSeries) {
+    for (const v of s.values) {
+      if (v !== null) allValues.push(v)
+    }
+  }
+  for (const t of spec.thresholds ?? []) allValues.push(t.value)
+
+  const rawMin = allValues.length ? Math.min(0, ...allValues) : 0
+  const rawMax = allValues.length ? Math.max(...allValues) : 100
+  const yMin = rawMin < 0 ? Math.floor(rawMin * 1.1) : 0
+  const yMax = rawMax <= yMin ? yMin + 10 : Math.ceil(rawMax * 1.12)
+  const ySpan = yMax - yMin
+
+  const width = 560
+  const height = 220
+  const padLeft = 44
+  const padRight = 18
+  const padTop = 18
+  const padBottom = 30
+  const plotW = width - padLeft - padRight
+  const plotH = height - padTop - padBottom
+
+  const xFor = (idx: number) => {
+    if (spec.labels.length <= 1) return padLeft + plotW / 2
+    if (spec.chart_type === 'bar') {
+      const step = plotW / spec.labels.length
+      return padLeft + step * idx + step / 2
+    }
+    return padLeft + (plotW * idx) / (spec.labels.length - 1)
+  }
+  const yFor = (val: number) => padTop + plotH - ((val - yMin) / ySpan) * plotH
+
+  const ticks = [0, 0.25, 0.5, 0.75, 1].map((ratio) => {
+    const val = yMin + ySpan * ratio
+    return { val: Number(val.toFixed(1)), y: yFor(val) }
+  })
+
+  const seriesColor = (tone?: ChartSeries['tone']) => {
+    if (tone === 'secondary') return '#1d5fa7'
+    if (tone === 'accent') return '#b45309'
+    if (tone === 'muted') return 'var(--ink-muted)'
+    return 'var(--ink)'
+  }
+
+  const thresholdColor = (tone?: ChartThreshold['tone']) => {
+    if (tone === 'warn') return '#b45309'
+    if (tone === 'safe') return '#2f7d4a'
+    return 'var(--danger)'
+  }
+
+  const latestSummary = visibleSeries.map((s) => {
+    let latestVal: number | null = null
+    let latestLabel = ''
+    for (let i = s.values.length - 1; i >= 0; i--) {
+      if (s.values[i] !== null) {
+        latestVal = s.values[i]
+        latestLabel = spec.labels[i] ?? ''
+        break
+      }
+    }
+    return { name: s.name, tone: s.tone, latestVal, latestLabel }
+  })
+
+  const inspectedIdx = hoverIdx !== null && hoverIdx < spec.labels.length ? hoverIdx : null
+
+  return (
+    <div
+      className="chat-widget chat-widget-chart"
+      role="region"
+      aria-label={spec.title ?? '监管指标趋势图'}
+    >
+      <div className="chat-widget-head">
+        <div className="chat-widget-title">{spec.title ?? '监管指标趋势图'}</div>
+        {spec.series.length > 1 && (
+          <div className="chat-vdiff-tabs" role="tablist" aria-label="指标系列筛选">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeSeries === '__all__'}
+              className={`chat-vdiff-tab${activeSeries === '__all__' ? ' is-active' : ''}`}
+              onClick={() => setActiveSeries('__all__')}
+            >
+              全部指标
+            </button>
+            {spec.series.map((s) => (
+              <button
+                key={s.name}
+                type="button"
+                role="tab"
+                aria-selected={activeSeries === s.name}
+                className={`chat-vdiff-tab${activeSeries === s.name ? ' is-active' : ''}`}
+                onClick={() => setActiveSeries(s.name)}
+              >
+                {s.name}
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+
+      <div className="chat-chart-legend">
+        {visibleSeries.map((s) => (
+          <span key={s.name} className="chat-chart-legend-item">
+            <span
+              className="chat-chart-swatch"
+              style={{ background: seriesColor(s.tone) }}
+              aria-hidden="true"
+            />
+            <span>{s.name}</span>
+          </span>
+        ))}
+        {(spec.thresholds ?? []).map((t) => (
+          <span key={t.label} className="chat-chart-legend-item is-threshold">
+            <span
+              className="chat-chart-swatch is-dashed"
+              style={{ borderColor: thresholdColor(t.tone) }}
+              aria-hidden="true"
+            />
+            <span>{t.label}</span>
+          </span>
+        ))}
+      </div>
+
+      <div className="chat-chart-canvas" onMouseLeave={() => setHoverIdx(null)}>
+        <svg
+          viewBox={`0 0 ${width} ${height}`}
+          className="chat-chart-svg"
+          role="img"
+          aria-label={`${spec.title ?? '监管指标图'}（共 ${spec.labels.length} 个刻度）`}
+        >
+          {ticks.map((tick) => (
+            <g key={tick.val}>
+              <line
+                x1={padLeft}
+                y1={tick.y}
+                x2={width - padRight}
+                y2={tick.y}
+                className="chat-chart-gridline"
+              />
+              <text x={padLeft - 6} y={tick.y + 3} textAnchor="end" className="chat-chart-axis">
+                {tick.val}
+                {unit}
+              </text>
+            </g>
+          ))}
+
+          {(spec.thresholds ?? []).map((t) => {
+            const ty = yFor(t.value)
+            const color = thresholdColor(t.tone)
+            return (
+              <g key={t.label}>
+                <line
+                  x1={padLeft}
+                  y1={ty}
+                  x2={width - padRight}
+                  y2={ty}
+                  stroke={color}
+                  strokeWidth={1.5}
+                  strokeDasharray="5 4"
+                />
+                <text
+                  x={width - padRight - 2}
+                  y={Math.max(padTop + 10, ty - 4)}
+                  textAnchor="end"
+                  fill={color}
+                  className="chat-chart-threshold-label"
+                >
+                  {t.label}
+                </text>
+              </g>
+            )
+          })}
+
+          {spec.chart_type === 'bar'
+            ? spec.labels.map((label, idx) => {
+                const groupW = Math.min(54, (plotW / spec.labels.length) * 0.72)
+                const barW = Math.max(8, groupW / visibleSeries.length - 3)
+                const groupLeft = xFor(idx) - (barW * visibleSeries.length + 3 * (visibleSeries.length - 1)) / 2
+                return (
+                  <g key={label} onMouseEnter={() => setHoverIdx(idx)}>
+                    {visibleSeries.map((s, sIdx) => {
+                      const val = s.values[idx]
+                      if (val === null) return null
+                      const yTop = yFor(Math.max(val, 0))
+                      const yZero = yFor(0)
+                      const barH = Math.max(2, Math.abs(yZero - yTop))
+                      return (
+                        <rect
+                          key={s.name}
+                          x={groupLeft + sIdx * (barW + 3)}
+                          y={val >= 0 ? yTop : yZero}
+                          width={barW}
+                          height={barH}
+                          fill={seriesColor(s.tone)}
+                          opacity={inspectedIdx === null || inspectedIdx === idx ? 0.9 : 0.45}
+                        />
+                      )
+                    })}
+                  </g>
+                )
+              })
+            : visibleSeries.map((s) => {
+                const color = seriesColor(s.tone)
+                const points = s.values
+                  .map((v, idx) => (v !== null ? { idx, x: xFor(idx), y: yFor(v), val: v } : null))
+                  .filter((p): p is { idx: number; x: number; y: number; val: number } => p !== null)
+                const path = points
+                  .map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x.toFixed(1)} ${p.y.toFixed(1)}`)
+                  .join(' ')
+                return (
+                  <g key={s.name}>
+                    {points.length > 1 && (
+                      <path
+                        d={path}
+                        fill="none"
+                        stroke={color}
+                        strokeWidth={2.2}
+                        strokeLinejoin="miter"
+                      />
+                    )}
+                    {points.map((p) => (
+                      <circle
+                        key={`${s.name}-${p.idx}`}
+                        cx={p.x}
+                        cy={p.y}
+                        r={inspectedIdx === p.idx ? 5 : 3.5}
+                        fill="var(--surface)"
+                        stroke={color}
+                        strokeWidth={2}
+                        className="chat-chart-point"
+                        onMouseEnter={() => setHoverIdx(p.idx)}
+                      />
+                    ))}
+                  </g>
+                )
+              })}
+
+          {spec.labels.map((label, idx) => (
+            <text
+              key={`${label}-${idx}`}
+              x={xFor(idx)}
+              y={height - 8}
+              textAnchor="middle"
+              className={`chat-chart-axis${inspectedIdx === idx ? ' is-active' : ''}`}
+            >
+              {label}
+            </text>
+          ))}
+        </svg>
+
+        {inspectedIdx !== null && (
+          <div className="chat-chart-readout" role="status">
+            <strong>{spec.labels[inspectedIdx]}</strong>
+            {visibleSeries.map((s) => (
+              <span key={s.name}>
+                {s.name}：
+                <b>{s.values[inspectedIdx] !== null ? `${s.values[inspectedIdx]}${unit}` : '—'}</b>
+              </span>
+            ))}
+          </div>
+        )}
+      </div>
+
+      <div className="chat-chart-footer">
+        <div className="chat-chart-latest">
+          {latestSummary.map((item) => (
+            <span key={item.name} className="chat-chart-latest-pill">
+              <span>{item.name}</span>
+              <strong>
+                {item.latestVal !== null ? `${item.latestVal}${unit}` : '—'}
+              </strong>
+              {item.latestLabel && <small>（{item.latestLabel}）</small>}
+            </span>
+          ))}
+        </div>
+        {onFollowUp && (
+          <button
+            type="button"
+            className="chat-widget-followup"
+            onClick={() => {
+              const summaryText = latestSummary
+                .filter((i) => i.latestVal !== null)
+                .map((i) => `${i.name}最新为 ${i.latestVal}${unit}（${i.latestLabel}）`)
+                .join('、')
+              onFollowUp(
+                `结合图表趋势（${summaryText}），请依据现行监管制度分析潜在风险及可能触发的监管措施。`,
+              )
+            }}
+          >
+            <MessageSquarePlus size={12} aria-hidden="true" />
+            <span>分析风险与措施</span>
+          </button>
+        )}
+      </div>
+      {spec.note && <div className="chat-widget-note">{spec.note}</div>}
+    </div>
+  )
+}
+
+export function ChatWidgetBlock({
+  spec,
+  citations,
+  onFollowUp,
+  onSelectCitation,
+}: {
+  spec: WidgetSpec
+  citations?: readonly ChatCitation[]
+  onFollowUp?: (question: string) => void
+  onSelectCitation?: (citation: ChatCitation) => void
+}) {
+  const linkedCitations = onSelectCitation ? matchWidgetCitations(spec, citations) : []
+  let content: ReactNode
   switch (spec.type) {
     case 'metric-cards':
-      return <MetricCardsWidget spec={spec} />
+      content = <MetricCardsWidget spec={spec} />
+      break
     case 'tier-list':
-      return <TierListWidget spec={spec} />
+      content = <TierListWidget spec={spec} />
+      break
     case 'calculator':
-      return <CalculatorWidget spec={spec} />
+      content = <CalculatorWidget spec={spec} onFollowUp={onFollowUp} />
+      break
     case 'timeline':
-      return <TimelineWidget spec={spec} />
+      content = <TimelineWidget spec={spec} />
+      break
     case 'checklist':
-      return <ChecklistWidget spec={spec} />
+      content = <ChecklistWidget spec={spec} onFollowUp={onFollowUp} />
+      break
     case 'doc-card':
-      return <DocCardsWidget spec={spec} />
+      content = <DocCardsWidget spec={spec} onFollowUp={onFollowUp} />
+      break
     case 'comparison':
-      return <ComparisonWidget spec={spec} />
+      content = <ComparisonWidget spec={spec} />
+      break
     case 'relation-cards':
-      return <RelationCardsWidget spec={spec} />
+      content = <RelationCardsWidget spec={spec} onFollowUp={onFollowUp} />
+      break
     case 'deadline':
-      return <DeadlineWidget spec={spec} />
+      content = <DeadlineWidget spec={spec} />
+      break
     case 'layers':
-      return <LayersWidget spec={spec} />
+      content = <LayersWidget spec={spec} />
+      break
     case 'quiz':
-      return <QuizWidget spec={spec} />
+      content = <QuizWidget spec={spec} />
+      break
+    case 'version-diff':
+      content = <VersionDiffWidget spec={spec} onFollowUp={onFollowUp} />
+      break
+    case 'evidence-matrix':
+      content = <EvidenceMatrixWidget spec={spec} onFollowUp={onFollowUp} />
+      break
+    case 'chart':
+      content = <ChartWidget spec={spec} onFollowUp={onFollowUp} />
+      break
   }
+
+  if (!linkedCitations.length || !onSelectCitation) return content
+
+  return (
+    <div className="chat-widget-shell">
+      {content}
+      <div className="chat-widget-citations" aria-label="卡片制度依据">
+        <span className="chat-widget-citations-label">卡片依据</span>
+        {linkedCitations.map((citation) => (
+          <button
+            key={`${citation.kind}-${citation.number}`}
+            type="button"
+            className="chat-widget-cite-btn"
+            data-citation-link={citation.number}
+            onClick={() => onSelectCitation(citation)}
+          >
+            <span>[{citation.number}]</span>
+            <span>
+              {citation.kind === 'chunk' && citation.article
+                ? `${citation.document.title}·${citation.article}`
+                : citation.document.title}
+            </span>
+          </button>
+        ))}
+      </div>
+    </div>
+  )
 }

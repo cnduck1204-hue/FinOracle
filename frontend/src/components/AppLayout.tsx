@@ -1,23 +1,37 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import {
   Bookmark,
   BookOpen,
   ChevronRight,
+  Command,
   GitCompareArrows,
   Globe,
+  History,
   ListChecks,
   Menu,
+  MessageSquare,
+  Monitor,
+  Moon,
   Network,
+  PanelLeftClose,
+  PanelLeftOpen,
   Plus,
   Search,
+  Sun,
+  UserRound,
   UsersRound,
   X,
 } from 'lucide-react'
-import { Link, NavLink } from 'react-router-dom'
+import { Link, NavLink, useNavigate } from 'react-router-dom'
 import { useAuth } from '../auth/AuthProvider'
+import { themeLabels, useSidebarCollapsed, useThemePreference } from '../lib/preferences'
 import { BackendStatus } from './BackendStatus'
 import { Brand } from './Brand'
+import { CommandPalette, type PaletteCommand } from './CommandPalette'
 import { Notice } from './Notice'
+
+const themeIcons = { system: Monitor, light: Sun, dark: Moon }
+const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform)
 
 const primaryLinks = [
   { path: '/search', label: '全文检索', icon: Search },
@@ -52,7 +66,109 @@ export function AppLayout({
   const [menuOpen, setMenuOpen] = useState(false)
   const closeMenu = () => setMenuOpen(false)
   const navigation = useRef<HTMLElement>(null)
+  const navigate = useNavigate()
+  const { collapsed, toggle: toggleSidebar } = useSidebarCollapsed()
+  const { theme, setTheme, cycleTheme } = useThemePreference()
+  const [paletteOpen, setPaletteOpen] = useState(false)
+  const ThemeIcon = themeIcons[theme]
 
+  useEffect(() => {
+    const open = (event: KeyboardEvent) => {
+      if (event.key.toLowerCase() !== 'k' || !(event.metaKey || event.ctrlKey)) return
+      if (!paletteOpen && document.querySelector('dialog[open]')) return
+      event.preventDefault()
+      setPaletteOpen((value) => !value)
+    }
+    document.addEventListener('keydown', open)
+    return () => document.removeEventListener('keydown', open)
+  }, [paletteOpen])
+
+  const commands = useMemo<PaletteCommand[]>(() => {
+    const go = (path: string) => () => navigate(path)
+    const pages: PaletteCommand[] = [
+      {
+        id: 'nav-chat',
+        group: '页面',
+        label: '问答工作台',
+        icon: MessageSquare,
+        run: go('/chat'),
+        keywords: 'chat',
+      },
+      ...primaryLinks.map(({ path, label, icon }) => ({
+        id: `nav-${path}`,
+        group: '页面',
+        label,
+        icon,
+        keywords: path,
+        run: go(path),
+      })),
+      {
+        id: 'nav-history',
+        group: '页面',
+        label: '全部会话',
+        icon: History,
+        run: go('/history'),
+        keywords: 'history',
+        disabled: !user,
+      },
+      {
+        id: 'nav-account',
+        group: '页面',
+        label: '我的账号',
+        icon: UserRound,
+        run: go('/account'),
+        keywords: 'account',
+        disabled: !user,
+      },
+      ...adminLinks.map(({ path, label, icon }) => ({
+        id: `nav-${path}`,
+        group: '知识治理',
+        label,
+        icon,
+        keywords: path,
+        disabled: user?.role !== 'admin',
+        run: go(path),
+      })),
+    ]
+    const actions: PaletteCommand[] = [
+      {
+        id: 'new-session',
+        group: '操作',
+        label: '新会话',
+        icon: Plus,
+        keywords: 'new',
+        disabled: sessionControlsDisabled,
+        run: onNewSession,
+      },
+      {
+        id: 'toggle-sidebar',
+        group: '操作',
+        label: collapsed ? '展开侧边栏' : '收起侧边栏',
+        icon: collapsed ? PanelLeftOpen : PanelLeftClose,
+        keywords: 'sidebar',
+        run: toggleSidebar,
+      },
+      ...(['system', 'light', 'dark'] as const).map((value) => ({
+        id: `theme-${value}`,
+        group: '外观',
+        label: `主题：${themeLabels[value]}`,
+        icon: themeIcons[value],
+        keywords: `theme ${value}`,
+        hint: theme === value ? '当前' : undefined,
+        run: () => setTheme(value),
+      })),
+    ]
+    return [...pages, ...actions]
+  }, [
+    navigate,
+    user,
+    sessionControlsDisabled,
+    onNewSession,
+    collapsed,
+    toggleSidebar,
+    theme,
+    setTheme,
+  ])
   useEffect(() => {
     if (!menuOpen) return
     const previousFocus = document.activeElement as HTMLElement | null
@@ -92,7 +208,7 @@ export function AppLayout({
       )}
       <aside
         ref={navigation}
-        className={`sidebar ${menuOpen ? 'sidebar-open' : ''}`}
+        className={`sidebar ${menuOpen ? 'sidebar-open' : ''}${collapsed ? ' sidebar-collapsed' : ''}`}
         aria-label="主导航"
         id="main-navigation"
       >
@@ -100,6 +216,20 @@ export function AppLayout({
           <Link to="/chat" className="sidebar-brand-link" onClick={closeMenu}>
             <Brand compact />
           </Link>
+          <button
+            type="button"
+            className="icon-button sidebar-collapse-toggle"
+            aria-label={collapsed ? '展开侧边栏' : '收起侧边栏'}
+            aria-pressed={collapsed}
+            title={collapsed ? '展开侧边栏' : '收起侧边栏'}
+            onClick={toggleSidebar}
+          >
+            {collapsed ? (
+              <PanelLeftOpen size={16} strokeWidth={1.75} aria-hidden="true" />
+            ) : (
+              <PanelLeftClose size={16} strokeWidth={1.75} aria-hidden="true" />
+            )}
+          </button>
           <button
             type="button"
             className="icon-button sidebar-close"
@@ -115,23 +245,25 @@ export function AppLayout({
               className="btn nav-new-session"
               type="button"
               disabled={sessionControlsDisabled}
+              title={collapsed ? '新会话' : undefined}
               onClick={() => {
                 onNewSession()
                 closeMenu()
               }}
             >
               <Plus size={16} aria-hidden="true" />
-              新会话
+              <span className="nav-label">新会话</span>
             </button>
             {primaryLinks.map(({ path, label, icon: Icon }) => (
               <NavLink
                 key={path}
                 to={path}
                 className={({ isActive }) => `nav-item ${isActive ? 'active' : ''}`}
+                title={collapsed ? label : undefined}
                 onClick={closeMenu}
               >
                 <Icon size={15} strokeWidth={1.75} aria-hidden="true" />
-                {label}
+                <span className="nav-label">{label}</span>
               </NavLink>
             ))}
           </nav>
@@ -151,10 +283,11 @@ export function AppLayout({
                     key={path}
                     to={path}
                     className={({ isActive }) => `nav-item ${isActive ? 'active' : ''}`}
+                    title={collapsed ? label : undefined}
                     onClick={closeMenu}
                   >
                     <Icon size={15} strokeWidth={1.75} aria-hidden="true" />
-                    {label}
+                    <span className="nav-label">{label}</span>
                   </NavLink>
                 ))}
               </nav>
@@ -162,8 +295,28 @@ export function AppLayout({
           )}
         </div>
         <div className="sidebar-footer">
-          <div className="sidebar-status">
-            <BackendStatus />
+          <div className="sidebar-tools">
+            <div className="sidebar-status">
+              <BackendStatus />
+            </div>
+            <button
+              type="button"
+              className="icon-button sidebar-tool"
+              aria-label="打开命令面板"
+              title={`命令面板（${isMac ? '⌘' : 'Ctrl+'}K）`}
+              onClick={() => setPaletteOpen(true)}
+            >
+              <Command size={15} strokeWidth={1.75} aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              className="icon-button sidebar-tool"
+              aria-label={`切换主题，当前：${themeLabels[theme]}`}
+              title={`主题：${themeLabels[theme]}`}
+              onClick={cycleTheme}
+            >
+              <ThemeIcon size={15} strokeWidth={1.75} aria-hidden="true" />
+            </button>
           </div>
           {user ? (
             <Link
@@ -261,6 +414,7 @@ export function AppLayout({
           {children}
         </div>
       </main>
+      {paletteOpen && <CommandPalette commands={commands} onClose={() => setPaletteOpen(false)} />}
     </>
   )
 }

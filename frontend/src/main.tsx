@@ -5,6 +5,7 @@ import '@fontsource-variable/saira/standard.css'
 import { App } from './App'
 import { AuthProvider } from './auth/AuthProvider'
 import { Brand } from './components/Brand'
+import { initTheme } from './lib/preferences'
 import './styles/tokens.css'
 import './styles/base.css'
 import './styles/layout.css'
@@ -35,6 +36,8 @@ class ErrorBoundary extends Component<{ children: ReactNode }, { failed: boolean
     return this.props.children
   }
 }
+
+initTheme()
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

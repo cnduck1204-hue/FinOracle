@@ -6,7 +6,15 @@ import {
   type KeyboardEvent,
   type ReactNode,
 } from 'react'
-import { ExternalLink, FileSearch, LoaderCircle, Search, Star, X } from 'lucide-react'
+import {
+  ExternalLink,
+  FileSearch,
+  LoaderCircle,
+  Search,
+  SlidersHorizontal,
+  Star,
+  X,
+} from 'lucide-react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { useAuth } from '../auth/AuthProvider'
 import { CopyButton } from '../components/CopyButton'
@@ -235,6 +243,7 @@ export function SearchPage() {
   const [chosen, setChosen] = useState('')
   const [compareMode, setCompareMode] = useState(false)
   const [compareRight, setCompareRight] = useState('graph-hybrid')
+  const [advancedOpen, setAdvancedOpen] = useState(false)
   const [outcome, setOutcome] = useState<SearchOutcome | null>(null)
   const [compareOutcome, setCompareOutcome] = useState<{
     left: SearchOutcome
@@ -368,7 +377,7 @@ export function SearchPage() {
       <header className="page-heading">
         <div className="page-heading-text">
           <h1>全文检索</h1>
-          <p>在已发布的制度中精确定位条文，默认过滤已废止制度并优先返回现行有效条文。</p>
+          <p>按关键词或问题定位现行制度条文，默认过滤已废止版本。</p>
         </div>
       </header>
 
@@ -400,52 +409,6 @@ export function SearchPage() {
         />
         <div className="composer-bottom">
           <div className="composer-scope">
-            {options.length > 1 && selected && (
-              <div className="composer-scope-group">
-                <label htmlFor="search-pipeline">{compareMode ? '方案 A' : '检索方案'}</label>
-                <Select
-                  id="search-pipeline"
-                  size="sm"
-                  inline
-                  value={selected.name}
-                  options={options.map((item) => ({
-                    value: item.name,
-                    label: `${item.label}${item.available ? '' : '（不可用）'}`,
-                    disabled: !item.available,
-                  }))}
-                  onChange={setChosen}
-                />
-                {compareMode && rightSelected && (
-                  <>
-                    <label htmlFor="search-pipeline-b">方案 B</label>
-                    <Select
-                      id="search-pipeline-b"
-                      size="sm"
-                      inline
-                      value={rightSelected.name}
-                      options={options.map((item) => ({
-                        value: item.name,
-                        label: `${item.label}${item.available ? '' : '（不可用）'}`,
-                        disabled: !item.available,
-                      }))}
-                      onChange={setCompareRight}
-                    />
-                  </>
-                )}
-                {availableOptions.length > 1 && (
-                  <label className="lib-toggle">
-                    <input
-                      type="checkbox"
-                      className="ui-checkbox"
-                      checked={compareMode}
-                      onChange={(event) => setCompareMode(event.target.checked)}
-                    />
-                    <span>横向对比</span>
-                  </label>
-                )}
-              </div>
-            )}
-            {options.length > 1 && <span className="composer-scope-divider" aria-hidden="true" />}
             <div className="composer-scope-group">
               <label htmlFor="search-top-k">返回条数</label>
               <Select
@@ -481,6 +444,25 @@ export function SearchPage() {
                 <span>包含尚未生效</span>
               </label>
             </div>
+            {options.length > 1 && selected && (
+              <>
+                <span className="composer-scope-divider" aria-hidden="true" />
+                <button
+                  type="button"
+                  className={`search-advanced-toggle${
+                    advancedOpen || compareMode || Boolean(chosen && !selected.default)
+                      ? ' is-active'
+                      : ''
+                  }`}
+                  aria-expanded={advancedOpen}
+                  aria-controls="search-advanced-drawer"
+                  onClick={() => setAdvancedOpen((value) => !value)}
+                >
+                  <SlidersHorizontal size={13} aria-hidden="true" />
+                  <span>{compareMode ? '方案对比中' : '方案与对比'}</span>
+                </button>
+              </>
+            )}
           </div>
           <button className="btn btn-primary" type="submit" disabled={searching || !query.trim()}>
             {searching ? (
@@ -491,6 +473,58 @@ export function SearchPage() {
             {searching ? '正在检索…' : '开始检索'}
           </button>
         </div>
+        {advancedOpen && options.length > 1 && selected && (
+          <div
+            id="search-advanced-drawer"
+            className="search-advanced-drawer"
+            role="region"
+            aria-label="检索方案与对比设置"
+          >
+            <div className="composer-scope-group">
+              <label htmlFor="search-pipeline">{compareMode ? '方案 A' : '检索方案'}</label>
+              <Select
+                id="search-pipeline"
+                size="sm"
+                inline
+                value={selected.name}
+                options={options.map((item) => ({
+                  value: item.name,
+                  label: `${item.label}${item.available ? '' : '（不可用）'}`,
+                  disabled: !item.available,
+                }))}
+                onChange={setChosen}
+              />
+              {compareMode && rightSelected && (
+                <>
+                  <label htmlFor="search-pipeline-b">方案 B</label>
+                  <Select
+                    id="search-pipeline-b"
+                    size="sm"
+                    inline
+                    value={rightSelected.name}
+                    options={options.map((item) => ({
+                      value: item.name,
+                      label: `${item.label}${item.available ? '' : '（不可用）'}`,
+                      disabled: !item.available,
+                    }))}
+                    onChange={setCompareRight}
+                  />
+                </>
+              )}
+              {availableOptions.length > 1 && (
+                <label className="lib-toggle">
+                  <input
+                    type="checkbox"
+                    className="ui-checkbox"
+                    checked={compareMode}
+                    onChange={(event) => setCompareMode(event.target.checked)}
+                  />
+                  <span>横向对比</span>
+                </label>
+              )}
+            </div>
+          </div>
+        )}
       </form>
 
       {!outcome && !compareOutcome && !searching && !error && (

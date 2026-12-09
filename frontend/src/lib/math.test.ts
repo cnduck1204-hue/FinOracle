@@ -44,4 +44,16 @@ describe('normalizeMathDelimiters', () => {
       ].join('\n'),
     )
   })
+
+  it('inserts hair space around CJK punctuation bordering ** so CommonMark parses bold', () => {
+    const input = '**CET1 ratio（核心一级资本充足率）**就是“最优质资本 ÷ 风险加权资产”。'
+    expect(normalizeMathDelimiters(input)).toBe(
+      '**CET1 ratio（核心一级资本充足率）**\u200A就是“最优质资本 ÷ 风险加权资产”。',
+    )
+
+    const leading = '按**《商业银行资本管理办法》**规定执行。'
+    expect(normalizeMathDelimiters(leading)).toBe(
+      '按\u200A**《商业银行资本管理办法》**\u200A规定执行。',
+    )
+  })
 })

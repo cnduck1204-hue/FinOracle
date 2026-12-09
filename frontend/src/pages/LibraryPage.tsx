@@ -4,6 +4,7 @@ import {
   BookOpen,
   ExternalLink,
   Layers,
+  List,
   Network,
   Pencil,
   Plus,
@@ -559,8 +560,8 @@ export function LibraryPage() {
           <h1>制度库</h1>
           <p>
             {isAdmin
-              ? '统一管理与浏览金融制度知识库。已发布版本进入智能问答与全文检索，支持按主题分类与标签维护。'
-              : '金融制度知识库：按主题分类、知识点标签与效力状态浏览已发布制度，支持逐条阅读与一键收藏。'}
+              ? '管理与浏览金融制度知识库，已发布版本同步进入问答与检索。'
+              : '按主题、标签与效力状态浏览已发布制度，支持逐条阅读与收藏。'}
           </p>
         </div>
         <div className="lib-heading-right">
@@ -607,33 +608,40 @@ export function LibraryPage() {
             )}
             <div className="lib-view-bar-right">
               {view === 'published' && (
-                <div className="lib-view-tabs" role="tablist" aria-label="已发布制度的展示方式">
+                <div className="lib-layout-switch" role="tablist" aria-label="已发布制度的展示方式">
                   <button
                     type="button"
                     role="tab"
                     aria-selected={layout === 'list'}
-                    className={`lib-view-tab${layout === 'list' ? ' active' : ''}`}
+                    aria-label="列表"
+                    title="列表视图"
+                    className={`lib-layout-btn${layout === 'list' ? ' active' : ''}`}
                     onClick={() => updateParams({ layout: null })}
                   >
-                    <BookOpen size={14} aria-hidden="true" />
-                    列表
+                    <List size={15} aria-hidden="true" />
                   </button>
                   <button
                     type="button"
                     role="tab"
                     aria-selected={layout === 'graph'}
-                    className={`lib-view-tab${layout === 'graph' ? ' active' : ''}`}
+                    aria-label="关系图"
+                    title="关系图视图"
+                    className={`lib-layout-btn${layout === 'graph' ? ' active' : ''}`}
                     onClick={() => updateParams({ layout: 'graph' })}
                   >
-                    <Network size={14} aria-hidden="true" />
-                    关系图
+                    <Network size={15} aria-hidden="true" />
                   </button>
                 </div>
               )}
               {isAdmin && (
-                <button type="button" className="text-button" onClick={reloadAll}>
-                  <RotateCw size={13} aria-hidden="true" />
-                  刷新
+                <button
+                  type="button"
+                  className="icon-button lib-refresh-btn"
+                  aria-label="刷新"
+                  title="刷新列表"
+                  onClick={reloadAll}
+                >
+                  <RotateCw size={15} aria-hidden="true" />
                 </button>
               )}
             </div>

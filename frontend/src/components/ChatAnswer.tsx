@@ -1,7 +1,17 @@
-import { isValidElement, memo, useEffect, useId, useState, type ReactNode } from 'react'
+import { isValidElement, memo, useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import type { Element, Root } from 'hast'
 import 'katex/dist/katex.min.css'
-import { BookOpen, ExternalLink, GitFork, MessageSquarePlus, ShieldCheck, Star, X } from 'lucide-react'
+import {
+  BookOpen,
+  Download,
+  ExternalLink,
+  GitFork,
+  MessageSquarePlus,
+  Printer,
+  ShieldCheck,
+  Star,
+  X,
+} from 'lucide-react'
 import Markdown from 'react-markdown'
 import { Link } from 'react-router-dom'
 import rehypeKatex from 'rehype-katex'
@@ -70,6 +80,24 @@ function answerMarkdown(
             literal.value = literal.value.replace(encodedMarker, '[$1]')
           })
           return SKIP
+        }
+        if (node.tagName === 'p') {
+          let plain = ''
+          visit(node, 'text', (literal) => {
+            plain += literal.value
+          })
+          const trimmed = plain.trim()
+          if (
+            /^(?:数据缺口|资料缺口|信息缺口|部分问题暂缺少可核对的制度依据)/.test(trimmed)
+          ) {
+            const existing = Array.isArray(node.properties?.className)
+              ? node.properties.className
+              : []
+            node.properties = {
+              ...node.properties,
+              className: [...existing, 'chat-gap-callout'],
+            }
+          }
         }
       }
       if (node.type === 'text') {
@@ -176,7 +204,12 @@ function CitationPanel({
   }
 
   return (
-    <aside className="chat-source" id={id} aria-labelledby={`${id}-heading`}>
+    <aside
+      className="chat-source"
+      id={id}
+      aria-labelledby={`${id}-heading`}
+      data-citation-link={citation.number}
+    >
       <div className="chat-source-header">
         <h3 id={`${id}-heading`}>条文溯源 · 引用 [{citation.number}]</h3>
         <div className="chat-source-actions">
@@ -316,7 +349,17 @@ function extractCodeChild(children: ReactNode): { className: string; text: strin
   return { className, text }
 }
 
-function AnswerMarkdown({ body }: { body: ReturnType<typeof answerMarkdown> }) {
+function AnswerMarkdown({
+  body,
+  citations,
+  onFollowUp,
+  onSelectCitation,
+}: {
+  body: ReturnType<typeof answerMarkdown>
+  citations?: readonly ChatCitation[]
+  onFollowUp?: (question: string) => void
+  onSelectCitation?: (citation: ChatCitation) => void
+}) {
   return (
     <Markdown
       skipHtml
@@ -333,7 +376,16 @@ function AnswerMarkdown({ body }: { body: ReturnType<typeof answerMarkdown> }) {
                 .split(/\s+/)
                 .find((token) => token.toLowerCase().startsWith('language-ui:')) ?? ''
             const spec = parseWidgetBlock(lang, code.text)
-            if (spec) return <ChatWidgetBlock spec={spec} />
+            if (spec) {
+              return (
+                <ChatWidgetBlock
+                  spec={spec}
+                  citations={citations}
+                  onFollowUp={onFollowUp}
+                  onSelectCitation={onSelectCitation}
+                />
+              )
+            }
             return null
           }
           return <pre {...rest}>{children}</pre>
@@ -370,6 +422,7 @@ function CitationStrip({
               key={`${citation.kind}-${citation.number}`}
               type="button"
               className={`chat-citation-chip${active ? ' is-active' : ''}`}
+              data-citation-link={citation.number}
               onClick={() => onSelect(citation)}
             >
               <span className="chat-citation-chip-num">[{citation.number}]</span>
@@ -389,6 +442,81 @@ const confidenceLevelLabels = {
   medium: '中',
   low: '低',
 } as const
+
+function citationLocation(citation: ChatCitation) {
+  return citation.kind === 'chunk'
+    ? citation.article || citation.heading || citation.chapter
+    : citation.version.document_number || citation.version.version_note || ''
+}
+
+/** 纯前端生成合规底稿 Markdown：问题、回答正文与制度依据列表。 */
+function answerAsMarkdown(outcome: ChatAnswerContent, question?: string) {
+  const lines = [
+    '# FinOracle 合规底稿',
+    '',
+    `> 导出时间：${new Date().toLocaleString('zh-CN')}`,
+    '',
+  ]
+  if (question) lines.push('## 问题', '', question, '')
+  lines.push('## 回答', '', stripWidgetBlocksForCopy(outcome.answer).trim(), '')
+  if (outcome.citations.length) {
+    lines.push('## 制度依据', '')
+    for (const citation of outcome.citations) {
+      const loc = citationLocation(citation)
+      lines.push(`- [${citation.number}] 《${citation.document.title}》${loc ? ` ${loc}` : ''}`)
+    }
+    lines.push('')
+  }
+  return lines.join('\n')
+}
+
+function downloadMarkdown(outcome: ChatAnswerContent, question?: string) {
+  const blob = new Blob([answerAsMarkdown(outcome, question)], {
+    type: 'text/markdown;charset=utf-8',
+  })
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  const stamp = new Date().toISOString().slice(0, 10)
+  const topic = (question || '制度问答').replace(/[\\/:*?"<>|\s]+/g, '').slice(0, 24)
+  link.href = url
+  link.download = `FinOracle-${topic}-${stamp}.md`
+  document.body.append(link)
+  link.click()
+  link.remove()
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+}
+
+/** 只打印当前一轮问答；其余界面由 @media print 隐藏。 */
+function printTurn(section: HTMLElement | null) {
+  const turn = section?.closest<HTMLElement>('.chat-turn') ?? section
+  if (!turn) return
+  const root = document.documentElement
+  turn.classList.add('print-target')
+  root.classList.add('print-single')
+  const cleanup = () => {
+    turn.classList.remove('print-target')
+    root.classList.remove('print-single')
+    window.removeEventListener('afterprint', cleanup)
+  }
+  window.addEventListener('afterprint', cleanup)
+  window.print()
+}
+
+/** 页边注联动：悬停任一引用时，正文角标、依据条与溯源面板同时高亮。直接改 class，避免重渲染正文。 */
+function linkCitation(root: HTMLElement | null, number: string | null) {
+  if (!root) return
+  root.querySelectorAll('.is-linked').forEach((node) => node.classList.remove('is-linked'))
+  if (!number) return
+  root
+    .querySelectorAll(`[data-citation-number="${number}"], [data-citation-link="${number}"]`)
+    .forEach((node) => node.classList.add('is-linked'))
+}
+
+function citationNumberFrom(target: EventTarget | null) {
+  if (!(target instanceof HTMLElement)) return null
+  const node = target.closest<HTMLElement>('[data-citation-number], [data-citation-link]')
+  return node?.dataset.citationNumber ?? node?.dataset.citationLink ?? null
+}
 
 function buildFollowUpSuggestions(citations: ChatCitation[]): string[] {
   if (!citations.length) return []
@@ -410,11 +538,13 @@ function buildFollowUpSuggestions(citations: ChatCitation[]): string[] {
 
 export const ChatAnswer = memo(function ChatAnswer({
   outcome,
+  question,
   live = false,
   favorite,
   onFollowUp,
 }: {
   outcome: ChatAnswerContent
+  question?: string
   live?: boolean
   favorite?: {
     saved: boolean
@@ -424,6 +554,7 @@ export const ChatAnswer = memo(function ChatAnswer({
   onFollowUp?: (question: string) => void
 }) {
   const sourcePanelId = useId()
+  const layout = useRef<HTMLElement>(null)
   const [selected, setSelected] = useState<ChatCitation | null>(null)
   const [showConfidence, setShowConfidence] = useState(false)
   const citations = new Map(outcome.citations.map((citation) => [citation.number, citation]))
@@ -433,8 +564,11 @@ export const ChatAnswer = memo(function ChatAnswer({
 
   return (
     <section
+      ref={layout}
       className={`chat-answer-layout${selected ? ' chat-answer-with-source' : ''}`}
       aria-label="制度问答结果"
+      onMouseOver={(event) => linkCitation(layout.current, citationNumberFrom(event.target))}
+      onMouseLeave={() => linkCitation(layout.current, null)}
     >
       <div className="chat-answer">
         <div className="chat-answer-head">
@@ -458,27 +592,6 @@ export const ChatAnswer = memo(function ChatAnswer({
               </button>
             )}
           </div>
-          {!live && (
-            <div className="chat-answer-head-actions">
-              <CopyButton text={stripWidgetBlocksForCopy(outcome.answer)} label="复制回答" />
-              {favorite && (
-                <button
-                  type="button"
-                  className={`fav-action-btn${favorite.saved ? ' saved' : ''}`}
-                  disabled={favorite.busy}
-                  aria-pressed={favorite.saved}
-                  onClick={favorite.onToggle}
-                >
-                  <Star
-                    size={12}
-                    fill={favorite.saved ? 'currentColor' : 'none'}
-                    aria-hidden="true"
-                  />
-                  {favorite.saved ? '已收藏' : '收藏回答'}
-                </button>
-              )}
-            </div>
-          )}
         </div>
         {confidence && showConfidence && confidence.reasons.length > 0 && (
           <div className="confidence-details" role="note" aria-label="可信度评分说明">
@@ -501,7 +614,17 @@ export const ChatAnswer = memo(function ChatAnswer({
             if (citation) setSelected(citation)
           }}
         >
-          <AnswerMarkdown body={answer} />
+          <AnswerMarkdown
+            body={answer}
+            citations={outcome.citations}
+            onFollowUp={!live ? onFollowUp : undefined}
+            onSelectCitation={
+              !live
+                ? (citation) =>
+                    setSelected((prev) => (prev?.number === citation.number ? null : citation))
+                : undefined
+            }
+          />
         </div>
         {!live && outcome.citations.length > 0 && (
           <CitationStrip
@@ -511,6 +634,44 @@ export const ChatAnswer = memo(function ChatAnswer({
               setSelected((prev) => (prev?.number === citation.number ? null : citation))
             }
           />
+        )}
+        {!live && (
+          <div className="chat-answer-actions" role="toolbar" aria-label="回答操作">
+            <CopyButton text={stripWidgetBlocksForCopy(outcome.answer)} label="复制回答" />
+            {favorite && (
+              <button
+                type="button"
+                className={`fav-action-btn${favorite.saved ? ' saved' : ''}`}
+                disabled={favorite.busy}
+                aria-pressed={favorite.saved}
+                onClick={favorite.onToggle}
+              >
+                <Star
+                  size={12}
+                  fill={favorite.saved ? 'currentColor' : 'none'}
+                  aria-hidden="true"
+                />
+                {favorite.saved ? '已收藏' : '收藏回答'}
+              </button>
+            )}
+            <span className="chat-answer-actions-divider" aria-hidden="true" />
+            <button
+              type="button"
+              className="fav-action-btn"
+              onClick={() => downloadMarkdown(outcome, question)}
+            >
+              <Download size={12} aria-hidden="true" />
+              导出 Markdown
+            </button>
+            <button
+              type="button"
+              className="fav-action-btn"
+              onClick={() => printTurn(layout.current)}
+            >
+              <Printer size={12} aria-hidden="true" />
+              打印底稿
+            </button>
+          </div>
         )}
         {!live && outcome.citations.length > 0 && (
           <RelationGraphPanel documentIds={citedDocumentIds(outcome.citations).slice(0, 50)} />

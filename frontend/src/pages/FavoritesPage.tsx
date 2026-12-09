@@ -659,7 +659,7 @@ export function FavoritesPage() {
       <header className="page-heading">
         <div className="page-heading-text">
           <h1>我的收藏</h1>
-          <p>整理收藏的问答记录、制度条文与外部参考链接，支持多级目录归类与全文检索。</p>
+          <p>整理收藏的问答、条文与参考链接，支持多级目录与全文检索。</p>
         </div>
         <div className="heading-actions">
           <button
