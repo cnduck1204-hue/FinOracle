@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+
 import pytest
 
 from app.crawler import (
@@ -747,3 +749,214 @@ def test_safe_adapter_paginates_skips_and_extracts_markdown():
         == "国家外汇管理局关于印发《银行外汇风险交易报告管理办法（试行）》的通知"
     )
     assert art1 not in fetcher.calls
+
+
+def test_nfra_adapter_supports_normative_docinfo_itemid() -> None:
+    """NFRA 种子含 itemId 参数时应走 DocInfo/SelectDocByItemIdAndChild 并下载 downloadPdf。"""
+    seed = "https://www.nfra.gov.cn/cn/view/pages/ItemList.html?itemPId=923&itemId=928"
+    api_url = (
+        "https://www.nfra.gov.cn/cbircweb/DocInfo/SelectDocByItemIdAndChild"
+        "?itemId=928&pageSize=15&pageIndex=1"
+    )
+    pdf_url = "https://www.nfra.gov.cn/cbircweb/download/downloadPdf?docId=1279049"
+    api_payload = {
+        "rptCode": 200,
+        "data": {
+            "total": 1,
+            "rows": [
+                {
+                    "docId": 1279049,
+                    "itemId": 928,
+                    "docSubtitle": "国家金融监督管理总局办公厅关于加强财产保险公司费用分摊管理工作的通知",
+                }
+            ],
+        },
+    }
+    fetcher = _FakeFetcher(
+        responses={
+            seed: FetchResult(
+                body=b"<html><body>normative list</body></html>",
+                final_url=seed,
+                headers={"Content-Type": "text/html; charset=utf-8"},
+                encoding="utf-8",
+            ),
+            api_url: FetchResult(
+                body=json.dumps(api_payload).encode("utf-8"),
+                final_url=api_url,
+                headers={"Content-Type": "application/json; charset=utf-8"},
+                encoding="utf-8",
+            ),
+            pdf_url: FetchResult(
+                body=SAMPLE_PDF,
+                final_url=pdf_url,
+                headers={"Content-Type": "application/pdf"},
+                encoding="utf-8",
+            ),
+        }
+    )
+    config = CrawlConfig(
+        adapter="nfra",
+        allowed_hosts=("www.nfra.gov.cn",),
+        seeds=(seed,),
+        link_pattern=r"^https://www\.nfra\.gov\.cn/cbircweb/download/downloadPdf\?docId=",
+        max_depth=1,
+        max_tasks=5,
+        interval_seconds=0,
+        allow_private_ips=True,
+    )
+    outcome = crawl_source(config, fetcher=fetcher)
+    assert len(outcome.failures) == 0
+    assert len(outcome.documents) == 1
+    assert outcome.documents[0].download_url == pdf_url
+    assert outcome.documents[0].file_type == "pdf"
+    assert (
+        outcome.documents[0].title
+        == "国家金融监督管理总局办公厅关于加强财产保险公司费用分摊管理工作的通知"
+    )
+
+
+def test_pbc_adapter_falls_back_to_zoom_pdf_attachment() -> None:
+    """PBC 早期详情页 #zoom 仅含短附件名与 PDF 链接时，应下载 PDF 原件而非把文件名当正文入库。"""
+    seed = "https://www.pbc.gov.cn/tiaofasi/144941/3581332/index.html"
+    art_url = "https://www.pbc.gov.cn/tiaofasi/144941/3581332/3581710/index.html"
+    pdf_url = "https://www.pbc.gov.cn/tiaofasi/144941/3581332/3581710/2018072009282539091.pdf"
+
+    list_html = f"""
+    <html><body>
+      <a href="{art_url}">关于各商业银行停止在证券交易所证券回购及现券交易的通知</a>
+    </body></html>
+    """
+    art_html = """
+    <html>
+      <head><title>关于各商业银行停止在证券交易所证券回购及现券交易的通知（银发〔1997〕240号）</title></head>
+      <body>
+        <h2>关于各商业银行停止在证券交易所证券回购及现券交易的通知（银发〔1997〕240号）</h2>
+        <div id="zoom">
+          <a href="/tiaofasi/144941/3581332/3581710/2018072009282539091.pdf">关于各商业银行停止在证券交易所证券回购及现券交易的通知（银发〔1997〕240号）.pdf</a>
+        </div>
+      </body>
+    </html>
+    """
+    fetcher = _FakeFetcher(
+        responses={
+            seed: FetchResult(
+                body=list_html.encode("utf-8"),
+                final_url=seed,
+                headers={"Content-Type": "text/html; charset=utf-8"},
+                encoding="utf-8",
+            ),
+            art_url: FetchResult(
+                body=art_html.encode("utf-8"),
+                final_url=art_url,
+                headers={"Content-Type": "text/html; charset=utf-8"},
+                encoding="utf-8",
+            ),
+            pdf_url: FetchResult(
+                body=SAMPLE_PDF,
+                final_url=pdf_url,
+                headers={"Content-Type": "application/pdf"},
+                encoding="utf-8",
+            ),
+        }
+    )
+    config = CrawlConfig(
+        adapter="pbc",
+        allowed_hosts=("www.pbc.gov.cn",),
+        seeds=(seed,),
+        link_pattern=r"^https?://www\.pbc\.gov\.cn/tiaofasi/144941/\d+/\d+/index\.html$",
+        max_depth=1,
+        max_tasks=5,
+        interval_seconds=0,
+        allow_private_ips=True,
+    )
+    outcome = crawl_source(config, fetcher=fetcher)
+    assert len(outcome.failures) == 0
+    assert len(outcome.documents) == 1
+    assert outcome.documents[0].download_url == pdf_url
+    assert outcome.documents[0].source_page_url == art_url
+    assert outcome.documents[0].file_type == "pdf"
+    assert (
+        outcome.documents[0].title
+        == "关于各商业银行停止在证券交易所证券回购及现券交易的通知（银发〔1997〕240号）"
+    )
+
+
+def test_flk_adapter_discovers_and_downloads_signed_pdf() -> None:
+    """FLK 适配器应分页查询现行有效法律，通过 download/pc 解析签名直链下载 PDF 并以稳定 URL 入库。"""
+    seed = "https://flk.npc.gov.cn/?flfgCodeId=101,102&sxx=3"
+    list_api = "https://flk.npc.gov.cn/law-search/search/list"
+    meta_url = "https://flk.npc.gov.cn/law-search/download/pc?format=pdf&bbbs=abc123"
+    signed_url = "https://flkoss.obs-bj2.cucloud.cn/prod/20260312/bank.pdf?Signature=xyz"
+
+    list_payload = {
+        "total": 1,
+        "rows": [
+            {
+                "bbbs": "abc123",
+                "title": "中华人民共和国<em class='highlight'>商业银行法</em>",
+                "sxx": 3,
+            }
+        ],
+    }
+    meta_payload = {
+        "code": 200,
+        "msg": "操作成功",
+        "data": {"url": signed_url},
+    }
+
+    class _FlkFetcher(_FakeFetcher):
+        def __init__(self) -> None:
+            super().__init__(
+                responses={
+                    seed: FetchResult(
+                        body=b"<html><body>flk spa</body></html>",
+                        final_url=seed,
+                        headers={"Content-Type": "text/html; charset=utf-8"},
+                        encoding="utf-8",
+                    ),
+                    meta_url: FetchResult(
+                        body=json.dumps(meta_payload).encode("utf-8"),
+                        final_url=meta_url,
+                        headers={"Content-Type": "application/json; charset=utf-8"},
+                        encoding="utf-8",
+                    ),
+                    signed_url: FetchResult(
+                        body=SAMPLE_PDF,
+                        final_url=signed_url,
+                        headers={"Content-Type": "application/pdf"},
+                        encoding="utf-8",
+                    ),
+                }
+            )
+            self.post_calls: list[tuple[str, dict[str, object]]] = []
+
+        def post_json(self, url: str, payload: dict[str, object]) -> FetchResult:
+            self.post_calls.append((url, payload))
+            assert url == list_api
+            return FetchResult(
+                body=json.dumps(list_payload).encode("utf-8"),
+                final_url=url,
+                headers={"Content-Type": "application/json; charset=utf-8"},
+                encoding="utf-8",
+            )
+
+    fetcher = _FlkFetcher()
+    config = CrawlConfig(
+        adapter="flk",
+        allowed_hosts=("flk.npc.gov.cn", "flkoss.obs-bj2.cucloud.cn"),
+        seeds=(seed,),
+        link_pattern=r"^https://flk\.npc\.gov\.cn/law-search/download/pc\?format=pdf&bbbs=",
+        max_depth=1,
+        max_tasks=5,
+        interval_seconds=0,
+        allow_private_ips=True,
+    )
+    outcome = crawl_source(config, fetcher=fetcher)
+    assert len(outcome.failures) == 0
+    assert len(outcome.documents) == 1
+    assert outcome.documents[0].download_url == meta_url
+    assert outcome.documents[0].source_page_url == "https://flk.npc.gov.cn/detail?bbbs=abc123"
+    assert outcome.documents[0].title == "中华人民共和国商业银行法"
+    assert outcome.documents[0].file_type == "pdf"
+    assert fetcher.post_calls[0][1]["flfgCodeId"] == [101, 102]
+    assert fetcher.post_calls[0][1]["sxx"] == [3]

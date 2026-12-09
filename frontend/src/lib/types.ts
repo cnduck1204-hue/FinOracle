@@ -637,7 +637,7 @@ export interface FavoriteUpdateInput {
   url?: string
 }
 
-export type CrawlAdapter = 'generic' | 'szse' | 'nfra' | 'csrc' | 'gov_cn' | 'pbc' | 'safe'
+export type CrawlAdapter = 'generic' | 'szse' | 'nfra' | 'csrc' | 'gov_cn' | 'pbc' | 'safe' | 'flk'
 export type CrawlSourceStatus = 'idle' | 'queued' | 'running' | 'succeeded' | 'failed'
 export type CrawlTrigger = 'manual' | 'scheduled'
 export type CrawlRunStatus = 'queued' | 'running' | 'succeeded' | 'failed'

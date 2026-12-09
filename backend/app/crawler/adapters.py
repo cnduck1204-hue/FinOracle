@@ -121,6 +121,56 @@ def extract_nfra_rules_payload(
     return items, total
 
 
+def extract_nfra_docinfo_payload(
+    text: str,
+    origin: str,
+    *,
+    item_id: str | None = None,
+) -> tuple[list[NfraRuleItem], int]:
+    """解析国家金融监管总局栏目文档接口 `/cbircweb/DocInfo/SelectDocByItemIdAndChild` 返回的 JSON。"""
+    try:
+        payload = json.loads(text)
+    except json.JSONDecodeError as exc:
+        raise ValueError("NFRA 栏目列表接口返回无效 JSON") from exc
+    if not isinstance(payload, dict):
+        raise ValueError("NFRA 栏目列表接口响应格式异常")
+    rpt_code = payload.get("rptCode")
+    if rpt_code not in (200, "200"):
+        raise ValueError(f"NFRA 栏目列表接口返回异常状态: {rpt_code}")
+    data = payload.get("data")
+    if not isinstance(data, dict):
+        return [], 0
+    raw_total = data.get("total", 0)
+    try:
+        total = max(0, int(raw_total))
+    except (TypeError, ValueError):
+        total = 0
+    raw_rows = data.get("rows")
+    if not isinstance(raw_rows, list):
+        return [], total
+
+    base = origin.rstrip("/")
+    items: list[NfraRuleItem] = []
+    for entry in raw_rows:
+        if not isinstance(entry, dict):
+            continue
+        doc_id = str(entry.get("docId") or "").strip()
+        if not doc_id:
+            continue
+        raw_title = str(entry.get("docSubtitle") or entry.get("docTitle") or "")
+        title = html.unescape(_HTML_TAG_RE.sub("", raw_title)).strip()
+        pdf_url = f"{base}/cbircweb/download/downloadPdf?docId={quote(doc_id, safe='')}"
+        resolved_item_id = str(entry.get("itemId") or item_id or "").strip()
+        detail_url = (
+            f"{base}/cn/view/pages/ItemDetail.html"
+            f"?docId={quote(doc_id, safe='')}&itemId={quote(resolved_item_id, safe='')}"
+            if resolved_item_id
+            else f"{base}/cn/view/pages/ItemDetail.html?docId={quote(doc_id, safe='')}"
+        )
+        items.append((pdf_url, title, detail_url))
+    return items, total
+
+
 def extract_csrc_channel_id(text: str) -> str | None:
     """从证监会页面提取栏目 channelid（优先主动公开隐藏域，其次 meta 标签）。"""
     match = _CSRC_INPUT_CHANNEL_RE.search(text) or _CSRC_META_CHANNEL_RE.search(text)
@@ -372,6 +422,7 @@ class _PbcArticleParser(HTMLParser):
         self._capture_depth = 0
         self._skip_depth = 0
         self._chunks: list[str] = []
+        self.pdf_links: list[str] = []
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         tag_lower = tag.lower()
@@ -383,8 +434,13 @@ class _PbcArticleParser(HTMLParser):
         self._capture_depth += 1
         if tag_lower in self._SKIP_TAGS:
             self._skip_depth += 1
-        elif self._skip_depth == 0 and tag_lower == "br":
-            self._chunks.append("\n")
+        elif self._skip_depth == 0:
+            if tag_lower == "br":
+                self._chunks.append("\n")
+            elif tag_lower == "a":
+                href = attr_map.get("href", "").strip()
+                if href and href.lower().split("?", 1)[0].endswith(".pdf"):
+                    self.pdf_links.append(href)
 
     def handle_endtag(self, tag: str) -> None:
         if self._capture_depth == 0:
@@ -438,17 +494,29 @@ def extract_pbc_list_page(
     return items, next_url
 
 
+def extract_pbc_zoom_pdf_links(html_text: str, base_url: str) -> list[str]:
+    """提取人民银行条法司详情页 `#zoom` 容器内的 PDF 附件链接（用于早期纯附件页兜底）。"""
+    parser = _PbcArticleParser()
+    parser.feed(html_text)
+    seen: set[str] = set()
+    urls: list[str] = []
+    for href in parser.pdf_links:
+        abs_url = urljoin(base_url, href)
+        if abs_url not in seen:
+            seen.add(abs_url)
+            urls.append(abs_url)
+    return urls
+
+
 def extract_pbc_article_markdown(
     html_text: str,
     *,
     title: str | None = None,
 ) -> tuple[str | None, str | None]:
-    """从人民银行条法司详情页提取完整标题与正文 Markdown；无正文返回 (None, None)。"""
+    """从人民银行条法司详情页提取完整标题与正文 Markdown；无正文或仅含短附件名返回 (title, None)。"""
     parser = _PbcArticleParser()
     parser.feed(html_text)
     body = parser.render()
-    if len(body) < 20:
-        return None, None
 
     resolved_title = (title or "").strip()
     h2_match = _PBC_H2_RE.search(html_text)
@@ -460,6 +528,9 @@ def extract_pbc_article_markdown(
         t_match = _PBC_TITLE_TAG_RE.search(html_text)
         if t_match:
             resolved_title = html.unescape(_HTML_TAG_RE.sub("", t_match.group(1))).strip()
+
+    if len(body) < 20 or (len(body) < 150 and parser.pdf_links):
+        return resolved_title or None, None
 
     if resolved_title and not body.startswith(resolved_title):
         md = f"# {resolved_title}\n\n{body}\n"
@@ -582,6 +653,62 @@ def extract_safe_article_markdown(
     return resolved_title or None, md
 
 
+def extract_flk_search_payload(
+    text: str,
+    origin: str,
+) -> tuple[list[StructuredRuleItem], int]:
+    """解析国家法律法规数据库 `/law-search/search/list` 返回的 JSON 列表。"""
+    try:
+        payload = json.loads(text)
+    except json.JSONDecodeError as exc:
+        raise ValueError("国家法律法规数据库检索接口返回无效 JSON") from exc
+    if not isinstance(payload, dict):
+        raise ValueError("国家法律法规数据库检索接口响应格式异常")
+    raw_total = payload.get("total", 0)
+    try:
+        total = max(0, int(raw_total))
+    except (TypeError, ValueError):
+        total = 0
+    rows = payload.get("rows")
+    if not isinstance(rows, list):
+        return [], total
+
+    base = origin.rstrip("/")
+    items: list[StructuredRuleItem] = []
+    for entry in rows:
+        if not isinstance(entry, dict):
+            continue
+        bbbs = str(entry.get("bbbs") or "").strip()
+        if not bbbs:
+            continue
+        raw_title = str(entry.get("title") or "")
+        title = html.unescape(_HTML_TAG_RE.sub("", raw_title)).strip()
+        download_meta_url = (
+            f"{base}/law-search/download/pc?format=pdf&bbbs={quote(bbbs, safe='')}"
+        )
+        detail_url = f"{base}/detail?bbbs={quote(bbbs, safe='')}"
+        items.append((download_meta_url, title, detail_url))
+    return items, total
+
+
+def extract_flk_download_url(text: str) -> str | None:
+    """解析国家法律法规数据库 `/law-search/download/pc` 返回的公网签名 PDF URL。"""
+    try:
+        payload = json.loads(text)
+    except json.JSONDecodeError as exc:
+        raise ValueError("国家法律法规数据库下载接口返回无效 JSON") from exc
+    if not isinstance(payload, dict):
+        raise ValueError("国家法律法规数据库下载接口响应格式异常")
+    code = payload.get("code")
+    if code not in (200, "200", None):
+        raise ValueError(f"国家法律法规数据库下载接口返回异常状态: {code}")
+    data = payload.get("data")
+    if not isinstance(data, dict):
+        return None
+    url = str(data.get("url") or "").strip()
+    return url or None
+
+
 ADAPTER_EXTRACTORS: dict[str, AdapterExtractor] = {
     "generic": extract_html_links,
     "szse": lambda text: extract_html_links(text) + extract_szse_links(text),
@@ -590,6 +717,7 @@ ADAPTER_EXTRACTORS: dict[str, AdapterExtractor] = {
     "gov_cn": extract_html_links,
     "pbc": extract_html_links,
     "safe": extract_html_links,
+    "flk": extract_html_links,
 }
 
 

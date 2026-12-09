@@ -58,7 +58,7 @@ _REVISION_SUFFIX = re.compile(
 _YEAR_IN_TEXT = re.compile(r"(19\d{2}|20\d{2})")
 # 这些官方站点的每份发文都对应独立不可变 URL（docId / 时间戳文件名 / content_id）；
 # 修订后会发布新 URL，而部分站点（如 NFRA）每次下载会动态生成 PDF 导致 SHA-256 漂移。
-_IMMUTABLE_URL_ADAPTERS = frozenset({"nfra", "csrc", "szse", "gov_cn", "pbc", "safe"})
+_IMMUTABLE_URL_ADAPTERS = frozenset({"nfra", "csrc", "szse", "gov_cn", "pbc", "safe", "flk"})
 
 
 def _dedup_title_key(title: str) -> str:

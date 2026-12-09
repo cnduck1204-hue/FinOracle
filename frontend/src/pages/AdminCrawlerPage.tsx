@@ -35,6 +35,7 @@ const ADAPTER_LABELS: Record<CrawlAdapter, string> = {
   gov_cn: '国务院政策文件库 (GOV.CN)',
   pbc: '中国人民银行 (PBC)',
   safe: '国家外汇管理局 (SAFE)',
+  flk: '国家法律法规数据库 (FLK)',
   generic: '通用 HTML / PDF',
 }
 
@@ -314,6 +315,53 @@ function safePresetForm(): SourceFormState {
   }
 }
 
+function nfraNormativePresetForm(): SourceFormState {
+  return {
+    ...nfraPresetForm(),
+    name: '国家金融监督管理总局规范性文件（NFRA）',
+    seeds: 'https://www.nfra.gov.cn/cn/view/pages/ItemList.html?itemPId=923&itemId=928',
+    link_pattern: String.raw`^https://www\.nfra\.gov\.cn/cbircweb/download/downloadPdf\?docId=`,
+    title_exclude_pattern: String.raw`(?:答记者问|征求意见|批复|复函|人事|任免)`,
+    max_tasks: 20,
+    default_issuer: '国家金融监督管理总局',
+    default_category: '银行保险规范性文件',
+    default_tags: '国家金融监管总局,规范性文件,银行,保险',
+  }
+}
+
+function pbcNormativePresetForm(): SourceFormState {
+  return {
+    ...pbcPresetForm(),
+    name: '中国人民银行规范性文件（PBC）',
+    seeds: 'https://www.pbc.gov.cn/tiaofasi/144941/3581332/index.html',
+    default_category: '央行规范性文件',
+    default_tags: '中国人民银行,规范性文件',
+  }
+}
+
+function flkPresetForm(): SourceFormState {
+  return {
+    name: '国家金融与商事法律（国家法律法规数据库 FLK）',
+    adapter: 'flk',
+    enabled: true,
+    allowed_hosts: 'flk.npc.gov.cn\nflkoss.obs-bj2.cucloud.cn',
+    seeds: 'https://flk.npc.gov.cn/?sxx=3',
+    link_pattern: String.raw`^https://flk\.npc\.gov\.cn/law-search/download/pc\?format=pdf&bbbs=`,
+    title_include_pattern: String.raw`(?:银行|证券|保险|基金|期货|信托|票据|反洗钱|公司|破产|担保|外商投资|会计|审计|价格|数据安全|个人信息保护|网络安全|民法典|行政处罚|行政许可|行政复议)`,
+    title_exclude_pattern: String.raw`(?:修正案|修改.*的决定|废止)`,
+    max_depth: 1,
+    max_tasks: 25,
+    interval_seconds: 2,
+    timeout_seconds: 25,
+    respect_robots: false,
+    schedule_preset: '10080',
+    custom_minutes: '10080',
+    default_issuer: '全国人民代表大会及其常务委员会',
+    default_category: '国家法律',
+    default_tags: '国家法律法规数据库,国家法律,现行有效',
+  }
+}
+
 function formFromSource(source: CrawlSource): SourceFormState {
   const minutes = source.schedule_interval_minutes
   const presetValues = new Set(['15', '60', '360', '1440', '10080'])
@@ -352,6 +400,13 @@ function formatSchedule(minutes: number | null): string {
 function parseLines(raw: string): string[] {
   return raw
     .split(/[\n,]+/)
+    .map((item) => item.trim())
+    .filter(Boolean)
+}
+
+function parseSeedLines(raw: string): string[] {
+  return raw
+    .split(/\r?\n+/)
     .map((item) => item.trim())
     .filter(Boolean)
 }
@@ -419,7 +474,7 @@ export function AdminCrawlerPage() {
     event.preventDefault()
     setFormError('')
     const allowed_hosts = parseLines(form.allowed_hosts)
-    const seeds = parseLines(form.seeds)
+    const seeds = parseSeedLines(form.seeds)
     if (!form.name.trim()) {
       setFormError('请填写采集源名称。')
       return
@@ -945,6 +1000,27 @@ export function AdminCrawlerPage() {
                 >
                   财政部规章
                 </button>
+                <button
+                  type="button"
+                  className="lib-chip"
+                  onClick={() => setForm(nfraNormativePresetForm())}
+                >
+                  NFRA 规范性文件
+                </button>
+                <button
+                  type="button"
+                  className="lib-chip"
+                  onClick={() => setForm(pbcNormativePresetForm())}
+                >
+                  PBC 规范性文件
+                </button>
+                <button
+                  type="button"
+                  className="lib-chip"
+                  onClick={() => setForm(flkPresetForm())}
+                >
+                  国家金融法律 (FLK)
+                </button>
               </div>
             )}
 
@@ -976,6 +1052,7 @@ export function AdminCrawlerPage() {
                     { value: 'gov_cn', label: '国务院政策文件库 (GOV.CN)' },
                     { value: 'pbc', label: '中国人民银行 (PBC)' },
                     { value: 'safe', label: '国家外汇管理局 (SAFE)' },
+                    { value: 'flk', label: '国家法律法规数据库 (FLK)' },
                     { value: 'generic', label: '通用 HTML / PDF' },
                   ]}
                   onChange={(next) => setForm({ ...form, adapter: next as CrawlAdapter })}
@@ -1189,6 +1266,8 @@ export function AdminCrawlerPage() {
                 <span>启用采集源</span>
               </label>
             </div>
+
+            {formError && <Notice kind="error">{formError}</Notice>}
 
             <div className="profile-actions">
               <button

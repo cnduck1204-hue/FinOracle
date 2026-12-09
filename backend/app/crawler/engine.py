@@ -13,12 +13,16 @@ from app.crawler.adapters import (
     extract_csrc_channel_id,
     extract_csrc_policy_channel_ids,
     extract_csrc_search_payload,
+    extract_flk_download_url,
+    extract_flk_search_payload,
     extract_gov_cn_article_markdown,
     extract_gov_cn_search_payload,
     extract_links,
+    extract_nfra_docinfo_payload,
     extract_nfra_rules_payload,
     extract_pbc_article_markdown,
     extract_pbc_list_page,
+    extract_pbc_zoom_pdf_links,
     extract_safe_article_markdown,
     extract_safe_list_page,
 )
@@ -86,6 +90,7 @@ def _title_matches(
 
 
 _NFRA_RULES_SEARCH_PATH = "/cbircweb/solr/solrRulesSearch"
+_NFRA_DOCINFO_PATH = "/cbircweb/DocInfo/SelectDocByItemIdAndChild"
 _NFRA_PAGE_SIZE = 15
 _NFRA_MAX_PAGES = 200
 _CSRC_PAGE_SIZE = 20
@@ -96,6 +101,10 @@ _GOV_CN_PAGE_SIZE = 20
 _GOV_CN_MAX_PAGES = 50
 _PBC_MAX_PAGES = 30
 _SAFE_MAX_PAGES = 30
+_FLK_SEARCH_PATH = "/law-search/search/list"
+_FLK_PAGE_SIZE = 20
+_FLK_MAX_PAGES = 50
+_FLK_DEFAULT_LAW_CODE_IDS = [101, 102, 110, 120, 130, 140, 150, 155, 160, 170, 180, 190, 195, 200]
 
 
 def _discover_nfra_rules(
@@ -114,29 +123,42 @@ def _discover_nfra_rules(
     queue: deque[tuple[str, str | None, str | None, int]],
     outcome: CrawlOutcome,
 ) -> None:
-    """分页调用国家金融监管总局规章库检索接口，并将匹配的 PDF 下载地址加入队列。"""
-    post_json = getattr(fetcher, "post_json", None)
-    if not callable(post_json):
-        raise ValueError("当前抓取器不支持 NFRA 适配器所需的 POST JSON 请求")
-
+    """分页调用国家金融监管总局接口：带 itemId 时抓取规范性文件栏目，否则抓取规章库。"""
     parsed = urlsplit(base_url)
     origin = f"{parsed.scheme}://{parsed.netloc}"
-    api_url = f"{origin}{_NFRA_RULES_SEARCH_PATH}"
+    query_params = dict(parse_qsl(parsed.query, keep_blank_values=True))
+    item_id = (query_params.get("itemId") or query_params.get("itemid") or "").strip()
+
+    if not item_id:
+        post_json = getattr(fetcher, "post_json", None)
+        if not callable(post_json):
+            raise ValueError("当前抓取器不支持 NFRA 适配器所需的 POST JSON 请求")
+        api_url = f"{origin}{_NFRA_RULES_SEARCH_PATH}"
+    else:
+        post_json = None
+        api_url = f"{origin}{_NFRA_DOCINFO_PATH}"
 
     for page_no in range(1, _NFRA_MAX_PAGES + 1):
         if len(seen) >= config.max_tasks:
             break
-        result = post_json(
-            api_url,
-            {
-                "keyWords": "",
-                "pageSize": str(_NFRA_PAGE_SIZE),
-                "pageNo": str(page_no),
-                "serchType": "",
-            },
-        )
-        text = result.body.decode(result.encoding, errors="replace")
-        items, total = extract_nfra_rules_payload(text, origin)
+        if item_id:
+            page_url = f"{api_url}?{urlencode({'itemId': item_id, 'pageSize': str(_NFRA_PAGE_SIZE), 'pageIndex': str(page_no)})}"
+            result = fetcher.get(page_url)
+            text = result.body.decode(result.encoding, errors="replace")
+            items, total = extract_nfra_docinfo_payload(text, origin, item_id=item_id)
+        else:
+            assert post_json is not None
+            result = post_json(
+                api_url,
+                {
+                    "keyWords": "",
+                    "pageSize": str(_NFRA_PAGE_SIZE),
+                    "pageNo": str(page_no),
+                    "serchType": "",
+                },
+            )
+            text = result.body.decode(result.encoding, errors="replace")
+            items, total = extract_nfra_rules_payload(text, origin)
         if not items:
             break
         hit_limit = False
@@ -497,6 +519,103 @@ def _discover_safe_rules(
         current_html = res.body.decode(res.encoding, errors="replace")
 
 
+def _parse_int_csv(raw: str | None, default: list[int]) -> list[int]:
+    if not raw:
+        return list(default)
+    values: list[int] = []
+    for part in raw.split(","):
+        part = part.strip()
+        if not part:
+            continue
+        try:
+            values.append(int(part))
+        except ValueError:
+            continue
+    return values or list(default)
+
+
+def _discover_flk_laws(
+    *,
+    base_url: str,
+    depth: int,
+    config: CrawlConfig,
+    pattern: re.Pattern[str],
+    title_include_re: re.Pattern[str] | None,
+    title_exclude_re: re.Pattern[str] | None,
+    fetcher: FetcherProtocol,
+    resolver: HostResolver | None,
+    seen: set[str],
+    skipped_seen: set[str],
+    should_skip: SkipPredicate | None,
+    queue: deque[tuple[str, str | None, str | None, int]],
+    outcome: CrawlOutcome,
+) -> None:
+    """分页调用国家法律法规数据库 `/law-search/search/list` 发现现行有效法律 PDF。"""
+    post_json = getattr(fetcher, "post_json", None)
+    if not callable(post_json):
+        raise ValueError("当前抓取器不支持 FLK 适配器所需的 POST JSON 请求")
+
+    parsed = urlsplit(base_url)
+    origin = f"{parsed.scheme}://{parsed.netloc}"
+    api_url = f"{origin}{_FLK_SEARCH_PATH}"
+    query_params = dict(parse_qsl(parsed.query, keep_blank_values=True))
+
+    code_ids = _parse_int_csv(query_params.get("flfgCodeId"), _FLK_DEFAULT_LAW_CODE_IDS)
+    sxx = _parse_int_csv(query_params.get("sxx"), [3])
+    search_content = (query_params.get("searchContent") or "").strip()
+
+    for page_no in range(1, _FLK_MAX_PAGES + 1):
+        if len(seen) >= config.max_tasks:
+            break
+        body: dict[str, object] = {
+            "searchRange": 1,
+            "searchType": 2,
+            "sxrq": [],
+            "gbrq": [],
+            "gbrqYear": [],
+            "sxx": sxx,
+            "flfgCodeId": code_ids,
+            "pageNum": page_no,
+            "pageSize": _FLK_PAGE_SIZE,
+        }
+        if search_content:
+            body["searchContent"] = search_content
+        result = post_json(api_url, body)
+        text = result.body.decode(result.encoding, errors="replace")
+        items, total = extract_flk_search_payload(text, origin)
+        if not items:
+            break
+        hit_limit = False
+        for download_meta_url, link_title, detail_url in items:
+            try:
+                target = check_url(
+                    download_meta_url,
+                    config.allowed_hosts,
+                    allow_private_ips=config.allow_private_ips,
+                    resolver=resolver,
+                )
+            except ValueError:
+                continue
+            if not pattern.search(target):
+                continue
+            if not _title_matches(link_title, title_include_re, title_exclude_re):
+                continue
+            if target in seen or target in skipped_seen:
+                continue
+            if should_skip is not None and should_skip(target, _clean_title(link_title)):
+                skipped_seen.add(target)
+                outcome.skipped_existing += 1
+                continue
+            if len(seen) >= config.max_tasks:
+                outcome.skipped_task_limit += 1
+                hit_limit = True
+                continue
+            seen.add(target)
+            queue.append((target, detail_url or base_url, link_title, depth + 1))
+        if hit_limit or (total > 0 and page_no * _FLK_PAGE_SIZE >= total):
+            break
+
+
 def crawl_source(
     config: CrawlConfig,
     *,
@@ -567,6 +686,49 @@ def crawl_source(
                         sha256=digest,
                     )
                 )
+            elif (
+                config.adapter == "flk"
+                and depth > 0
+                and "/law-search/download/pc" in urlsplit(url).path.lower()
+            ):
+                meta_text = body.decode(result.encoding, errors="replace")
+                signed_url = extract_flk_download_url(meta_text)
+                resolved_type = "pdf"
+                if not signed_url and "format=pdf" in url:
+                    docx_meta_url = url.replace("format=pdf", "format=docx", 1)
+                    docx_meta_res = active_fetcher.get(docx_meta_url)
+                    docx_meta_text = docx_meta_res.body.decode(
+                        docx_meta_res.encoding, errors="replace"
+                    )
+                    signed_url = extract_flk_download_url(docx_meta_text)
+                    resolved_type = "docx"
+                if not signed_url:
+                    raise ValueError("国家法律法规数据库未返回 PDF/DOCX 下载地址")
+                validated_signed = check_url(
+                    signed_url,
+                    config.allowed_hosts,
+                    allow_private_ips=config.allow_private_ips,
+                    resolver=resolver,
+                )
+                file_res = active_fetcher.get(validated_signed)
+                file_body = file_res.body
+                if resolved_type == "pdf":
+                    if not file_body.startswith(b"%PDF-"):
+                        raise ValueError("FLK 下载链接未返回 PDF 原件")
+                    if b"%%EOF" not in file_body[-2048:]:
+                        raise ValueError("PDF 缺少结束标记")
+                elif not file_body.startswith(b"PK\x03\x04"):
+                    raise ValueError("FLK 下载链接未返回 DOCX 原件")
+                outcome.documents.append(
+                    CrawledDocument(
+                        download_url=normalize_url(url),
+                        source_page_url=source_page_url,
+                        title=_clean_title(title),
+                        content_bytes=file_body,
+                        sha256=hashlib.sha256(file_body).hexdigest(),
+                        file_type=resolved_type,
+                    )
+                )
             elif urlsplit(url).path.lower().endswith(".pdf"):
                 raise ValueError("PDF 链接未返回 PDF 原件")
             elif "html" in content_type:
@@ -608,6 +770,31 @@ def crawl_source(
                                 file_type="md",
                             )
                         )
+                    else:
+                        # 早期历史文件详情页正文仅含扫描版 PDF 附件链接时，回退下载附件走 PDF/OCR 管线
+                        for pdf_href in extract_pbc_zoom_pdf_links(text, base_url):
+                            try:
+                                pdf_target = check_url(
+                                    pdf_href,
+                                    config.allowed_hosts,
+                                    allow_private_ips=config.allow_private_ips,
+                                    resolver=resolver,
+                                )
+                            except ValueError:
+                                continue
+                            if pdf_target in seen or pdf_target in skipped_seen:
+                                continue
+                            if should_skip is not None and should_skip(
+                                pdf_target, _clean_title(resolved_title or title)
+                            ):
+                                skipped_seen.add(pdf_target)
+                                outcome.skipped_existing += 1
+                                continue
+                            # 详情页本身未产出正文，附件是该文章任务的正文替身，不再受 max_tasks 二次拦截
+                            seen.add(pdf_target)
+                            queue.append(
+                                (pdf_target, base_url, resolved_title or title, depth + 1)
+                            )
                 elif config.adapter == "safe" and depth > 0:
                     resolved_title, md_text = extract_safe_article_markdown(
                         text, title=title
@@ -696,6 +883,22 @@ def crawl_source(
                         _discover_safe_rules(
                             base_url=base_url,
                             html_text=text,
+                            depth=depth,
+                            config=config,
+                            pattern=pattern,
+                            title_include_re=title_include_re,
+                            title_exclude_re=title_exclude_re,
+                            fetcher=active_fetcher,
+                            resolver=resolver,
+                            seen=seen,
+                            skipped_seen=skipped_seen,
+                            should_skip=should_skip,
+                            queue=queue,
+                            outcome=outcome,
+                        )
+                    elif config.adapter == "flk" and depth == 0:
+                        _discover_flk_laws(
+                            base_url=base_url,
                             depth=depth,
                             config=config,
                             pattern=pattern,
