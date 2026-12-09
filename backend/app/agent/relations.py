@@ -25,8 +25,8 @@ from app.repositories.documents import (
 )
 from app.repositories.graph import GraphRepository
 
-# 一次最多返回几条关系；证据摘录占用的篇幅有限，宁可少而准
-MAX_RELATIONS = 6
+# 一次最多返回几条关系；同条文的多条关系共享同一条证据摘录，12 条可兼顾 5 条废止 + 上位法依据而不互相挤出
+MAX_RELATIONS = 12
 _EXCERPT_LIMIT = 1_500
 _LABELS = {"repeals": "废止", "amends": "修订", "based_on": "依据", "cites": "引用"}
 _PRIORITY = {"repeals": 0, "amends": 1, "based_on": 2, "cites": 3}

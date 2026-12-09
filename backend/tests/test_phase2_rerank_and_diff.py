@@ -547,6 +547,22 @@ def test_version_diff_service_and_agent_tool(tmp_path):
         assert tool_res["total_changes"] == 3
         assert tool_res["version_evidence_id"] == "v1"
         assert "v1" in ctx.version_evidence
+        # Per-article chunk evidence is attached for modified/added articles (not removed)
+        by_art = {c["article"]: c for c in tool_res["changes"]}
+        assert isinstance(by_art["第二条"].get("evidence_id"), int)
+        assert isinstance(by_art["第四条"].get("evidence_id"), int)
+        assert "evidence_id" not in by_art["第三条"]
+        assert len(tool_res["evidence"]) == 3  # 1 version_evidence + 2 chunk evidences
+        widget = tool_res["widget"]
+        assert widget["document"] == "上市公司信息披露管理办法"
+        assert widget["summary"]["modified"] == 1
+        assert widget["summary"]["added"] == 1
+        assert widget["summary"]["removed"] == 1
+        assert len(widget["items"]) == 3
+        assert any(
+            item["article"] == "第二条" and "old_text" in item and "new_text" in item
+            for item in widget["items"]
+        )
 
         # 无历史版本时返回 409 VERSION_DIFF_UNAVAILABLE
         solo_doc, solo_ver = uuid4(), uuid4()

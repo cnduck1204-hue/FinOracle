@@ -1,3 +1,4 @@
+import json
 import logging
 import re
 import unicodedata
@@ -190,6 +191,16 @@ class TurnEvidence:
                     for item in result["repealed_documents"]
                 ],
             }
+        if "changes" in result:
+            result = {
+                **result,
+                "changes": [
+                    {**item, "evidence_id": self._alias(item["evidence_id"])}
+                    if item.get("evidence_id") is not None
+                    else item
+                    for item in result["changes"]
+                ],
+            }
         if result.get("version_evidence") is not None:
             ve = result["version_evidence"]
             aliased = {**ve, "id": self._alias(ve["id"])}
@@ -214,12 +225,23 @@ class CandidateBlock:
         return len(lines) > 1 and _TABLE_SEPARATOR.fullmatch(lines[1]) is not None
 
     @property
+    def is_ui_widget(self) -> bool:
+        return bool(_COMPLETE_UI_FENCE.match(self.markdown))
+
+    @property
     def preserves_structure(self) -> bool:
-        return self.is_table or _LIST_ITEM.match(self.markdown) is not None
+        return (
+            self.is_ui_widget
+            or self.is_table
+            or _LIST_ITEM.match(self.markdown) is not None
+        )
 
     def render(self, numbers: dict[str, int], versions: dict[str, str]) -> str:
         def number(text: str) -> str:
             return _MARKER.sub(lambda match: f"[{numbers[match[1]]}]", text)
+
+        if self.is_ui_widget:
+            return number(self.markdown)
 
         used_versions: set[str] = set()
 
@@ -335,6 +357,98 @@ def _is_negated_article_mention(claim: str, match: re.Match[str]) -> bool:
     return bool(_NEGATED_ARTICLE_CONTEXT.search(claim[start:]))
 
 
+def _bind_ui_widget_evidence(
+    markdown: str, evidence: TurnEvidence
+) -> tuple[str, tuple[str, ...]]:
+    """Bind citations for ui:* widget blocks (explicit [[e...]] markers or checklist basis articles)."""
+    if not _COMPLETE_UI_FENCE.match(markdown):
+        return markdown, ()
+    lines = markdown.splitlines()
+    if len(lines) < 3:
+        return markdown, ()
+    header = lines[0].strip()
+    body = "\n".join(lines[1:-1]).strip()
+    matched_ids: list[str] = []
+
+    # 1. Explicit [[e...]] markers anywhere inside the widget block
+    for marker in _MARKER.findall(markdown):
+        if marker in evidence.sources and marker not in matched_ids:
+            matched_ids.append(marker)
+
+    # 2. Match article labels in ui:* widget payload fields against turn evidence
+    if any(
+        tag in header.lower()
+        for tag in (
+            "ui:checklist",
+            "ui:quiz",
+            "ui:doc-card",
+            "ui:relation-cards",
+            "ui:version-diff",
+            "ui:tier-list",
+            "ui:metric-cards",
+            "ui:comparison",
+            "ui:timeline",
+            "ui:chart",
+            "ui:evidence-matrix",
+        )
+    ):
+        try:
+            payload = json.loads(body)
+        except json.JSONDecodeError:
+            payload = None
+        if isinstance(payload, dict):
+            if "ui:version-diff" in header.lower():
+                doc_name = payload.get("document")
+                for alias, source in evidence.sources.items():
+                    if "requested_version_found" in source and (
+                        not doc_name or source.get("document") == doc_name
+                    ):
+                        if alias not in matched_ids:
+                            matched_ids.append(alias)
+                            if len(matched_ids) >= 20:
+                                break
+            basis_texts: list[str] = []
+            for top_field in ("title", "note", "takeaway"):
+                val = payload.get(top_field)
+                if isinstance(val, str) and val.strip():
+                    basis_texts.append(val)
+            for key in ("items", "questions", "events", "rows", "thresholds"):
+                entries = payload.get(key)
+                if not isinstance(entries, list):
+                    continue
+                for entry in entries:
+                    if not isinstance(entry, dict):
+                        continue
+                    for field_name in ("basis", "note", "article", "sub", "desc", "label"):
+                        val = entry.get(field_name)
+                        if isinstance(val, str) and val.strip():
+                            basis_texts.append(val)
+                    articles_val = entry.get("articles")
+                    if isinstance(articles_val, list):
+                        basis_texts.extend(
+                            a for a in articles_val if isinstance(a, str) and a.strip()
+                        )
+            if basis_texts:
+                by_article: dict[str, str] = {}
+                for alias, source in evidence.sources.items():
+                    if "requested_version_found" in source:
+                        continue
+                    art = source.get("article") or ""
+                    if art:
+                        by_article.setdefault(article_label(art), alias)
+                for text_val in basis_texts:
+                    for art_match in _ARTICLE.findall(text_val):
+                        alias = by_article.get(article_label(art_match))
+                        if alias and alias not in matched_ids:
+                            matched_ids.append(alias)
+                            if len(matched_ids) >= 20:
+                                break
+                    if len(matched_ids) >= 20:
+                        break
+
+    return markdown, tuple(matched_ids[:20])
+
+
 def _candidate_blocks(
     text: str, evidence: TurnEvidence
 ) -> tuple[list[CandidateBlock], bool]:
@@ -348,6 +462,10 @@ def _candidate_blocks(
     rejected = False
     table_index = None
     for index, markdown in enumerate(_markdown_blocks(text)):
+        if _COMPLETE_UI_FENCE.match(markdown):
+            markdown, widget_ids = _bind_ui_widget_evidence(markdown, evidence)
+            blocks.append(CandidateBlock(markdown, widget_ids))
+            continue
         markers = []
         malformed = False
 
@@ -493,7 +611,108 @@ def _validity_supported(claim: str, sources: list[dict]) -> bool:
     return _matches_effective_date_metadata(claim, sources)
 
 
+_GUARDED_ARTICLE_WIDGETS = frozenset(
+    {"ui:metric-cards", "ui:doc-card", "ui:relation-cards", "ui:chart"}
+)
+# ui:version-diff 由 compare_document_versions 工具确定性产出，天然含旧版文号/令号，不纳入单版文号拦截
+_GUARDED_DOCNUM_WIDGETS = frozenset(
+    {"ui:metric-cards", "ui:doc-card", "ui:relation-cards"}
+)
+
+
+def _iter_json_strings(value: object) -> list[str]:
+    if isinstance(value, str):
+        return [value]
+    if isinstance(value, list):
+        out: list[str] = []
+        for item in value:
+            out.extend(_iter_json_strings(item))
+        return out
+    if isinstance(value, dict):
+        out = []
+        for item in value.values():
+            out.extend(_iter_json_strings(item))
+        return out
+    return []
+
+
+def _ui_widget_rejection_reason(
+    block: CandidateBlock, evidence: TurnEvidence
+) -> str | None:
+    """对高风险事实类 ui:* 组件执行条号、文号与证据覆盖一致性守卫，防止卡片绕过正文校验。"""
+    lines = block.markdown.splitlines()
+    if len(lines) < 3:
+        return None
+    header = lines[0].strip().lstrip("`").strip().lower()
+    body = "\n".join(lines[1:-1]).strip()
+    try:
+        payload = json.loads(body)
+    except json.JSONDecodeError:
+        return None
+    if not isinstance(payload, dict):
+        return None
+
+    if header == "ui:evidence-matrix":
+        rows = payload.get("rows")
+        if isinstance(rows, list) and not evidence.sources:
+            for row in rows:
+                if not isinstance(row, dict):
+                    continue
+                cells = row.get("cells")
+                if not isinstance(cells, list):
+                    continue
+                for cell in cells:
+                    if isinstance(cell, dict) and cell.get("status") == "supported":
+                        return "widget_evidence_matrix_supported_without_evidence"
+        return None
+
+    if header not in _GUARDED_ARTICLE_WIDGETS and header not in _GUARDED_DOCNUM_WIDGETS:
+        return None
+
+    all_sources = list(evidence.sources.values())
+    strings = _iter_json_strings(payload)
+    joined = unicodedata.normalize("NFKC", "\n".join(strings))
+
+    if header in _GUARDED_DOCNUM_WIDGETS:
+        doc_numbers = _DOCUMENT_NUMBER.findall(joined)
+        if doc_numbers:
+            known_numbers = compact(
+                unicodedata.normalize(
+                    "NFKC",
+                    "\n".join(
+                        (s.get("document_number") or "") + "\n" + (s.get("content") or "")
+                        for s in all_sources
+                    ),
+                )
+            )
+            for number in doc_numbers:
+                if compact(number) not in known_numbers:
+                    return f"widget_unbacked_document_number:{number}"
+
+    if header in _GUARDED_ARTICLE_WIDGETS:
+        mentioned_articles = _ARTICLE.findall(joined)
+        if mentioned_articles:
+            known_articles = {
+                article_label(label)
+                for s in all_sources
+                for label in _ARTICLE.findall(
+                    (s.get("content") or "")
+                    + "\n"
+                    + (s.get("article") or "")
+                    + "\n"
+                    + "\n".join(s.get("diff_articles", ()))
+                )
+            }
+            for art in mentioned_articles:
+                if article_label(art) not in known_articles:
+                    return f"widget_unbacked_article:{art}"
+
+    return None
+
+
 def _rejection_reason(block: CandidateBlock, evidence: TurnEvidence) -> str | None:
+    if block.is_ui_widget:
+        return _ui_widget_rejection_reason(block, evidence)
     table = block.is_table
     structured = block.preserves_structure
     for line in block.markdown.splitlines():
@@ -540,6 +759,21 @@ def _rejection_reason(block: CandidateBlock, evidence: TurnEvidence) -> str | No
             and not any(_SOURCE_MANDATORY.search(excerpt) for excerpt in text_excerpts)
         ):
             return f"obligation_reversal:{claim[:80]}"
+        version_ids = {
+            source.get("version_id")
+            for source in sources
+            if source.get("version_id")
+        }
+        peer_versions = (
+            [
+                src
+                for src in evidence.sources.values()
+                if "requested_version_found" in src
+                and src.get("version_id") in version_ids
+            ]
+            if version_ids
+            else []
+        )
         articles = {
             article_label(label)
             for source, excerpt in zip(sources, excerpts, strict=True)
@@ -551,6 +785,9 @@ def _rejection_reason(block: CandidateBlock, evidence: TurnEvidence) -> str | No
                 + "\n".join(source.get("diff_articles", ()))
             )
         }
+        for peer in peer_versions:
+            for label in _ARTICLE.findall("\n".join(peer.get("diff_articles", ()))):
+                articles.add(article_label(label))
         for match in _ARTICLE.finditer(claim):
             if article_label(match.group(0)) not in articles and not _is_negated_article_mention(
                 claim, match
@@ -560,8 +797,11 @@ def _rejection_reason(block: CandidateBlock, evidence: TurnEvidence) -> str | No
             unicodedata.normalize(
                 "NFKC",
                 "\n".join(
-                    (source.get("document_number") or "") + "\n" + excerpt
-                    for source, excerpt in zip(sources, excerpts, strict=True)
+                    [
+                        (source.get("document_number") or "") + "\n" + excerpt
+                        for source, excerpt in zip(sources, excerpts, strict=True)
+                    ]
+                    + [peer.get("document_number") or "" for peer in peer_versions]
                 ),
             )
         )
@@ -617,6 +857,10 @@ async def deliver(
     paragraphs = []
     for block in blocks:
         if not block.evidence_ids:
+            if block.is_ui_widget and not _matches_source(block, evidence):
+                missing = True
+                _pop_dangling_lead_in(paragraphs)
+                continue
             paragraphs.append(ChatParagraph(text=block.markdown, citations=[]))
             continue
         if not _matches_source(block, evidence):
@@ -645,7 +889,44 @@ async def deliver(
             continue
         if paragraph := citations.render(None, {ref: ref}, sources):
             paragraphs.append(paragraph)
+    def _has_valid_widget_json(text: str, kind: str) -> bool:
+        tag = f"```{kind}"
+        if tag not in text:
+            return False
+        lines = text.strip().splitlines()
+        if len(lines) < 3 or not lines[0].strip().lower().startswith(tag):
+            return False
+        try:
+            parsed = json.loads("\n".join(lines[1:-1]).strip())
+        except json.JSONDecodeError:
+            return False
+        return isinstance(parsed, dict) and bool(parsed)
+
     paragraphs = _strip_orphan_headings(paragraphs)
+    for widget_kind, widget_payload in context.auto_widgets:
+        fence_tag = f"```{widget_kind}"
+        widget_md = (
+            f"```{widget_kind}\n"
+            f"{json.dumps(widget_payload, ensure_ascii=False)}\n"
+            "```"
+        )
+        replaced = False
+        has_valid = False
+        new_paragraphs: list[ChatParagraph] = []
+        for p in paragraphs:
+            if fence_tag in p.text:
+                if _has_valid_widget_json(p.text, widget_kind):
+                    has_valid = True
+                    new_paragraphs.append(p)
+                elif not replaced:
+                    # 模型输出了空壳或非法 JSON 占位块时，原地替换为服务端确定性 widget
+                    new_paragraphs.append(ChatParagraph(text=widget_md, citations=p.citations))
+                    replaced = True
+            else:
+                new_paragraphs.append(p)
+        paragraphs = new_paragraphs
+        if not has_valid and not replaced:
+            paragraphs.append(ChatParagraph(text=widget_md, citations=[]))
     if not paragraphs:
         return [], insufficient()
     if (missing or citations.partial) and not _has_self_declared_gap(paragraphs):

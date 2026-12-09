@@ -1,11 +1,13 @@
 """compare_document_versions：对比某部已发布制度的新旧版本条文变化。"""
 
+import re
 from uuid import UUID
 
 from pydantic import Field
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.agent.citations import reference_from_version
+from app.agent.citations import reference_from_chunk, reference_from_version
 from app.agent.context import ChatContext
 from app.agent.regulations import (
     MAX_DOCUMENT_MATCHES,
@@ -14,6 +16,8 @@ from app.agent.regulations import (
 )
 from app.core.exceptions import AppException
 from app.graph import canonical_key
+from app.models.document import DocumentChunk
+from app.rag import DEFAULT_INGEST
 from app.repositories.documents import DocumentVersionRepository
 from app.repositories.graph import GraphRepository
 from app.services.version_diff import (
@@ -26,6 +30,7 @@ from app.services.version_diff import (
 
 MAX_DIFF_CHANGES = 12
 _CONTENT_EXCERPT = 450
+_DECREE_NUMBER = re.compile(r"(?:第\s*\d+\s*号|[〔\[]\s*\d{4}\s*[〕\]]\s*\d+\s*号)")
 
 
 class CompareVersionsArguments(DocumentLookupArguments):
@@ -143,8 +148,20 @@ async def compare_versions_tool(
         records = await DocumentVersionRepository(session).published_with_document(
             [diff.target_version.id]
         )
+        target_chunks: list[DocumentChunk] = []
+        if records:
+            chunk_rows = await session.execute(
+                select(DocumentChunk)
+                .where(
+                    DocumentChunk.version_id == diff.target_version.id,
+                    DocumentChunk.ingest == DEFAULT_INGEST,
+                )
+                .order_by(DocumentChunk.ordinal)
+            )
+            target_chunks = list(chunk_rows.scalars().all())
     version_evidence: dict | None = None
     version_evidence_id: str | None = None
+    chunks_by_article: dict[str, DocumentChunk] = {}
     if records:
         ev = context.add_version_evidence(
             reference_from_version(*records[0]),
@@ -153,6 +170,10 @@ async def compare_versions_tool(
         )
         version_evidence = ev
         version_evidence_id = ev["id"]
+        for chunk in target_chunks:
+            key = normalize_article_key(chunk.article)
+            if key and key not in chunks_by_article:
+                chunks_by_article[key] = chunk
 
     items = diff.items
     if args.article:
@@ -178,17 +199,65 @@ async def compare_versions_tool(
                 break
             selected.add(idx)
         shown = [items[idx] for idx in sorted(selected)]
+
+    matched_refs = []
+    seen_chunk_ids: set[int] = set()
+    if records:
+        target_ver, target_doc = records[0]
+        for item in shown:
+            if item.change_type == "removed":
+                continue
+            chunk = chunks_by_article.get(normalize_article_key(item.article))
+            if chunk is not None and chunk.id not in seen_chunk_ids:
+                seen_chunk_ids.add(chunk.id)
+                matched_refs.append(reference_from_chunk(chunk, target_ver, target_doc))
+    chunk_evidence = (
+        context.add_evidence(matched_refs, excerpt_limit=600) if matched_refs else []
+    )
+    valid_chunk_ids = {item["id"] for item in chunk_evidence}
+
     changes = []
     for item in shown:
         entry: dict = {
             "article": item.article,
             "change_type": item.change_type,
         }
+        if item.change_type != "removed":
+            chunk = chunks_by_article.get(normalize_article_key(item.article))
+            if chunk is not None and chunk.id in valid_chunk_ids:
+                entry["evidence_id"] = chunk.id
         if item.base_content is not None:
             entry["base_content"] = item.base_content[:_CONTENT_EXCERPT]
         if item.target_content is not None:
             entry["target_content"] = item.target_content[:_CONTENT_EXCERPT]
         changes.append(entry)
+
+    base_published = (
+        diff.base_version.published_date.isoformat()
+        if diff.base_version.published_date
+        else None
+    )
+    target_published = (
+        diff.target_version.published_date.isoformat()
+        if diff.target_version.published_date
+        else None
+    )
+    target_effective = (
+        diff.target_version.effective_date.isoformat()
+        if diff.target_version.effective_date
+        else None
+    )
+
+    same_doc = not base_document_title or base_document_title == diff.document_title
+    base_tag = diff.base_version.version_note or base_published or "旧版"
+    target_tag = (
+        diff.target_version.version_note
+        or (f"{target_effective} 施行" if target_effective else None)
+        or target_published
+        or "新版"
+    )
+    base_label = base_tag if same_doc else f"《{base_document_title}》（{base_tag}）"
+    target_label = target_tag if same_doc else f"《{diff.document_title}》（{target_tag}）"
 
     result: dict = {
         "document": diff.document_title,
@@ -197,25 +266,13 @@ async def compare_versions_tool(
         "version_evidence_id": version_evidence_id,
         "base_version": {
             "version_note": diff.base_version.version_note,
-            "published_date": (
-                diff.base_version.published_date.isoformat()
-                if diff.base_version.published_date
-                else None
-            ),
+            "published_date": base_published,
             "validity_status": diff.base_version.validity_status,
         },
         "target_version": {
             "version_note": diff.target_version.version_note,
-            "published_date": (
-                diff.target_version.published_date.isoformat()
-                if diff.target_version.published_date
-                else None
-            ),
-            "effective_date": (
-                diff.target_version.effective_date.isoformat()
-                if diff.target_version.effective_date
-                else None
-            ),
+            "published_date": target_published,
+            "effective_date": target_effective,
             "validity_status": diff.target_version.validity_status,
         },
         "summary": diff.summary.model_dump(),
@@ -223,11 +280,59 @@ async def compare_versions_tool(
         "truncated": len(items) > len(shown),
         "changes": changes,
     }
+    if changes:
+        widget_items = []
+        for entry in changes[:6]:
+            w_item: dict = {
+                "article": entry["article"],
+                "change_type": entry["change_type"],
+            }
+            if "base_content" in entry:
+                raw_old = entry["base_content"]
+                w_item["old_text"] = raw_old if len(raw_old) <= 260 else raw_old[:260] + "…"
+            if "target_content" in entry:
+                raw_new = entry["target_content"]
+                w_item["new_text"] = raw_new if len(raw_new) <= 260 else raw_new[:260] + "…"
+            widget_items.append(w_item)
+        widget = {
+            "title": f"《{diff.document_title}》条文修订对比",
+            "document": diff.document_title,
+            "base_label": base_label,
+            "target_label": target_label,
+            "summary": {
+                "added": diff.summary.added_count,
+                "removed": diff.summary.removed_count,
+                "modified": diff.summary.modified_count,
+                "unchanged": diff.summary.unchanged_count,
+            },
+            "items": widget_items,
+            "truncated": len(items) > len(widget_items),
+        }
+        result["widget"] = widget
+        context.auto_widgets.append(("ui:version-diff", widget))
+    evidence_list: list[dict] = []
     if version_evidence is not None:
-        result["evidence"] = [
+        doc_nums: list[str] = []
+        for num in (
+            version_evidence.get("document_number"),
+            diff.base_version.document_number,
+        ):
+            if num and num not in doc_nums:
+                doc_nums.append(num)
+        for item in diff.items:
+            for text_part in (item.base_content or "", item.target_content or ""):
+                for match in _DECREE_NUMBER.findall(text_part):
+                    if match not in doc_nums:
+                        doc_nums.append(match)
+        evidence_list.append(
             {
                 **version_evidence,
+                **({"document_number": "\n".join(doc_nums)} if doc_nums else {}),
                 "diff_articles": [item.article for item in diff.items],
             }
-        ]
+        )
+    if chunk_evidence:
+        evidence_list.extend(chunk_evidence)
+    if evidence_list:
+        result["evidence"] = evidence_list
     return result
