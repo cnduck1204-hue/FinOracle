@@ -5,7 +5,7 @@ from datetime import date
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import Row, Select, delete, func, insert, or_, select
+from sqlalchemy import Row, Select, and_, delete, func, insert, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.document import (
@@ -182,9 +182,21 @@ class DocumentVersionRepository:
             DocumentVersion.status == "published"
         )
         if validity_status is not None:
-            statement = statement.where(
-                DocumentVersion.validity_status == validity_status
-            )
+            if validity_status == "not_yet_effective" and as_of is not None:
+                statement = statement.where(
+                    or_(
+                        DocumentVersion.validity_status == "not_yet_effective",
+                        and_(
+                            DocumentVersion.validity_status != "repealed",
+                            DocumentVersion.effective_date.is_not(None),
+                            DocumentVersion.effective_date > as_of,
+                        ),
+                    )
+                )
+            else:
+                statement = statement.where(
+                    DocumentVersion.validity_status == validity_status
+                )
         else:
             if not include_repealed:
                 statement = statement.where(

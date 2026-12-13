@@ -1829,6 +1829,13 @@ dialog.admin-confirm .auth-footnote {
   flex-wrap: wrap;
 }
 
+.search-summary-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
 .search-summary h2 {
   margin: 0;
   font-size: 15px;
@@ -1894,13 +1901,15 @@ dialog.admin-confirm .auth-footnote {
 .search-result-head {
   display: flex;
   align-items: flex-start;
-  gap: 12px;
+  flex-wrap: wrap;
+  gap: 10px 12px;
 }
 
 .search-rank {
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  flex-shrink: 0;
   min-width: 28px;
   height: 28px;
   padding: 0 6px;
@@ -1915,7 +1924,7 @@ dialog.admin-confirm .auth-footnote {
 }
 
 .search-result-title {
-  flex: 1;
+  flex: 1 1 220px;
   min-width: 0;
 }
 
@@ -2070,10 +2079,22 @@ dialog.admin-confirm .auth-footnote {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+  flex-wrap: wrap;
   padding: 10px 14px;
   border: 1px solid var(--border);
   border-radius: var(--radius);
   background: var(--surface-subtle, var(--surface));
+}
+
+.search-compare-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.search-result .confidence-details {
+  margin: 10px 0 0;
 }
 
 .search-compare-head strong {
@@ -4484,8 +4505,15 @@ dialog.admin-confirm .auth-footnote {
 .search-result-right {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
-  flex-shrink: 0;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  flex-shrink: 1;
+  max-width: 100%;
+}
+
+.search-compare-col .search-result-right {
+  flex-basis: 100%;
+  padding-left: 40px;
 }
 
 @media (max-width: 900px) {

@@ -33,6 +33,9 @@ _DOC_NUMBER_ORDER = re.compile(
     r"(?P<prefix>[\u4e00-\u9fff、\s]{2,42}?令)\s*第?\s*(?:(?P<year>(?:19|20)\d{2})\s*年\s*第\s*)?(?P<seq>\d{1,5})\s*号"
 )
 _STRAY_PREFIX_LEAD = re.compile(r"^[\s日月年和与及、，,：:；;（(《〈]+")
+_TITLE_TAIL_BEFORE_CODE = re.compile(
+    r"^.+?(?:意见|通知|办法|规定|条例|准则|规则|决定|指引|方案)(?=[\u4e00-\u9fff]{2,10}$)"
+)
 
 _ENACTMENT_DATE = re.compile(
     r"(?P<year>(?:19|20)\d{2})\s*年\s*(?P<month>\d{1,2})\s*月\s*(?P<day>\d{1,2})\s*日"
@@ -93,6 +96,8 @@ def _clean_number_prefix(raw: str) -> str:
     )
     if earliest > 0:
         cleaned = cleaned[earliest:]
+    else:
+        cleaned = _TITLE_TAIL_BEFORE_CODE.sub("", cleaned)
     return cleaned
 
 

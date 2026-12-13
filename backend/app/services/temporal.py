@@ -29,6 +29,8 @@ class TemporalPolicy:
     @property
     def effective_as_of(self) -> date | None:
         """需要执行日期边界硬过滤时返回业务日期；否则返回 None。"""
+        if self.mode == "upcoming":
+            return self.as_of
         if self.explicit_validity_status is not None:
             return None
         if not self.include_repealed or not self.include_not_yet_effective:

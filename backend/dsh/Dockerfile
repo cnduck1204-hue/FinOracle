@@ -3,7 +3,19 @@ FROM node:24-bookworm-slim
 ARG NPM_REGISTRY=https://registry.npmjs.org
 
 WORKDIR /app
-RUN npm install --registry="$NPM_REGISTRY" --no-audit --no-fund --ignore-scripts @deepseek-ai/dsh@0.2.2-rc.5 \
+RUN --mount=type=cache,target=/root/.npm \
+    sh -eu -c ' \
+      for attempt in 1 2 3 4 5; do \
+        if npm install --registry="$NPM_REGISTRY" --no-audit --no-fund --ignore-scripts \
+          --maxsockets=6 --fetch-retries=5 --fetch-timeout=30000 \
+          --fetch-retry-mintimeout=2000 --fetch-retry-maxtimeout=10000 \
+          @deepseek-ai/dsh@0.2.2-rc.5; then \
+          exit 0; \
+        fi; \
+        echo "npm install attempt $attempt failed, retrying with cache..." >&2; \
+        sleep 2; \
+      done; \
+      exit 1' \
     && install -d -o node -g node /var/lib/finoracle-dsh
 COPY bridge.mjs profile.yml ./
 

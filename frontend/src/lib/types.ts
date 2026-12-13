@@ -348,12 +348,22 @@ export interface SearchHit {
   bbox: number[] | null
   modality: string | null
   has_image: boolean
+  confidence?: SearchConfidence | null
+}
+
+export type SearchConfidenceLevel = 'high' | 'medium' | 'low'
+
+export interface SearchConfidence {
+  score: number
+  level: SearchConfidenceLevel
+  reasons: string[]
 }
 
 export interface SearchOutcome {
   query: string
   pipeline: string
   results: SearchHit[]
+  confidence?: SearchConfidence | null
 }
 
 export interface ComparableVersion {

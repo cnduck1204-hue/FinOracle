@@ -42,8 +42,8 @@ DEFAULT_SUPPLEMENTARY_CANDIDATES = 12
 DIRECT_CITATION_FACTOR = 0.85
 # 受限补充召回得分的缩放系数
 SUPPLEMENTARY_SCORE_FACTOR = 0.75
-# 已被一阶段命中的切片同时被图谱印证时的 RRF 加分权重
-GRAPH_CONFIRM_WEIGHT = 0.35
+# 已被一阶段命中的切片同时被图谱印证时的 RRF 加分权重（保守控制，避免弱三路叠加反超主命中）
+GRAPH_CONFIRM_WEIGHT = 0.10
 
 
 class GraphHybridRetriever(HybridRetriever):

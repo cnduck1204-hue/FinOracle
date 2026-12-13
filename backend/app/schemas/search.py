@@ -70,6 +70,15 @@ class SearchVersion(BaseModel):
     source_url: str | None
 
 
+SearchConfidenceLevel = Literal["high", "medium", "low"]
+
+
+class SearchConfidence(BaseModel):
+    score: int = Field(ge=0, le=100, description="0-100 检索可信度评分")
+    level: SearchConfidenceLevel = Field(description="可信度等级：high / medium / low")
+    reasons: list[str] = Field(default_factory=list, description="可信度评估依据说明")
+
+
 class SearchResult(BaseModel):
     chunk_id: int
     # RRF 融合分数，只用于排序
@@ -105,9 +114,13 @@ class SearchResult(BaseModel):
     modality: str | None = None
     # 结果是页面图片，用 GET /search/images/{chunk_id} 读取；此时 content 为空
     has_image: bool = False
+    # 单条检索命中的可信度评估
+    confidence: SearchConfidence | None = None
 
 
 class SearchResponse(BaseModel):
     query: str
     pipeline: str
     results: list[SearchResult]
+    # 本次全文检索的整体可信度评估
+    confidence: SearchConfidence | None = None

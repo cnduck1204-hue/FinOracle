@@ -28,7 +28,7 @@ def test_temporal_policy_modes_and_backward_compatibility():
     )
     assert p_upcoming.mode == "upcoming"
     assert p_upcoming.explicit_validity_status == "not_yet_effective"
-    assert p_upcoming.effective_as_of is None
+    assert p_upcoming.effective_as_of == today
 
     p_hist = TemporalPolicy.from_search_request(
         SearchRequest(query="旧规", temporal_mode="historical"), as_of=today

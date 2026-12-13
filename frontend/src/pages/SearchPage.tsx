@@ -11,6 +11,7 @@ import {
   FileSearch,
   LoaderCircle,
   Search,
+  ShieldCheck,
   SlidersHorizontal,
   Star,
   X,
@@ -26,9 +27,67 @@ import { errorMessage } from '../lib/api'
 import { formatDate } from '../lib/dates'
 import { articlePath, pageLabel } from '../lib/ingestion'
 import { useResource } from '../lib/useResource'
-import type { FavoriteSourceMatch, SearchHit, SearchOutcome } from '../lib/types'
+import type {
+  FavoriteSourceMatch,
+  SearchConfidence,
+  SearchHit,
+  SearchOutcome,
+} from '../lib/types'
 
 const MAX_QUERY = 1000
+
+const CONFIDENCE_LEVEL_LABELS = {
+  high: '高',
+  medium: '中',
+  low: '低',
+} as const
+
+function ConfidencePill({
+  confidence,
+  expanded,
+  onToggle,
+}: {
+  confidence: SearchConfidence
+  expanded: boolean
+  onToggle: () => void
+}) {
+  return (
+    <button
+      type="button"
+      className={`confidence-pill confidence-${confidence.level}`}
+      aria-expanded={expanded}
+      onClick={onToggle}
+      title="点击查看可信度评估依据"
+    >
+      <ShieldCheck size={12} aria-hidden="true" />
+      <span>
+        可信度 {confidence.score} · {CONFIDENCE_LEVEL_LABELS[confidence.level]}
+      </span>
+    </button>
+  )
+}
+
+function ConfidenceDetails({
+  confidence,
+  title = '可信度评估依据',
+}: {
+  confidence: SearchConfidence
+  title?: string
+}) {
+  if (!confidence.reasons.length) return null
+  return (
+    <div className="confidence-details" role="note" aria-label={title}>
+      <strong>
+        {title}（{confidence.score} / 100）
+      </strong>
+      <ul>
+        {confidence.reasons.map((reason) => (
+          <li key={reason}>{reason}</li>
+        ))}
+      </ul>
+    </div>
+  )
+}
 
 const SAMPLE_QUERIES = [
   '上市公司信息披露',
@@ -131,6 +190,7 @@ function Result({
   onUnfavorite: (favoriteId: string, sourceKey: string) => void
 }) {
   const { document, version } = hit
+  const [showConfidence, setShowConfidence] = useState(false)
   const isGraphExpanded =
     hit.graph_rank != null && hit.dense_rank === null && hit.keyword_rank === null
   const channels = [
@@ -153,6 +213,13 @@ function Result({
           <p>{pathText}</p>
         </div>
         <div className="search-result-right">
+          {hit.confidence && (
+            <ConfidencePill
+              confidence={hit.confidence}
+              expanded={showConfidence}
+              onToggle={() => setShowConfidence((value) => !value)}
+            />
+          )}
           {isGraphExpanded && <span className="search-graph-badge">图谱补入</span>}
           {unique && !isGraphExpanded && <span className="search-graph-badge">本方案独有</span>}
           <ValidityTag status={version.validity_status} />
@@ -175,6 +242,9 @@ function Result({
           </button>
         </div>
       </div>
+      {hit.confidence && showConfidence && (
+        <ConfidenceDetails confidence={hit.confidence} title="条文命中可信度依据" />
+      )}
       {hit.has_image ? (
         <PageImage hit={hit} />
       ) : (
@@ -253,6 +323,8 @@ export function SearchPage() {
   } | null>(null)
   const [searching, setSearching] = useState(false)
   const [error, setError] = useState<unknown>(null)
+  const [showOverallConfidence, setShowOverallConfidence] = useState(false)
+  const [compareConfidenceOpen, setCompareConfidenceOpen] = useState<Record<string, boolean>>({})
   const [savedMap, setSavedMap] = useState<Record<string, FavoriteSourceMatch>>({})
   const [saveTarget, setSaveTarget] = useState<SaveFavoriteTarget | null>(null)
   const [favBusyKey, setFavBusyKey] = useState<string | null>(null)
@@ -311,6 +383,8 @@ export function SearchPage() {
     setSubmittedQuery(text)
     setSearching(true)
     setError(null)
+    setShowOverallConfidence(false)
+    setCompareConfidenceOpen({})
     const basePayload = {
       query: text,
       top_k: topK,
@@ -589,10 +663,27 @@ export function SearchPage() {
                 <div key={side} className="search-compare-col">
                   <div className="search-compare-head">
                     <strong>{label}</strong>
-                    <small>
-                      {data.results.length} 条 · {ms} ms
-                    </small>
+                    <div className="search-compare-meta">
+                      {data.confidence && (
+                        <ConfidencePill
+                          confidence={data.confidence}
+                          expanded={Boolean(compareConfidenceOpen[side])}
+                          onToggle={() =>
+                            setCompareConfidenceOpen((prev) => ({
+                              ...prev,
+                              [side]: !prev[side],
+                            }))
+                          }
+                        />
+                      )}
+                      <small>
+                        {data.results.length} 条 · {ms} ms
+                      </small>
+                    </div>
                   </div>
+                  {data.confidence && compareConfidenceOpen[side] && (
+                    <ConfidenceDetails confidence={data.confidence} title={`${label} 可信度依据`} />
+                  )}
                   {data.results.length ? (
                     <ol className="search-list">
                       {data.results.map((hit, index) => {
@@ -633,12 +724,24 @@ export function SearchPage() {
       {outcome && (
         <section className="search-results-section" aria-labelledby="search-results-heading">
           <div className="search-summary">
-            <h2 id="search-results-heading">
-              <FileSearch size={17} aria-hidden="true" />
-              检索结果（{outcome.results.length}）
-            </h2>
+            <div className="search-summary-left">
+              <h2 id="search-results-heading">
+                <FileSearch size={17} aria-hidden="true" />
+                检索结果（{outcome.results.length}）
+              </h2>
+              {outcome.confidence && (
+                <ConfidencePill
+                  confidence={outcome.confidence}
+                  expanded={showOverallConfidence}
+                  onToggle={() => setShowOverallConfidence((value) => !value)}
+                />
+              )}
+            </div>
             {usedLabel && <small>检索方案：{usedLabel}</small>}
           </div>
+          {outcome.confidence && showOverallConfidence && (
+            <ConfidenceDetails confidence={outcome.confidence} title="检索整体可信度依据" />
+          )}
           {outcome.results.length ? (
             <ol className="search-list">
               {outcome.results.map((hit, index) => {
