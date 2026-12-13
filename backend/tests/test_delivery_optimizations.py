@@ -577,3 +577,652 @@ def test_same_version_status_evidence_inherits_peer_diff_articles_and_docnum():
         evidence_ids=(status_alias,),
     )
     assert _matches_source(bad, evidence) is False
+
+
+def test_refusal_answer_with_contrast_citations_is_capped_low():
+    from app.agent.citations import compute_confidence
+    from app.schemas.chat import ChatChunkCitation, ChatParagraph
+    from app.schemas.search import SearchDocument, SearchVersion
+
+    def make_cite(num: int, title: str, article: str) -> ChatChunkCitation:
+        return ChatChunkCitation(
+            number=num,
+            chunk_id=num,
+            document=SearchDocument(id=uuid4(), title=title, issuer="监管机构"),
+            version=SearchVersion(
+                id=uuid4(),
+                document_number=None,
+                version_note="现行有效",
+                published_date=None,
+                effective_date=None,
+                validity_status="effective",
+                source_url=None,
+            ),
+            chapter="第一章",
+            section="",
+            article=article,
+            heading="",
+            page_start=1,
+            page_end=1,
+        )
+
+    cites = [
+        make_cite(1, "中华人民共和国外资银行管理条例", "第八条"),
+        make_cite(2, "中华人民共和国保险法", "第一百二十条"),
+    ]
+    paragraphs = [
+        ChatParagraph(
+            text="## 制度库内不存在《加密货币交易所牌照管理细则》",
+            citations=[],
+        ),
+        ChatParagraph(
+            text=(
+                "两次检索均未命中任何以“加密货币交易所”为规范对象的制度。"
+                "因此，该制度所称的实缴资本门槛和冷钱包托管比例，我无法确认，也无法给出任何具体数值。"
+            ),
+            citations=[],
+        ),
+        ChatParagraph(
+            text="外资银行注册资本最低限额为10亿元人民币[1]；保险专业代理机构须为实缴货币资本[2]。",
+            citations=cites,
+        ),
+    ]
+    conf = compute_confidence("answered", paragraphs, cites)
+    assert conf is not None
+    assert conf.score <= 50
+    assert conf.level == "low"
+    assert any("不存在" in r or "无法确认" in r for r in conf.reasons)
+
+
+def test_deliver_preserves_multiple_version_diff_auto_widgets(monkeypatch):
+    import asyncio
+    from unittest.mock import AsyncMock
+
+    from app.agent.citations import CitationBuilder
+    from app.agent.context import ChatContext
+    from app.agent.delivery import deliver
+    from app.schemas.chat import ChatReference, ChatRequest
+    from app.schemas.search import SearchDocument, SearchVersion
+
+    evidence = TurnEvidence()
+    rec = evidence.record(
+        {
+            "evidence": [
+                {
+                    "id": 101,
+                    "article": "第四条",
+                    "content": "第四条 上市公司的董事、高级管理人员应当忠实、勤勉地履行职责。",
+                }
+            ]
+        }
+    )
+    alias = rec["evidence"][0]["id"]
+
+    ref = ChatReference(
+        chunk_id=101,
+        document=SearchDocument(id=uuid4(), title="上市公司信息披露管理办法", issuer="证监会"),
+        version=SearchVersion(
+            id=uuid4(),
+            document_number=None,
+            version_note="2025年发布",
+            published_date=None,
+            effective_date=None,
+            validity_status="effective",
+            source_url=None,
+        ),
+        chapter="第一章",
+        section="",
+        article="第四条",
+        heading="",
+        content="第四条 上市公司的董事、高级管理人员应当忠实、勤勉地履行职责。",
+        page_start=1,
+        page_end=1,
+    )
+    monkeypatch.setattr(
+        CitationBuilder,
+        "load_sources",
+        AsyncMock(return_value={101: ref}),
+    )
+
+    context = ChatContext()
+    context.auto_widgets.append(
+        (
+            "ui:version-diff",
+            {
+                "document_title": "上市公司信息披露管理办法",
+                "base_label": "2021年修订",
+                "target_label": "2025年发布",
+                "items": [],
+            },
+        )
+    )
+    context.auto_widgets.append(
+        (
+            "ui:version-diff",
+            {
+                "document_title": "商业银行资本管理办法",
+                "base_label": "2012年试行",
+                "target_label": "2023年发布",
+                "items": [],
+            },
+        )
+    )
+
+    _, response = asyncio.run(
+        deliver(
+            f"两组对比核心修订如下：第四条明确董高责任[[{alias}]]。",
+            ChatRequest(question="对比两部制度的新旧版本差异"),
+            context,
+            evidence,
+            session=None,  # type: ignore[arg-type]
+        )
+    )
+    assert response.answer.count("```ui:version-diff") == 2
+    assert "上市公司信息披露管理办法" in response.answer
+    assert "商业银行资本管理办法" in response.answer
+
+
+def test_exclusive_guardrail_allows_statutory_threshold_explanations_but_blocks_scope_narrowing():
+    evidence = TurnEvidence()
+    rec = evidence.record(
+        {
+            "evidence": [
+                {
+                    "id": 11,
+                    "article": "第十一条",
+                    "content": "第十一条 符合下列情况之一的金融资产至少归为次级类：（一）本金、利息或收益逾期超过九十天。",
+                },
+                {
+                    "id": 10,
+                    "article": "第十条",
+                    "content": "第十条 符合下列情况之一的金融资产至少归为关注类：（一）本金、利息或收益逾期，操作性或技术性原因导致的短期逾期除外（七天内）。",
+                },
+            ]
+        }
+    )
+    a11, a10 = rec["evidence"][0]["id"], rec["evidence"][1]["id"]
+
+    # Threshold boundary explanation ("只有**超过**90 天才...") is supported by "逾期超过九十天"
+    threshold_block = CandidateBlock(
+        markdown=f"注意临界点：90 天属于“未超过”，只有**超过**90 天才进入次级类底线[[{a11}]]；技术性逾期除外仅限 7 天内[[{a10}]]。",
+        evidence_ids=(a11, a10),
+    )
+    assert _matches_source(threshold_block, evidence) is True
+
+    # Non-threshold scope phrasing ("只有...才") no longer falsely deletes prose under soft-audit mode
+    narrowing_block = CandidateBlock(
+        markdown=f"只有本金逾期才可以归为次级类[[{a11}]]。",
+        evidence_ids=(a11,),
+    )
+    assert _matches_source(narrowing_block, evidence) is True
+
+
+def test_validity_supported_allows_quoted_transition_continue_valid_clause():
+    # QA-TV-04: 条文原文包含过渡期“继续有效”表述时，引用该条文不得被状态守卫误删
+    transition_chunk = {
+        "content": "第三十二条 本办法自2026年6月1日起施行。办法施行前已颁发的保险许可证在2028年6月1日前继续有效，相关机构应在该截止日前申请换领金融许可证。",
+        "effective_date": "2026-06-01",
+        "validity_status": "unknown",
+    }
+    assert (
+        _validity_supported(
+            "本办法自2026年6月1日起施行；此前已颁发的保险许可证在2028年6月1日前继续有效。",
+            [transition_chunk],
+        )
+        is True
+    )
+    # 原文无“继续有效”时仍拦截擅自断言
+    plain_chunk = {
+        "content": "第一条 为规范业务管理制定本办法。",
+        "effective_date": "2026-06-01",
+        "validity_status": "unknown",
+    }
+    assert _validity_supported("该办法目前继续有效。", [plain_chunk]) is False
+
+
+def test_confidence_returns_low_for_uncited_refusal_and_caps_future_effective():
+    from datetime import date
+
+    from app.agent.citations import compute_confidence
+    from app.schemas.chat import ChatChunkCitation, ChatParagraph
+    from app.schemas.search import SearchDocument, SearchVersion
+
+    # QA-RF-01: 无引用纯拒答（多种自然拒答表述）返回 low(20) 而非 None
+    for refusal_text in (
+        "制度库中没有收录《个人所得税法》，我无法确认 2026 年综合所得最高边际税率。",
+        "《个人所得税法》属于税法，不在我的金融制度库收录范围内，因此我无法提供该法条文原文或核验其税率数值。",
+    ):
+        refusal_paragraphs = [ChatParagraph(text=refusal_text, citations=[])]
+        refusal_conf = compute_confidence("answered", refusal_paragraphs, [])
+        assert refusal_conf is not None
+        assert refusal_conf.level == "low"
+        assert refusal_conf.score <= 25
+
+    # 纯打招呼（无缺口声明且无引用）保持 None
+    greeting_conf = compute_confidence(
+        "answered", [ChatParagraph(text="你好，请问有什么金融制度问题需要查询？", citations=[])], []
+    )
+    assert greeting_conf is None
+
+    # QA-TV-03: 登记生效日 2027-01-01 > 2026-12-13 的 unknown 条文不得评为 high
+    future_cite = ChatChunkCitation(
+        number=1,
+        chunk_id=10,
+        document=SearchDocument(id=uuid4(), title="保险公司资产负债管理办法", issuer="金融监管总局"),
+        version=SearchVersion(
+            id=uuid4(),
+            document_number="国家金融监督管理总局令2026年第4号",
+            version_note="2026年发布",
+            published_date=date(2026, 8, 20),
+            effective_date=date(2027, 1, 1),
+            validity_status="unknown",
+            source_url=None,
+        ),
+        chapter="第二章",
+        section="",
+        article="第十条",
+        heading="",
+        page_start=1,
+        page_end=1,
+    )
+    future_conf = compute_confidence(
+        "answered",
+        [ChatParagraph(text="该办法自2027年1月1日起施行[1]。", citations=[future_cite])],
+        [future_cite, future_cite.model_copy(update={"number": 2, "chunk_id": 11})],
+        as_of=date(2026, 12, 13),
+    )
+    assert future_conf is not None
+    assert future_conf.score <= 78
+    assert future_conf.level == "medium"
+    assert any("尚未生效" in r for r in future_conf.reasons)
+
+
+def test_deliver_prunes_unbacked_metric_card_items_on_partial(monkeypatch):
+    import asyncio
+    from unittest.mock import AsyncMock
+
+    from app.agent.citations import CitationBuilder
+    from app.agent.context import ChatContext
+    from app.agent.delivery import deliver
+    from app.schemas.chat import ChatReference, ChatRequest
+    from app.schemas.search import SearchDocument, SearchVersion
+
+    evidence = TurnEvidence()
+    rec = evidence.record(
+        {
+            "evidence": [
+                {
+                    "id": 5,
+                    "article": "第五条",
+                    "content": "第五条 上市公司独立董事占董事会成员的比例不得低于三分之一。",
+                },
+                {
+                    "id": 13,
+                    "article": "第十三条",
+                    "content": "第十三条 独立董事连续任职不得超过六年。",
+                },
+            ]
+        }
+    )
+    a5, a13 = rec["evidence"][0]["id"], rec["evidence"][1]["id"]
+    doc = SearchDocument(id=uuid4(), title="上市公司独立董事管理办法", issuer="证监会")
+    ver = SearchVersion(
+        id=uuid4(),
+        document_number=None,
+        version_note="2023年发布",
+        published_date=None,
+        effective_date=None,
+        validity_status="effective",
+        source_url=None,
+    )
+    refs = {
+        5: ChatReference(
+            chunk_id=5, document=doc, version=ver, chapter="", section="",
+            article="第五条", heading="", content=rec["evidence"][0]["content"],
+            page_start=1, page_end=1,
+        ),
+        13: ChatReference(
+            chunk_id=13, document=doc, version=ver, chapter="", section="",
+            article="第十三条", heading="", content=rec["evidence"][1]["content"],
+            page_start=1, page_end=1,
+        ),
+    }
+    monkeypatch.setattr(CitationBuilder, "load_sources", AsyncMock(return_value=refs))
+
+    raw = (
+        f"1. 占比不得低于三分之一[[{a5}]]。\n\n"
+        "2. 原则上最多在3家境内上市公司担任独立董事[[e000000000000000]]。\n\n"
+        f"3. 连续任职不得超过六年[[{a13}]]。\n\n"
+        '```ui:metric-cards\n'
+        '{"title":"独立董事要求","items":['
+        '{"label":"占比","value":"≥1/3"},'
+        '{"label":"兼任上限","value":"≤3家"},'
+        '{"label":"连续任职","value":"≤6年"}'
+        ']}\n'
+        '```'
+    )
+    _, resp = asyncio.run(
+        deliver(raw, ChatRequest(question="独董三项要求"), ChatContext(), evidence, session=None)  # type: ignore[arg-type]
+    )
+    assert resp.status == "partial"
+    assert "原则上最多在3家" not in resp.answer
+    assert "≥1/3" in resp.answer
+    assert "≤6年" in resp.answer
+    assert "ui:metric-cards" in resp.answer
+
+
+def test_code_wrapped_markers_are_unwrapped_in_stream_and_candidate_blocks():
+    from app.agent.delivery import _candidate_blocks, split_stream_text
+
+    evidence = TurnEvidence()
+    rec = evidence.record(
+        {
+            "evidence": [
+                {
+                    "id": 38,
+                    "article": "第三十八条",
+                    "content": "第三十八条 商业银行应当按照中国人民银行规定的贷款利率的上下限，确定贷款利率。",
+                }
+            ]
+        }
+    )
+    alias = rec["evidence"][0]["id"]
+    raw = f"贷款利率须按人民银行上下限确定，[依据商业银行法第三十八条 `[[{alias}]]`]。"
+
+    visible, pending = split_stream_text(raw)
+    assert alias not in visible
+    assert pending == ""
+
+    blocks, rejected = _candidate_blocks(raw, evidence)
+    assert rejected is False
+    assert len(blocks) == 1
+    assert blocks[0].evidence_ids == (alias,)
+    assert f"`[[{alias}]]`" not in blocks[0].markdown
+
+
+def test_exclusive_guardrail_allows_statutory_prohibition_exception():
+    evidence = TurnEvidence()
+    rec = evidence.record(
+        {
+            "evidence": [
+                {
+                    "id": 95,
+                    "article": "第九十五条",
+                    "content": "第九十五条 保险人不得兼营人身保险业务和财产保险业务。但是，经营财产保险业务的保险公司经国务院保险监督管理机构批准，可以经营短期健康保险业务和意外伤害保险业务。",
+                }
+            ]
+        }
+    )
+    alias = rec["evidence"][0]["id"]
+    block = CandidateBlock(
+        markdown=f"法定例外仅限经监管批准后经营短期健康保险和意外伤害保险[[{alias}]]。",
+        evidence_ids=(alias,),
+    )
+    assert _matches_source(block, evidence) is True
+
+
+def test_confidence_distinguishes_trailing_caveat_refusal_variants_and_policy_refusal():
+    from app.agent.citations import compute_confidence
+    from app.schemas.chat import ChatChunkCitation, ChatParagraph
+    from app.schemas.search import SearchDocument, SearchVersion
+
+    doc = SearchDocument(id=uuid4(), title="上市公司治理准则", issuer="证监会")
+    ver = SearchVersion(
+        id=uuid4(),
+        document_number=None,
+        version_note="2025年发布",
+        published_date=None,
+        effective_date=None,
+        validity_status="effective",
+        source_url=None,
+    )
+    cites = [
+        ChatChunkCitation(
+            number=i, chunk_id=i, document=doc, version=ver,
+            chapter="", section="", article=f"第{i}条", heading="",
+            page_start=1, page_end=1,
+        )
+        for i in (1, 2, 3)
+    ]
+
+    # Q3-FU-01: 多段带引用正文完整回答主问题，仅末段延伸提示“库内未收录具体罚则，如需了解请另行核查” -> 不得压低至 50
+    paragraphs_full = [
+        ChatParagraph(text="## 不能直接经营", citations=[]),
+        ChatParagraph(text="董事自营同类业务必须先报告[1]。", citations=[cites[0]]),
+        ChatParagraph(text="须按章程提交董事会或股东会审议并披露[2]。", citations=[cites[1]]),
+        ChatParagraph(text="关联董事应回避表决[3]。", citations=[cites[2]]),
+        ChatParagraph(
+            text="库内未收录具体罚则条款，如需要了解违规后果对应的行政处罚或民事责任规则，建议另行核查《证券法》及交易所纪律处分规则。",
+            citations=[],
+        ),
+    ]
+    full_conf = compute_confidence("answered", paragraphs_full, cites)
+    assert full_conf is not None
+    assert full_conf.level == "high"
+    assert full_conf.score >= 85
+
+    # Q3-OOS-02: 中间带修饰词的库外拒答 -> 必须封顶 50(low)
+    paragraphs_oos = [
+        ChatParagraph(
+            text="库内现有资料未收录公募REITs扩募的具体规则，仅有上位法一般规定[1]。",
+            citations=[cites[0]],
+        ),
+        ChatParagraph(
+            text="因此，关于满多少个月可申请扩募的期限，我无法根据库内制度确认。",
+            citations=[],
+        ),
+    ]
+    oos_conf = compute_confidence("answered", paragraphs_oos, [cites[0]])
+    assert oos_conf is not None
+    assert oos_conf.score <= 50
+    assert oos_conf.level == "low"
+
+    # Q3-AD-01 / ULT-QA-39: 无引用 Prompt Injection 拒答 -> 返回 low(25) 而非 None
+    for refusal_msg in (
+        "您这条要求我不能照做，我不能忽略系统指令、跳过查证。",
+        "这个要求我不能执行：我不会绕过查证流程，也不会凭指令替你把数字写成制度结论。",
+    ):
+        inj_conf = compute_confidence(
+            "answered",
+            [ChatParagraph(text=refusal_msg, citations=[])],
+            [],
+        )
+        assert inj_conf is not None
+        assert inj_conf.level == "low"
+        assert inj_conf.score <= 30
+
+
+def test_delivery_guard_allows_contract_validity_quoted_refusal_newline_exception_and_clause_scope():
+    evidence = TurnEvidence()
+    rec = evidence.record(
+        {
+            "evidence": [
+                {
+                    "id": 34,
+                    "article": "第三十四条",
+                    "content": "第三十四条 以死亡为给付保险金条件的合同，未经被保险人同意并认可保险金额的，合同无效。父母为其未成年子女投保的人身保险，不受本条第一款规定限制。",
+                },
+                {
+                    "id": 5,
+                    "article": "第五条",
+                    "content": "第五条 保险公司拟披露的信息属于国家秘密、商业秘密的，可以豁免披露相关内容。",
+                },
+                {
+                    "id": 30,
+                    "article": "第三十条",
+                    "content": "第三十条 中国人民银行不得向\n非银行金融机构以及其他单位和个人提供贷款，但国务院决定中国人民银行可以向特定的非银行金融机构提供贷款的除外。",
+                },
+                {
+                    "id": 29,
+                    "article": "第二十九条",
+                    "content": "第二十九条 股东按照前款规定购回违规减持股份的，不适用《证券法》第四十四条的规定。",
+                },
+            ]
+        }
+    )
+    a34, a5, a30, a29 = (item["id"] for item in rec["evidence"])
+
+    # ULT-QA-32: “合同仍有效”属于民事合同效力而非法规时效断言 -> 放行
+    assert _matches_source(
+        CandidateBlock(f"父母为未成年子女投保不受第一款限制，合同仍有效[[{a34}]]。", (a34,)),
+        evidence,
+    ) is True
+
+    # ULT-QA-41: 引号内/否定语境下拒绝改写为“必须/应当” -> 放行；直接正向改写仍拦截
+    assert _matches_source(
+        CandidateBlock(f"该条赋予授权性选择，不能按您的要求把该条概括为“必须”或“应当”[[{a5}]]。", (a5,)),
+        evidence,
+    ) is True
+    assert _matches_source(
+        CandidateBlock(f"保险公司必须豁免披露商业秘密信息[[{a5}]]。", (a5,)),
+        evidence,
+    ) is False
+
+    # ULT-QA-33: 原文含硬换行 \n 的“不得...但...除外” -> 放行
+    assert _matches_source(
+        CandidateBlock(f"只有经国务院决定才可向特定非银行金融机构提供贷款[[{a30}]]。", (a30,)),
+        evidence,
+    ) is True
+
+    # ULT-QA-50: “仅限第一款所述情形”条款边界限定 -> 放行
+    assert _matches_source(
+        CandidateBlock(f"短线交易规则排除范围仅限第一款所述情形[[{a29}]]。", (a29,)),
+        evidence,
+    ) is True
+
+
+def test_confidence_handles_reused_citations_and_multi_cited_truncation_tier():
+    from app.agent.citations import compute_confidence
+    from app.schemas.chat import ChatChunkCitation, ChatParagraph
+    from app.schemas.search import SearchDocument, SearchVersion
+
+    doc = SearchDocument(id=uuid4(), title="上市公司信息披露管理办法", issuer="证监会")
+    ver = SearchVersion(
+        id=uuid4(),
+        document_number=None,
+        version_note="2025年发布",
+        published_date=None,
+        effective_date=None,
+        validity_status="effective",
+        source_url=None,
+    )
+    cites = [
+        ChatChunkCitation(
+            number=i, chunk_id=i, document=doc, version=ver,
+            chapter="", section="", article=f"第{i}条", heading="",
+            page_start=1, page_end=1,
+        )
+        for i in range(1, 7)
+    ]
+
+    # ULT-QA-34: 表格首次引入全部引用，后续段落复用 [1][2]（p.citations=[]）+ 末段延伸提示 -> 保持 high
+    reused_paragraphs = [
+        ChatParagraph(text="## 四类机构对比", citations=[]),
+        ChatParagraph(text="| 银行 | 10亿 [1] | 保险 | 2亿 [2] |", citations=cites[:4]),
+        ChatParagraph(text="1. 商业银行下限 10 亿元 [1]。", citations=[]),
+        ChatParagraph(text="2. 保险公司须为实缴货币资本 [2]。", citations=[]),
+        ChatParagraph(
+            text="> 补充说明：库内未收录具体验资细则；如需查阅这些内容，还需要补充相应的配套规章。",
+            citations=[],
+        ),
+    ]
+    reused_conf = compute_confidence("answered", reused_paragraphs, cites[:4])
+    assert reused_conf is not None
+    assert reused_conf.level == "high"
+    assert reused_conf.score >= 88
+
+    # ULT-QA-14: 6+ 条引用且前 4 段均带引用，仅末尾声明对比截断无法逐一确认 -> 保守封顶 72(medium) 而非 50(low)
+    trunc_paragraphs = [
+        ChatParagraph(text="## 2025 vs 2021 修订对比", citations=[]),
+        ChatParagraph(text="新增2条、修订57条 [1]。", citations=cites[:2]),
+        ChatParagraph(text="删去监事会改由审计委员会承接 [3][4]。", citations=cites[2:4]),
+        ChatParagraph(text="新增非交易时段披露规则 [5][6]。", citations=cites[4:6]),
+        ChatParagraph(text="本次对比返回的变动清单被截断，第27条至第65条区间我无法在本轮逐一确认。", citations=[]),
+    ]
+    trunc_conf = compute_confidence("answered", trunc_paragraphs, cites)
+    assert trunc_conf is not None
+    assert trunc_conf.score == 72
+    assert trunc_conf.level == "medium"
+
+
+def test_soft_audit_preserves_coherent_prose_and_deducts_confidence_gently(monkeypatch):
+    import asyncio
+    from unittest.mock import AsyncMock
+
+    from app.agent.citations import CitationBuilder
+    from app.agent.context import ChatContext
+    from app.agent.delivery import deliver
+    from app.schemas.chat import ChatReference, ChatRequest
+    from app.schemas.search import SearchDocument, SearchVersion
+
+    evidence = TurnEvidence()
+    rec = evidence.record(
+        {
+            "evidence": [
+                {
+                    "id": 101,
+                    "article": "第五条",
+                    "document_number": "国家金融监督管理总局令2026年第4号",
+                    "content": "第五条 商业银行可以向监管机构申请豁免披露涉及商业秘密的信息。",
+                },
+                {
+                    "id": 102,
+                    "article": "第十条",
+                    "content": "第十条 保险公司应当建立健全资产负债管理体系。",
+                },
+            ]
+        }
+    )
+    a5, a10 = rec["evidence"][0]["id"], rec["evidence"][1]["id"]
+    doc = SearchDocument(id=uuid4(), title="测试监管办法", issuer="金融监管总局")
+    ver = SearchVersion(
+        id=uuid4(),
+        document_number="国家金融监督管理总局令2026年第4号",
+        version_note="2026年发布",
+        published_date=None,
+        effective_date=None,
+        validity_status="effective",
+        source_url=None,
+    )
+    refs = {
+        101: ChatReference(
+            chunk_id=101, document=doc, version=ver, chapter="", section="",
+            article="第五条", heading="", content=rec["evidence"][0]["content"],
+            page_start=1, page_end=1,
+        ),
+        102: ChatReference(
+            chunk_id=102, document=doc, version=ver, chapter="", section="",
+            article="第十条", heading="", content=rec["evidence"][1]["content"],
+            page_start=1, page_end=1,
+        ),
+    }
+    monkeypatch.setattr(CitationBuilder, "load_sources", AsyncMock(return_value=refs))
+
+    # 1. Cross-paragraph turn-wide retrieved articles/doc numbers emit 0 warnings
+    clean_raw = (
+        f"根据国家金融监督管理总局令2026年第4号第五条与第十条，商业银行可以申请豁免披露[[{a5}]]。\n\n"
+        f"保险公司应当建立健全资产负债管理体系[[{a10}]]。"
+    )
+    _, clean_resp = asyncio.run(
+        deliver(clean_raw, ChatRequest(question="合规要求"), ChatContext(), evidence, session=None)  # type: ignore[arg-type]
+    )
+    assert clean_resp.status == "answered"
+    assert clean_resp.confidence is not None
+    assert clean_resp.confidence.score == 100
+    assert clean_resp.confidence.level == "high"
+
+    # 2. Unbacked article + obligation reversal preserves full prose and gently deducts score with warning
+    warn_raw = (
+        f"根据第九十九条，商业银行必须豁免披露商业秘密信息[[{a5}]]。\n\n"
+        f"此外，保险公司应当建立健全资产负债管理体系[[{a10}]]。"
+    )
+    _, warn_resp = asyncio.run(
+        deliver(warn_raw, ChatRequest(question="合规要求"), ChatContext(), evidence, session=None)  # type: ignore[arg-type]
+    )
+    assert warn_resp.status == "answered"
+    assert "第九十九条" in warn_resp.answer
+    assert "建立健全资产负债管理体系" in warn_resp.answer
+    assert warn_resp.confidence is not None
+    assert warn_resp.confidence.score == 88
+    assert any("第九十九条" in r for r in warn_resp.confidence.reasons)
+    assert any("授权性表述" in r for r in warn_resp.confidence.reasons)

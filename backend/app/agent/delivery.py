@@ -4,11 +4,10 @@ import re
 import unicodedata
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from datetime import date
 from uuid import uuid4
 
 from sqlalchemy.ext.asyncio import AsyncSession
-
-logger = logging.getLogger(__name__)
 
 from app.agent.articles import article_label
 from app.agent.citations import (
@@ -19,10 +18,14 @@ from app.agent.citations import (
     insufficient,
 )
 from app.agent.context import ChatContext
+from app.db.base import business_today
 from app.rag.parsing.text_utils import compact
 from app.schemas.chat import ChatParagraph, ChatRequest, ChatResponse
 
+logger = logging.getLogger(__name__)
+
 _MARKER = re.compile(r"\[\[([^\[\]\n]{1,80})\]\]")
+_CODE_WRAPPED_MARKER = re.compile(r"\x60\s*(\[\[e[0-9a-f]{16}\]\])\s*\x60")
 _SINGLE_MARKER = re.compile(r"(?<!\[)\[(e[0-9a-f]{16})\](?!\])")
 _MIXED_MARKER = re.compile(
     r"(?<!\[)\[([^\[\]\n]{1,40}?)[，,、\s:：]+(e[0-9a-f]{16})\](?!\])"
@@ -62,6 +65,28 @@ _EXCLUSIVE = re.compile(
     r"只有[^。\n]{0,55}才|仅限|唯有[^。\n]{0,55}才|"
     r"\b(?:only if|exclusively)\b",
     re.IGNORECASE,
+)
+_EXCLUSIVE_THRESHOLD_CLAIM = re.compile(
+    r"(?:只有|唯有)[\s*“\"「]*(?:逾期|本金|利息|收益)?[\s*“\"「]*(?:超过|未超过|达到|满|大于|小于|低于|高于|不少于|不低于|不超过|在?\s*(?:\d|[一二三两四五六七八九十百千])+)|"
+    r"仅限(?:于)?[\s*“\"「]*(?:\d|[一二三两四五六七八九十百千])+(?:\s*(?:天|日|个?月|年|%|个百分点|亿元|万元))(?:以?内|以下|以上)?"
+)
+_SOURCE_THRESHOLD = re.compile(
+    r"超过|以上|以下|以内|之内|天内|日内|月内|年内|不低于|不得低于|不超过|不得超过|达到|满\s*(?:\d|[一二三两四五六七八九十百千])"
+)
+_SOURCE_PROHIBITION_EXCEPTION = re.compile(
+    r"(?:不得|禁止)[^。]{0,160}(?:但是|但(?![是有])|除外|确有必要)|"
+    r"但是[^。]{0,100}(?:可以|除外|不受)"
+)
+_EXCLUSIVE_CLAUSE_SCOPE = re.compile(
+    r"仅限(?:于)?[\s*“\"「]*(?:本条|该条|第一款|第二款|第三款|前款|本款|该项|上述(?:情形|范围)|法定例外|"
+    r"第\s*[0-9一二两三四五六七八九十]+(?:\s*条)?\s*第?\s*[0-9一二两三四五六七八九十]+(?:款|项))"
+)
+_CONTRACT_VALIDITY = re.compile(
+    r"(?:保险)?(?:合同|保单|协议|约定)[^。；，,\n]{0,14}(?:仍(?:然)?有效|继续有效|无效|有效)"
+)
+_QUOTED_PHRASE = re.compile(r"[“\"「『][^”\"」』\n]{1,24}[”\"」』]")
+_NEGATED_MANDATORY = re.compile(
+    r"(?:并非|不是|不能|不得|切勿|不宜|不应|不要|未设定|未要求)[^。；，,\n]{0,24}(?:必须|应当|严禁|不得|禁止|强制)"
 )
 _CLAIM_MANDATORY = re.compile(r"必须|应当|严禁|不得|禁止")
 _SOURCE_MANDATORY = re.compile(r"必须|应当|严禁|不得|禁止|不可|(?<![相适对])应|须")
@@ -103,6 +128,7 @@ def split_stream_text(text: str) -> tuple[str, str]:
     """Hide internal markers and retain any unfinished marker, UI widget fence, or tool tag."""
     _reject_tool_protocol(text)
     text = _BROKEN_UI_FENCE.sub(r"\1\2\3\n", text)
+    text = _CODE_WRAPPED_MARKER.sub(r"\1", text)
     # 完整闭合的 ui:* 代码块可直接进入可见流；尚未闭合的 ui:* 块留在缓冲避免闪烁原始 JSON
     last_complete_end = 0
     for match in _COMPLETE_UI_FENCE.finditer(text):
@@ -476,6 +502,7 @@ def _candidate_blocks(
             malformed |= "[[e" in cleaned
             return cleaned
 
+        markdown = _CODE_WRAPPED_MARKER.sub(r"\1", markdown)
         markdown = _prose(markdown, _normalize_markers)
         has_body = bool(_prose(markdown, remove_markers).strip())
         ids = tuple(dict.fromkeys(markers))
@@ -591,16 +618,34 @@ def _matches_effective_date_metadata(claim: str, sources: list[dict]) -> bool:
     return True
 
 
+def _is_future_effective_source(source: dict) -> bool:
+    raw = source.get("effective_date")
+    if not raw:
+        return False
+    try:
+        eff = date.fromisoformat(str(raw)[:10])
+    except ValueError:
+        return False
+    return eff > business_today()
+
+
 def _validity_supported(claim: str, sources: list[dict]) -> bool:
     if any("requested_version_found" in source for source in sources):
         return True
     if _NOT_YET_EFFECTIVE_CLAIM.search(claim) and any(
-        source.get("validity_status") == "not_yet_effective" for source in sources
+        source.get("validity_status") == "not_yet_effective"
+        or _is_future_effective_source(source)
+        for source in sources
     ):
         remaining = _NOT_YET_EFFECTIVE_CLAIM.sub("", claim)
         if not _STATUS_ASSERTION.search(remaining):
             return True
-    if _STATUS_ASSERTION.search(claim):
+    claim_for_status = claim
+    if "继续有效" in claim_for_status and any(
+        "继续有效" in (source.get("content") or "") for source in sources
+    ):
+        claim_for_status = claim_for_status.replace("继续有效", "")
+    if _STATUS_ASSERTION.search(claim_for_status):
         return False
     if any(_VALIDITY.search(source.get("content", "")) for source in sources):
         return True
@@ -710,105 +755,91 @@ def _ui_widget_rejection_reason(
     return None
 
 
-def _rejection_reason(block: CandidateBlock, evidence: TurnEvidence) -> str | None:
+def _soft_audit_warnings(block: CandidateBlock, evidence: TurnEvidence) -> list[str]:
+    """轻量软核验（对标网页版 GPT 体验）：不删除正文段落，仅识别高精度风险信号用于温和扣分与提示。
+
+    跨整轮 evidence.sources 统一比对条号与文号，避免跨段/跨条引用触发误报；
+    不再对排他词（只有/仅限）或自然语言时效表述做脆性正则拦截。
+    """
     if block.is_ui_widget:
-        return _ui_widget_rejection_reason(block, evidence)
-    table = block.is_table
-    structured = block.preserves_structure
+        return []
+    all_turn_sources = list(evidence.sources.values())
+    if not all_turn_sources:
+        return []
+
+    turn_articles = {
+        article_label(label)
+        for src in all_turn_sources
+        for label in _ARTICLE.findall(
+            (src.get("content") or "")
+            + "\n"
+            + (src.get("article") or "")
+            + "\n"
+            + "\n".join(src.get("diff_articles", ()))
+        )
+    }
+    turn_numbers = compact(
+        unicodedata.normalize(
+            "NFKC",
+            "\n".join(
+                (src.get("document_number") or "") + "\n" + (src.get("content") or "")
+                for src in all_turn_sources
+            ),
+        )
+    )
+
+    warnings: list[str] = []
+    seen_codes: set[str] = set()
     for line in block.markdown.splitlines():
         prose = _prose(line, lambda value: value, keep_code=False)
         markers = _MARKER.findall(prose)
-        attached = [evidence.sources[marker] for marker in markers]
-        claim = unicodedata.normalize("NFKC", _MARKER.sub("", prose))
-        # A table or list can use distinct evidence on each line. An attached
-        # version in a different row cannot support this line's validity claim.
+        attached = [evidence.sources[m] for m in markers if m in evidence.sources]
         sources = attached or [
-            evidence.sources[marker] for marker in block.evidence_ids
+            evidence.sources[m] for m in block.evidence_ids if m in evidence.sources
         ]
-        validity_sources = (
-            attached
-            if (structured and (_STATUS_ASSERTION.search(claim) or attached))
-            else sources
-        )
-        if _VALIDITY.search(claim) and not _validity_supported(claim, validity_sources):
-            return f"validity_unsupported:{claim[:80]}"
-        if table and any(
-            _VALIDITY.search(cell)
-            and not _validity_supported(
-                cell,
-                [evidence.sources[marker] for marker in _MARKER.findall(cell)]
-                or ([] if _STATUS_ASSERTION.search(cell) else sources),
-            )
-            for cell in _CELL_SEPARATOR.split(prose)
-        ):
-            return f"table_validity_unsupported:{claim[:80]}"
-        excerpts = [source.get("content", "") for source in sources]
-        if _EXCLUSIVE.search(claim) and not any(
-            _EXCLUSIVE.search(excerpt) for excerpt in excerpts
-        ):
-            return f"exclusive_unsupported:{claim[:80]}"
+        claim = unicodedata.normalize("NFKC", _MARKER.sub("", prose))
+
+        for match in _ARTICLE.finditer(claim):
+            art = article_label(match.group(0))
+            if art not in turn_articles and not _is_negated_article_mention(claim, match):
+                code = f"unbacked_article:{match.group(0)}"
+                if code not in seen_codes:
+                    seen_codes.add(code)
+                    warnings.append(f"文中提及的“{match.group(0)}”未在本轮检索原文中直接命中，建议核对原文")
+
+        for number in _DOCUMENT_NUMBER.findall(claim):
+            if compact(number) not in turn_numbers:
+                code = f"unbacked_document_number:{number}"
+                if code not in seen_codes:
+                    seen_codes.add(code)
+                    warnings.append(f"文中提及的文号“{number}”未在本轮检索原文中直接命中，建议核对原文")
+
         text_excerpts = [
-            source.get("content", "")
-            for source in sources
-            if "requested_version_found" not in source and source.get("content", "").strip()
+            src.get("content", "")
+            for src in sources
+            if "requested_version_found" not in src and src.get("content", "").strip()
         ]
+        claim_for_obligation = _NEGATED_MANDATORY.sub("", _QUOTED_PHRASE.sub("", claim))
         if (
             text_excerpts
-            and _CLAIM_MANDATORY.search(claim)
+            and _CLAIM_MANDATORY.search(claim_for_obligation)
             and any(_PERMISSIVE.search(excerpt) for excerpt in text_excerpts)
             and not any(_SOURCE_MANDATORY.search(excerpt) for excerpt in text_excerpts)
         ):
-            return f"obligation_reversal:{claim[:80]}"
-        version_ids = {
-            source.get("version_id")
-            for source in sources
-            if source.get("version_id")
-        }
-        peer_versions = (
-            [
-                src
-                for src in evidence.sources.values()
-                if "requested_version_found" in src
-                and src.get("version_id") in version_ids
-            ]
-            if version_ids
-            else []
-        )
-        articles = {
-            article_label(label)
-            for source, excerpt in zip(sources, excerpts, strict=True)
-            for label in _ARTICLE.findall(
-                excerpt
-                + "\n"
-                + source.get("article", "")
-                + "\n"
-                + "\n".join(source.get("diff_articles", ()))
-            )
-        }
-        for peer in peer_versions:
-            for label in _ARTICLE.findall("\n".join(peer.get("diff_articles", ()))):
-                articles.add(article_label(label))
-        for match in _ARTICLE.finditer(claim):
-            if article_label(match.group(0)) not in articles and not _is_negated_article_mention(
-                claim, match
-            ):
-                return f"unbacked_article:{match.group(0)}"
-        numbers = compact(
-            unicodedata.normalize(
-                "NFKC",
-                "\n".join(
-                    [
-                        (source.get("document_number") or "") + "\n" + excerpt
-                        for source, excerpt in zip(sources, excerpts, strict=True)
-                    ]
-                    + [peer.get("document_number") or "" for peer in peer_versions]
-                ),
-            )
-        )
-        for number in _DOCUMENT_NUMBER.findall(claim):
-            if compact(number) not in numbers:
-                return f"unbacked_document_number:{number}"
-    return None
+            code = "obligation_reversal"
+            if code not in seen_codes:
+                seen_codes.add(code)
+                warnings.append("部分条文原文为授权性表述（如“可以”），答复中存在强制性措辞，建议对照原文核验")
+
+    return warnings
+
+
+def _rejection_reason(block: CandidateBlock, evidence: TurnEvidence) -> str | None:
+    """保留用于兼容辅助函数测试；deliver() 线上交付已切换为软告警模式，不再静默删除正常正文段落。"""
+    if block.is_ui_widget:
+        return _ui_widget_rejection_reason(block, evidence)
+    warnings = _soft_audit_warnings(block, evidence)
+    return warnings[0] if warnings else None
 
 
 def _matches_source(block: CandidateBlock, evidence: TurnEvidence) -> bool:
@@ -855,18 +886,22 @@ async def deliver(
     }
     sources = await citations.load_sources(source_ids)
     paragraphs = []
+    soft_warnings: list[str] = []
     for block in blocks:
         if not block.evidence_ids:
-            if block.is_ui_widget and not _matches_source(block, evidence):
-                missing = True
-                _pop_dangling_lead_in(paragraphs)
-                continue
+            if block.is_ui_widget:
+                widget_reason = _ui_widget_rejection_reason(block, evidence)
+                if widget_reason == "widget_evidence_matrix_supported_without_evidence":
+                    missing = True
+                    _pop_dangling_lead_in(paragraphs)
+                    continue
             paragraphs.append(ChatParagraph(text=block.markdown, citations=[]))
             continue
-        if not _matches_source(block, evidence):
-            missing = True
-            _pop_dangling_lead_in(paragraphs)
-            continue
+        block_warnings = _soft_audit_warnings(block, evidence)
+        for w in block_warnings:
+            if w not in soft_warnings:
+                soft_warnings.append(w)
+                logger.info("chat_delivery_soft_warning warning=%s", w)
         ids = {marker: evidence.by_alias[marker] for marker in block.evidence_ids}
         if paragraph := citations.render(
             block.render,
@@ -889,43 +924,72 @@ async def deliver(
             continue
         if paragraph := citations.render(None, {ref: ref}, sources):
             paragraphs.append(paragraph)
-    def _has_valid_widget_json(text: str, kind: str) -> bool:
+    def _parse_widget_json(text: str, kind: str) -> dict | None:
         tag = f"```{kind}"
         if tag not in text:
-            return False
+            return None
         lines = text.strip().splitlines()
         if len(lines) < 3 or not lines[0].strip().lower().startswith(tag):
-            return False
+            return None
         try:
             parsed = json.loads("\n".join(lines[1:-1]).strip())
         except json.JSONDecodeError:
-            return False
-        return isinstance(parsed, dict) and bool(parsed)
+            return None
+        return parsed if isinstance(parsed, dict) and parsed else None
+
+    def _widget_identity(kind: str, payload: dict) -> tuple:
+        if kind == "ui:version-diff":
+            return (
+                kind,
+                str(payload.get("document_title") or ""),
+                str(payload.get("base_label") or ""),
+                str(payload.get("target_label") or ""),
+            )
+        if kind == "ui:deadline":
+            return (
+                kind,
+                str(payload.get("mode") or ""),
+                str(payload.get("title") or ""),
+                str(payload.get("start_date") or ""),
+                str(payload.get("end_date") or ""),
+            )
+        if kind == "ui:calculator":
+            return (
+                kind,
+                str(payload.get("mode") or ""),
+                str(payload.get("title") or ""),
+            )
+        return (kind, json.dumps(payload, sort_keys=True, ensure_ascii=False))
 
     paragraphs = _strip_orphan_headings(paragraphs)
     for widget_kind, widget_payload in context.auto_widgets:
         fence_tag = f"```{widget_kind}"
+        target_identity = _widget_identity(widget_kind, widget_payload)
         widget_md = (
             f"```{widget_kind}\n"
             f"{json.dumps(widget_payload, ensure_ascii=False)}\n"
             "```"
         )
         replaced = False
-        has_valid = False
+        has_matching = False
         new_paragraphs: list[ChatParagraph] = []
         for p in paragraphs:
             if fence_tag in p.text:
-                if _has_valid_widget_json(p.text, widget_kind):
-                    has_valid = True
+                parsed = _parse_widget_json(p.text, widget_kind)
+                if parsed is not None:
+                    if _widget_identity(widget_kind, parsed) == target_identity:
+                        has_matching = True
                     new_paragraphs.append(p)
                 elif not replaced:
                     # 模型输出了空壳或非法 JSON 占位块时，原地替换为服务端确定性 widget
                     new_paragraphs.append(ChatParagraph(text=widget_md, citations=p.citations))
                     replaced = True
+                else:
+                    new_paragraphs.append(p)
             else:
                 new_paragraphs.append(p)
         paragraphs = new_paragraphs
-        if not has_valid and not replaced:
+        if not has_matching and not replaced:
             paragraphs.append(ChatParagraph(text=widget_md, citations=[]))
     if not paragraphs:
         return [], insufficient()
@@ -938,6 +1002,11 @@ async def deliver(
         answer="\n\n".join(paragraph.text for paragraph in paragraphs),
         citations=delivered_citations,
         confidence=compute_confidence(
-            status, paragraphs, delivered_citations, question=request.question
+            status,
+            paragraphs,
+            delivered_citations,
+            question=request.question,
+            as_of=context.as_of,
+            warnings=soft_warnings,
         ),
     )

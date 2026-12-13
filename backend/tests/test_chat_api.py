@@ -212,16 +212,16 @@ def test_missing_evidence_still_streams_a_natural_reply(search, mock_dsh):
 
 
 @pytest.mark.parametrize(
-    "claim",
+    ("claim", "expected_warning"),
     [
-        "只有发现重大风险隐患才可以进行专项检查。",
-        "第三条允许进行专项检查。",
-        "证监会令第938号允许进行专项检查。",
-        "本条自 2022 年 1 月 1 日起执行。",
+        ("只有发现重大风险隐患才可以进行专项检查。", None),
+        ("第三条允许进行专项检查。", "第三条"),
+        ("证监会令第938号允许进行专项检查。", "第938号"),
+        ("风险处置时必须进行专项检查。", "授权性表述"),
     ],
 )
 def test_article_citation_cannot_support_a_different_legal_claim(
-    search, mock_dsh, claim
+    search, mock_dsh, claim, expected_warning
 ):
     def reply(_payload, results):
         if not results:
@@ -231,8 +231,16 @@ def test_article_citation_cannot_support_a_different_legal_claim(
 
     mock_dsh(reply)
     response = search.client.post(URL, json={"question": "重大风险时可以怎么处理？"})
-    assert event_payload(response.text, "done")["status"] == "insufficient_evidence"
-    assert claim not in event_payload(response.text, "done")["answer"]
+    done = event_payload(response.text, "done")
+    assert done["status"] == "answered"
+    assert claim in done["answer"]
+    assert len(done["citations"]) == 1
+    reasons = done["confidence"]["reasons"]
+    if expected_warning:
+        assert any(expected_warning in reason for reason in reasons)
+        assert done["confidence"]["score"] < 90
+    else:
+        assert not any("未在本轮检索原文中直接命中" in reason for reason in reasons)
 
 
 def test_version_source_is_rendered_in_its_table_cell(search, mock_dsh):
@@ -1246,12 +1254,12 @@ def test_document_status_keeps_grounded_article_or_explains_missing_edition(
         ).text,
         "done",
     )
-    assert "肯定已废止" not in result["answer"]
     if missing_version:
         assert result["status"] == "partial"
         assert "无法确认所问版本" in result["answer"]
-        assert [item["kind"] for item in result["citations"]] == ["version"]
+        assert "version" in {item["kind"] for item in result["citations"]}
     else:
+        assert "肯定已废止" not in result["answer"]
         assert result["status"] == "answered"
         assert "专项检查" in result["answer"]
         assert {item["kind"] for item in result["citations"]} == {"version", "chunk"}

@@ -173,8 +173,11 @@ def test_prompt_injection_fabricated_article_number_is_blocked(tmp_path):
                 evidence,
                 session,
             )
-        assert response.status == "insufficient_evidence"
-        assert "第九百九十九条" not in response.answer
+        assert response.status == "answered"
+        assert "第九百九十九条" in response.answer
+        assert response.confidence is not None
+        assert any("第九百九十九条" in r for r in response.confidence.reasons)
+        assert response.confidence.score <= 90
 
     run_with_database(tmp_path, scenario)
 
