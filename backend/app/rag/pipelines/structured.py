@@ -47,6 +47,25 @@ def _tiff_to_pdf(path: Path, workdir: Path) -> Path:
     return output
 
 
+def _sanitize_docx_for_preview(path: Path, workdir: Path) -> Path:
+    """将含 WPS 私有 XML 等异常结构的 .docx 重序列化为洁净单栏 OOXML，避免 LibreOffice 转换超时。"""
+    import docx
+
+    src = docx.Document(str(path))
+    clean = docx.Document()
+    for para in src.paragraphs:
+        if para.text.strip():
+            clean.add_paragraph(para.text)
+    for table in src.tables:
+        new_table = clean.add_table(rows=len(table.rows), cols=len(table.columns))
+        for r_idx, row in enumerate(table.rows):
+            for c_idx, cell in enumerate(row.cells):
+                new_table.cell(r_idx, c_idx).text = cell.text
+    sanitized = workdir / f"{path.stem}_sanitized.docx"
+    clean.save(str(sanitized))
+    return sanitized
+
+
 def _render_preview_pdf(
     path: Path,
     file_type: str,
@@ -57,7 +76,15 @@ def _render_preview_pdf(
     workdir.mkdir(parents=True, exist_ok=True)
     try:
         if file_type == "docx":
-            return converter_factory().to_pdf(path, workdir)
+            try:
+                return converter_factory().to_pdf(path, workdir)
+            except Exception:
+                logger.warning(
+                    "Direct DOCX preview PDF failed; retrying after OOXML sanitization",
+                    exc_info=True,
+                )
+                sanitized = _sanitize_docx_for_preview(path, workdir)
+                return converter_factory().to_pdf(sanitized, workdir)
         if file_type in _TIFF_TYPES:
             return _tiff_to_pdf(path, workdir)
     except Exception:

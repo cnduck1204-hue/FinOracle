@@ -206,7 +206,7 @@ function govCnPresetForm(): SourceFormState {
     max_tasks: 22,
     interval_seconds: 2,
     timeout_seconds: 25,
-    respect_robots: true,
+    respect_robots: false,
     schedule_preset: '1440',
     custom_minutes: '1440',
     default_issuer: '国务院及各部委',
@@ -319,7 +319,7 @@ function nfraNormativePresetForm(): SourceFormState {
   return {
     ...nfraPresetForm(),
     name: '国家金融监督管理总局规范性文件（NFRA）',
-    seeds: 'https://www.nfra.gov.cn/cn/view/pages/ItemList.html?itemPId=923&itemId=928',
+    seeds: 'https://www.nfra.gov.cn/cn/view/pages/zhengwuxinxi/guizhang.html?itemId=928',
     link_pattern: String.raw`^https://www\.nfra\.gov\.cn/cbircweb/download/downloadPdf\?docId=`,
     title_exclude_pattern: String.raw`(?:答记者问|征求意见|批复|复函|人事|任免)`,
     max_tasks: 20,
@@ -359,6 +359,20 @@ function flkPresetForm(): SourceFormState {
     default_issuer: '全国人民代表大会及其常务委员会',
     default_category: '国家法律',
     default_tags: '国家法律法规数据库,国家法律,现行有效',
+  }
+}
+
+function flkAdminRegPresetForm(): SourceFormState {
+  return {
+    ...flkPresetForm(),
+    name: '国务院金融行政法规（国家法律法规数据库 FLK）',
+    seeds: 'https://flk.npc.gov.cn/?flfgCodeId=210&sxx=3',
+    title_include_pattern: String.raw`(?:存款保险|非法集资|私募投资基金|非银行支付机构|外汇管理|融资担保|征信业|证券公司|期货交易|金融|银行|保险|信托|票据|现金管理|人民币管理|储蓄管理|国库券|企业债券|上市公司监督)`,
+    title_exclude_pattern: String.raw`(?:修正案|修改.*的决定|废止|批复)`,
+    max_tasks: 30,
+    default_issuer: '国务院',
+    default_category: '行政法规',
+    default_tags: '国家法律法规数据库,行政法规,现行有效',
   }
 }
 
@@ -1020,6 +1034,13 @@ export function AdminCrawlerPage() {
                   onClick={() => setForm(flkPresetForm())}
                 >
                   国家金融法律 (FLK)
+                </button>
+                <button
+                  type="button"
+                  className="lib-chip"
+                  onClick={() => setForm(flkAdminRegPresetForm())}
+                >
+                  金融行政法规 (FLK)
                 </button>
               </div>
             )}

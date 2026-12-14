@@ -666,6 +666,63 @@ def crawl_source(
     while queue:
         url, source_page_url, title, depth = queue.popleft()
         try:
+            # 纯 API 驱动的发现型种子页直接调用结构化接口，避免无意义的 SPA 壳页面 404 或超时
+            if depth == 0 and depth < config.max_depth:
+                if config.adapter == "nfra":
+                    _discover_nfra_rules(
+                        base_url=url,
+                        depth=depth,
+                        config=config,
+                        pattern=pattern,
+                        title_include_re=title_include_re,
+                        title_exclude_re=title_exclude_re,
+                        fetcher=active_fetcher,
+                        resolver=resolver,
+                        seen=seen,
+                        skipped_seen=skipped_seen,
+                        should_skip=should_skip,
+                        queue=queue,
+                        outcome=outcome,
+                    )
+                    continue
+                if config.adapter == "flk":
+                    _discover_flk_laws(
+                        base_url=url,
+                        depth=depth,
+                        config=config,
+                        pattern=pattern,
+                        title_include_re=title_include_re,
+                        title_exclude_re=title_exclude_re,
+                        fetcher=active_fetcher,
+                        resolver=resolver,
+                        seen=seen,
+                        skipped_seen=skipped_seen,
+                        should_skip=should_skip,
+                        queue=queue,
+                        outcome=outcome,
+                    )
+                    continue
+                if (
+                    config.adapter == "gov_cn"
+                    and "policydocumentlibrary" in urlsplit(url).path.lower()
+                ):
+                    _discover_gov_cn_policies(
+                        base_url=url,
+                        depth=depth,
+                        config=config,
+                        pattern=pattern,
+                        title_include_re=title_include_re,
+                        title_exclude_re=title_exclude_re,
+                        fetcher=active_fetcher,
+                        resolver=resolver,
+                        seen=seen,
+                        skipped_seen=skipped_seen,
+                        should_skip=should_skip,
+                        queue=queue,
+                        outcome=outcome,
+                    )
+                    continue
+
             result = active_fetcher.get(url)
             body = result.body
             content_type = next(
@@ -677,10 +734,18 @@ def crawl_source(
                     raise ValueError("PDF 缺少结束标记")
                 digest = hashlib.sha256(body).hexdigest()
                 final_url = normalize_url(result.final_url or url)
+                resolved_source_url = (
+                    final_url
+                    if (
+                        config.adapter == "szse"
+                        and (source_page_url or "").endswith("/index.html")
+                    )
+                    else source_page_url
+                )
                 outcome.documents.append(
                     CrawledDocument(
                         download_url=final_url,
-                        source_page_url=source_page_url,
+                        source_page_url=resolved_source_url,
                         title=_clean_title(title),
                         content_bytes=body,
                         sha256=digest,
@@ -691,34 +756,69 @@ def crawl_source(
                 and depth > 0
                 and "/law-search/download/pc" in urlsplit(url).path.lower()
             ):
-                meta_text = body.decode(result.encoding, errors="replace")
-                signed_url = extract_flk_download_url(meta_text)
+                # 优先尝试 FLK 单栏 DOCX，规避 2018 年前《国务院公报》双栏扫描 PDF 串行乱码；
+                # 若无 DOCX 或返回非 OOXML（如旧版 .doc），自动无缝回退至 PDF。
+                file_body: bytes | None = None
                 resolved_type = "pdf"
-                if not signed_url and "format=pdf" in url:
-                    docx_meta_url = url.replace("format=pdf", "format=docx", 1)
-                    docx_meta_res = active_fetcher.get(docx_meta_url)
-                    docx_meta_text = docx_meta_res.body.decode(
-                        docx_meta_res.encoding, errors="replace"
-                    )
-                    signed_url = extract_flk_download_url(docx_meta_text)
-                    resolved_type = "docx"
-                if not signed_url:
-                    raise ValueError("国家法律法规数据库未返回 PDF/DOCX 下载地址")
-                validated_signed = check_url(
-                    signed_url,
-                    config.allowed_hosts,
-                    allow_private_ips=config.allow_private_ips,
-                    resolver=resolver,
+                docx_meta_url = (
+                    url.replace("format=pdf", "format=docx", 1)
+                    if "format=pdf" in url
+                    else url
+                    if "format=docx" in url
+                    else None
                 )
-                file_res = active_fetcher.get(validated_signed)
-                file_body = file_res.body
-                if resolved_type == "pdf":
+                if docx_meta_url is not None:
+                    try:
+                        if docx_meta_url == url:
+                            docx_meta_text = body.decode(
+                                result.encoding, errors="replace"
+                            )
+                        else:
+                            docx_meta_res = active_fetcher.get(docx_meta_url)
+                            docx_meta_text = docx_meta_res.body.decode(
+                                docx_meta_res.encoding, errors="replace"
+                            )
+                        docx_signed = extract_flk_download_url(docx_meta_text)
+                        if docx_signed:
+                            validated_docx = check_url(
+                                docx_signed,
+                                config.allowed_hosts,
+                                allow_private_ips=config.allow_private_ips,
+                                resolver=resolver,
+                            )
+                            docx_file_res = active_fetcher.get(validated_docx)
+                            if docx_file_res.body.startswith(b"PK\x03\x04"):
+                                file_body = docx_file_res.body
+                                resolved_type = "docx"
+                    except Exception:
+                        file_body = None
+
+                if file_body is None:
+                    meta_text = body.decode(result.encoding, errors="replace")
+                    signed_url = extract_flk_download_url(meta_text)
+                    if not signed_url and "format=docx" in url:
+                        pdf_meta_url = url.replace("format=docx", "format=pdf", 1)
+                        pdf_meta_res = active_fetcher.get(pdf_meta_url)
+                        signed_url = extract_flk_download_url(
+                            pdf_meta_res.body.decode(
+                                pdf_meta_res.encoding, errors="replace"
+                            )
+                        )
+                    if not signed_url:
+                        raise ValueError("国家法律法规数据库未返回 PDF/DOCX 下载地址")
+                    validated_signed = check_url(
+                        signed_url,
+                        config.allowed_hosts,
+                        allow_private_ips=config.allow_private_ips,
+                        resolver=resolver,
+                    )
+                    file_res = active_fetcher.get(validated_signed)
+                    file_body = file_res.body
+                    resolved_type = "pdf"
                     if not file_body.startswith(b"%PDF-"):
                         raise ValueError("FLK 下载链接未返回 PDF 原件")
                     if b"%%EOF" not in file_body[-2048:]:
                         raise ValueError("PDF 缺少结束标记")
-                elif not file_body.startswith(b"PK\x03\x04"):
-                    raise ValueError("FLK 下载链接未返回 DOCX 原件")
                 outcome.documents.append(
                     CrawledDocument(
                         download_url=normalize_url(url),
@@ -763,7 +863,7 @@ def crawl_source(
                         outcome.documents.append(
                             CrawledDocument(
                                 download_url=final_url,
-                                source_page_url=source_page_url or final_url,
+                                source_page_url=final_url,
                                 title=_clean_title(resolved_title or title),
                                 content_bytes=md_bytes,
                                 sha256=hashlib.sha256(md_bytes).hexdigest(),
@@ -805,7 +905,7 @@ def crawl_source(
                         outcome.documents.append(
                             CrawledDocument(
                                 download_url=final_url,
-                                source_page_url=source_page_url or final_url,
+                                source_page_url=final_url,
                                 title=_clean_title(resolved_title or title),
                                 content_bytes=md_bytes,
                                 sha256=hashlib.sha256(md_bytes).hexdigest(),

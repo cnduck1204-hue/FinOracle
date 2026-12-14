@@ -177,7 +177,7 @@ def test_crawl_source_discovers_pdfs_and_isolates_invalid_files():
     assert len(outcome.documents) == 1
     assert outcome.documents[0].download_url == good_pdf
     assert outcome.documents[0].title == "证券法实施办法"
-    assert outcome.documents[0].source_page_url == seed
+    assert outcome.documents[0].source_page_url == good_pdf
     assert len(outcome.failures) == 1
     assert outcome.failures[0].url == bad_pdf
     assert "结束标记" in outcome.failures[0].error
@@ -207,12 +207,12 @@ def test_nfra_adapter_extracts_payload_and_paginates_with_task_limit():
         (
             pdf1,
             "资产管理信托管理办法",
-            "https://www.nfra.gov.cn/cn/view/pages/rulesDetail.html?docId=1277241&itemId=4214",
+            "https://www.nfra.gov.cn/nfra/#/cn/rulesDetail/1277241",
         ),
         (
             pdf2,
             "保险公司资产负债管理办法",
-            "https://www.nfra.gov.cn/cn/view/pages/rulesDetail.html?docId=1268952&itemId=4214",
+            "https://www.nfra.gov.cn/nfra/#/cn/rulesDetail/1268952",
         ),
     ]
 
@@ -282,7 +282,7 @@ def test_nfra_adapter_extracts_payload_and_paginates_with_task_limit():
     ]
     assert (
         outcome.documents[0].source_page_url
-        == "https://www.nfra.gov.cn/cn/view/pages/rulesDetail.html?docId=1277241&itemId=4214"
+        == "https://www.nfra.gov.cn/nfra/#/cn/rulesDetail/1277241"
     )
     # 达到 max_tasks=3（1 个种子 + 2 个 PDF）后不再请求第 2 页
     assert len(fetcher.post_calls) == 1
@@ -581,7 +581,7 @@ def test_pbc_adapter_paginates_skips_and_extracts_markdown():
     art1 = "http://www.pbc.gov.cn/tiaofasi/144941/144957/2026112716494015022/index.html"
     art2 = "http://www.pbc.gov.cn/tiaofasi/144941/144957/5414094/index.html"
 
-    page1_html = f"""
+    page1_html = """
     <html><body>
       <a href="/tiaofasi/144941/144957/2026112716494015022/index.html">中国人民银行令〔2026〕第5号（人民币存贷款利率管理规定）</a>
       <a style="cursor:pointer" tagname="/tiaofasi/144941/144957/21892-2.html" class="pagingNormal">下一页</a>
@@ -955,8 +955,182 @@ def test_flk_adapter_discovers_and_downloads_signed_pdf() -> None:
     assert len(outcome.failures) == 0
     assert len(outcome.documents) == 1
     assert outcome.documents[0].download_url == meta_url
-    assert outcome.documents[0].source_page_url == "https://flk.npc.gov.cn/detail?bbbs=abc123"
+    assert outcome.documents[0].source_page_url == "https://flk.npc.gov.cn/detail?id=abc123"
     assert outcome.documents[0].title == "中华人民共和国商业银行法"
     assert outcome.documents[0].file_type == "pdf"
     assert fetcher.post_calls[0][1]["flfgCodeId"] == [101, 102]
     assert fetcher.post_calls[0][1]["sxx"] == [3]
+
+
+def test_flk_adapter_prefers_docx_over_pdf_when_available() -> None:
+    """FLK 适配器应优先下载单栏 OOXML DOCX，避免旧公报双栏扫描 PDF 串行乱码。"""
+    seed = "https://flk.npc.gov.cn/?flfgCodeId=210&sxx=3"
+    list_api = "https://flk.npc.gov.cn/law-search/search/list"
+    pdf_meta_url = "https://flk.npc.gov.cn/law-search/download/pc?format=pdf&bbbs=dep01"
+    docx_meta_url = "https://flk.npc.gov.cn/law-search/download/pc?format=docx&bbbs=dep01"
+    signed_docx_url = "https://flkoss.obs-bj2.cucloud.cn/prod/20260312/deposit.docx?Signature=ok"
+    fake_docx = b"PK\x03\x04fake-ooxml-docx-content"
+
+    class _FlkDocxFetcher(_FakeFetcher):
+        def __init__(self) -> None:
+            super().__init__(
+                responses={
+                    pdf_meta_url: FetchResult(
+                        body=json.dumps({"code": 200, "data": {"url": "https://flkoss.obs-bj2.cucloud.cn/old.pdf"}}).encode("utf-8"),
+                        final_url=pdf_meta_url,
+                        headers={"Content-Type": "application/json; charset=utf-8"},
+                        encoding="utf-8",
+                    ),
+                    docx_meta_url: FetchResult(
+                        body=json.dumps({"code": 200, "data": {"url": signed_docx_url}}).encode("utf-8"),
+                        final_url=docx_meta_url,
+                        headers={"Content-Type": "application/json; charset=utf-8"},
+                        encoding="utf-8",
+                    ),
+                    signed_docx_url: FetchResult(
+                        body=fake_docx,
+                        final_url=signed_docx_url,
+                        headers={"Content-Type": "application/vnd.openxmlformats-officedocument.wordprocessingml.document"},
+                        encoding="utf-8",
+                    ),
+                }
+            )
+
+        def post_json(self, url: str, payload: dict[str, object]) -> FetchResult:
+            assert url == list_api
+            return FetchResult(
+                body=json.dumps(
+                    {"total": 1, "rows": [{"bbbs": "dep01", "title": "存款保险条例", "sxx": 3}]}
+                ).encode("utf-8"),
+                final_url=url,
+                headers={"Content-Type": "application/json; charset=utf-8"},
+                encoding="utf-8",
+            )
+
+    config = CrawlConfig(
+        adapter="flk",
+        allowed_hosts=("flk.npc.gov.cn", "flkoss.obs-bj2.cucloud.cn"),
+        seeds=(seed,),
+        link_pattern=r"^https://flk\.npc\.gov\.cn/law-search/download/pc\?format=pdf&bbbs=",
+        max_depth=1,
+        max_tasks=5,
+        interval_seconds=0,
+        allow_private_ips=True,
+    )
+    outcome = crawl_source(config, fetcher=_FlkDocxFetcher())
+    assert len(outcome.failures) == 0
+    assert len(outcome.documents) == 1
+    assert outcome.documents[0].title == "存款保险条例"
+    assert outcome.documents[0].file_type == "docx"
+    assert outcome.documents[0].content_bytes == fake_docx
+    assert outcome.documents[0].download_url == pdf_meta_url
+
+
+def test_api_driven_adapters_skip_broken_seed_shell_page() -> None:
+    """nfra/flk/gov_cn 政策库种子在 depth=0 应直调 API，不受过期 SPA 壳页 404 或超时影响。"""
+    seed = "https://www.nfra.gov.cn/cn/view/pages/ItemList.html?itemPId=923&itemId=928"
+    api_url = (
+        "https://www.nfra.gov.cn/cbircweb/DocInfo/SelectDocByItemIdAndChild"
+        "?itemId=928&pageSize=15&pageIndex=1"
+    )
+    pdf_url = "https://www.nfra.gov.cn/cbircweb/download/downloadPdf?docId=1279049"
+    api_payload = {
+        "rptCode": 200,
+        "data": {
+            "total": 1,
+            "rows": [{"docId": 1279049, "itemId": 928, "docSubtitle": "测试规范性文件"}],
+        },
+    }
+    fetcher = _FakeFetcher(
+        responses={
+            seed: RuntimeError("HTTP Error 404: Not Found"),
+            api_url: FetchResult(
+                body=json.dumps(api_payload).encode("utf-8"),
+                final_url=api_url,
+                headers={"Content-Type": "application/json; charset=utf-8"},
+                encoding="utf-8",
+            ),
+            pdf_url: FetchResult(
+                body=SAMPLE_PDF,
+                final_url=pdf_url,
+                headers={"Content-Type": "application/pdf"},
+                encoding="utf-8",
+            ),
+        }
+    )
+    config = CrawlConfig(
+        adapter="nfra",
+        allowed_hosts=("www.nfra.gov.cn",),
+        seeds=(seed,),
+        link_pattern=r"^https://www\.nfra\.gov\.cn/cbircweb/download/downloadPdf\?docId=",
+        max_depth=1,
+        max_tasks=5,
+        interval_seconds=0,
+        allow_private_ips=True,
+    )
+    outcome = crawl_source(config, fetcher=fetcher)
+    assert len(outcome.failures) == 0
+    assert len(outcome.documents) == 1
+    assert seed not in fetcher.calls
+
+
+def test_fetcher_retries_transient_timeout_and_does_not_retry_404(monkeypatch) -> None:
+    """Fetcher._open 对瞬时超时应重试成功，对 HTTP 404 不应无意义重试。"""
+    from email.message import Message
+    from io import BytesIO
+    from urllib.error import HTTPError
+    from urllib.request import Request
+
+    from app.crawler.fetch import Fetcher
+
+    monkeypatch.setattr("app.crawler.fetch.time.sleep", lambda _s: None)
+    cfg = CrawlConfig(
+        adapter="generic",
+        allowed_hosts=("example.com",),
+        seeds=("https://example.com/",),
+        interval_seconds=0,
+        allow_private_ips=True,
+        max_retries=2,
+    )
+    fetcher = Fetcher(cfg)
+
+    class _DummyResp:
+        status = 200
+        headers = Message()
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def read(self, _n=-1):
+            return b"ok"
+
+        def geturl(self):
+            return "https://example.com/ok"
+
+    attempts = {"n": 0}
+
+    def _flaky_open(_req, timeout=20):
+        attempts["n"] += 1
+        if attempts["n"] < 2:
+            raise TimeoutError("read timed out")
+        return _DummyResp()
+
+    monkeypatch.setattr(fetcher._opener, "open", _flaky_open)
+    res = fetcher._open(Request("https://example.com/ok"))
+    assert res.body == b"ok"
+    assert attempts["n"] == 2
+
+    attempts_404 = {"n": 0}
+
+    def _always_404(req, timeout=20):
+        attempts_404["n"] += 1
+        raise HTTPError(req.full_url, 404, "Not Found", Message(), BytesIO(b""))
+
+    monkeypatch.setattr(fetcher._opener, "open", _always_404)
+    with pytest.raises(HTTPError):
+        fetcher._open(Request("https://example.com/missing"))
+    assert attempts_404["n"] == 1
+

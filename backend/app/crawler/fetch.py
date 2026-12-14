@@ -9,7 +9,7 @@ import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Protocol
-from urllib.error import HTTPError
+from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit, urlunsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 from urllib.robotparser import RobotFileParser
@@ -33,6 +33,7 @@ class CrawlConfig:
     respect_robots: bool = True
     user_agent: str = "FinOracleCrawler/1.0"
     allow_private_ips: bool = False
+    max_retries: int = 2
 
 
 @dataclass(frozen=True)
@@ -198,7 +199,8 @@ class Fetcher:
                 try:
                     result = self.get(f"{origin}/robots.txt", robots=False)
                     rp.disallow_all = False
-                    rp.parse(result.body.decode("utf-8", errors="replace").splitlines())
+                    robots_text = result.body.decode("utf-8", errors="replace").lstrip("\ufeff")
+                    rp.parse(robots_text.splitlines())
                 except HTTPError as exc:
                     if exc.code == 404:
                         rp.disallow_all = False
@@ -215,24 +217,39 @@ class Fetcher:
 
     def _open(self, req: Request, *, robots: bool = True) -> FetchResult:
         req._check_robots = robots  # type: ignore[attr-defined]
-        with self._opener.open(req, timeout=self.config.timeout_seconds) as response:
-            status = getattr(response, "status", 200)
-            if status != 200:
-                raise ValueError(f"不支持的响应状态 {status}")
-            limit = self.config.max_bytes
-            length_header = response.headers.get("Content-Length")
-            if length_header and int(length_header) > limit:
-                raise ValueError("文件超过大小限制")
-            data = response.read(limit + 1)
-            if len(data) > limit or (length_header and len(data) != int(length_header)):
-                raise ValueError("文件超限或下载不完整")
-            encoding = response.headers.get_content_charset() or "utf-8"
-            return FetchResult(
-                body=data,
-                final_url=response.geturl(),
-                headers=dict(response.headers),
-                encoding=encoding,
-            )
+        max_attempts = max(1, 1 + int(self.config.max_retries))
+        last_exc: Exception | None = None
+        for attempt in range(max_attempts):
+            try:
+                with self._opener.open(req, timeout=self.config.timeout_seconds) as response:
+                    status = getattr(response, "status", 200)
+                    if status != 200:
+                        raise ValueError(f"不支持的响应状态 {status}")
+                    limit = self.config.max_bytes
+                    length_header = response.headers.get("Content-Length")
+                    if length_header and int(length_header) > limit:
+                        raise ValueError("文件超过大小限制")
+                    data = response.read(limit + 1)
+                    if len(data) > limit or (length_header and len(data) != int(length_header)):
+                        raise ValueError("文件超限或下载不完整")
+                    encoding = response.headers.get_content_charset() or "utf-8"
+                    return FetchResult(
+                        body=data,
+                        final_url=response.geturl(),
+                        headers=dict(response.headers),
+                        encoding=encoding,
+                    )
+            except HTTPError as exc:
+                last_exc = exc
+                if exc.code not in (429, 500, 502, 503, 504) or attempt + 1 >= max_attempts:
+                    raise
+            except (URLError, TimeoutError, OSError) as exc:
+                last_exc = exc
+                if attempt + 1 >= max_attempts:
+                    raise
+            time.sleep(min(4.0, 0.6 * (2**attempt)))
+        assert last_exc is not None
+        raise last_exc
 
     def get(self, url: str, *, robots: bool = True) -> FetchResult:
         normalized = self.allowed(url, robots=robots)

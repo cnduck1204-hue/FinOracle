@@ -112,10 +112,9 @@ def extract_nfra_rules_payload(
         pdf_url = f"{base}/cbircweb/download/downloadguizPdf?docId={quote(doc_id, safe='')}"
         item_id = str(entry.get("itemId") or "").strip()
         detail_url = (
-            f"{base}/cn/view/pages/rulesDetail.html"
-            f"?docId={quote(doc_id, safe='')}&itemId={quote(item_id, safe='')}"
+            f"{base}/nfra/#/cn/rulesDetail/{quote(doc_id, safe='')}"
             if item_id
-            else None
+            else f"{base}/nfra/#/cn/rulesDetail/{quote(doc_id, safe='')}"
         )
         items.append((pdf_url, title, detail_url))
     return items, total
@@ -162,10 +161,9 @@ def extract_nfra_docinfo_payload(
         pdf_url = f"{base}/cbircweb/download/downloadPdf?docId={quote(doc_id, safe='')}"
         resolved_item_id = str(entry.get("itemId") or item_id or "").strip()
         detail_url = (
-            f"{base}/cn/view/pages/ItemDetail.html"
-            f"?docId={quote(doc_id, safe='')}&itemId={quote(resolved_item_id, safe='')}"
+            f"{base}/nfra/#/cn/article/{quote(resolved_item_id, safe='')}/{quote(doc_id, safe='')}"
             if resolved_item_id
-            else f"{base}/cn/view/pages/ItemDetail.html?docId={quote(doc_id, safe='')}"
+            else f"{base}/nfra/#/cn/article/{quote(doc_id, safe='')}"
         )
         items.append((pdf_url, title, detail_url))
     return items, total
@@ -686,7 +684,7 @@ def extract_flk_search_payload(
         download_meta_url = (
             f"{base}/law-search/download/pc?format=pdf&bbbs={quote(bbbs, safe='')}"
         )
-        detail_url = f"{base}/detail?bbbs={quote(bbbs, safe='')}"
+        detail_url = f"{base}/detail?id={quote(bbbs, safe='')}"
         items.append((download_meta_url, title, detail_url))
     return items, total
 
