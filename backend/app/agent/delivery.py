@@ -25,6 +25,7 @@ from app.schemas.chat import ChatParagraph, ChatRequest, ChatResponse
 logger = logging.getLogger(__name__)
 
 _MARKER = re.compile(r"\[\[([^\[\]\n]{1,80})\]\]")
+_STRAY_OPEN_MARKER = re.compile(r"\[\[e[0-9a-f]{0,20}[^\s\n\[\]（）()，。；、]*", re.IGNORECASE)
 _CODE_WRAPPED_MARKER = re.compile(r"\x60\s*(\[\[e[0-9a-f]{16}\]\])\s*\x60")
 _SINGLE_MARKER = re.compile(r"(?<!\[)\[(e[0-9a-f]{16})\](?!\])")
 _MIXED_MARKER = re.compile(
@@ -331,8 +332,13 @@ def _markdown_blocks(text: str) -> list[str]:
         else:
             lines.append(line)
     if fence:
-        raise ValueError("Incomplete Markdown fence")
-    if lines:
+        first_line = lines[0].strip() if lines else ""
+        if re.match(r"^ {0,3}\x60{3,}ui:", first_line, re.IGNORECASE):
+            logger.info("chat_delivery_unclosed_ui_fence_dropped")
+        else:
+            lines.append(fence)
+            blocks.append("\n".join(lines))
+    elif lines:
         blocks.append("\n".join(lines))
     return blocks
 
@@ -500,12 +506,43 @@ def _candidate_blocks(
             markers.extend(_MARKER.findall(prose))
             cleaned = _MARKER.sub("", prose)
             malformed |= "[[e" in cleaned
-            return cleaned
+            return _STRAY_OPEN_MARKER.sub("", cleaned)
 
         markdown = _CODE_WRAPPED_MARKER.sub(r"\1", markdown)
         markdown = _prose(markdown, _normalize_markers)
         has_body = bool(_prose(markdown, remove_markers).strip())
-        ids = tuple(dict.fromkeys(markers))
+        raw_ids = tuple(dict.fromkeys(markers))
+        valid_ids = tuple(m for m in raw_ids if m in evidence.sources)
+        invalid_ids = tuple(m for m in raw_ids if m not in evidence.sources)
+
+        # 纯伪造引用（整段仅含库内不存在的标记，无任何真实依据）仍严格拒绝；
+        # 若段落已有真实依据、仅混入拼写瑕疵/未闭合残片或超出 20 条上限，仅剥离无效标记并保留连贯正文。
+        if invalid_ids and not valid_ids:
+            if not has_body and table_index == index - 1 and blocks:
+                blocks.pop()
+            rejected = True
+            continue
+
+        kept_ids = valid_ids[:20]
+        if invalid_ids or malformed or len(valid_ids) > 20:
+            kept_set = set(kept_ids)
+
+            def strip_unkept(prose: str) -> str:
+                cleaned = _MARKER.sub(
+                    lambda match: match[0] if match[1] in kept_set else "",
+                    prose,
+                )
+                return _STRAY_OPEN_MARKER.sub("", cleaned)
+
+            markdown = _prose(markdown, strip_unkept)
+            logger.info(
+                "chat_delivery_stray_marker_cleaned invalid=%d malformed=%s truncated=%s",
+                len(invalid_ids),
+                malformed,
+                len(valid_ids) > 20,
+            )
+
+        ids = kept_ids
         version_placeholder = False
         if not has_body and ids:
             versions = sum(
@@ -516,15 +553,11 @@ def _candidate_blocks(
             if versions == 0 and table_index == index - 1:
                 table = blocks.pop()
                 markdown = f"{table.markdown}\n\n{markdown}"
-                ids = tuple(dict.fromkeys((*table.evidence_ids, *ids)))
+                ids = tuple(dict.fromkeys((*table.evidence_ids, *ids)))[:20]
                 has_body = True
-        if (
-            (not has_body and not version_placeholder)
-            or malformed
-            or len(ids) > 20
-            or any(marker not in evidence.sources for marker in ids)
-        ):
-            rejected = True
+        if not has_body and not version_placeholder:
+            if raw_ids or malformed:
+                rejected = True
             continue
         block = CandidateBlock(markdown, ids)
         blocks.append(block)

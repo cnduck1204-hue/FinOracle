@@ -68,7 +68,14 @@ _HARD_REFUSAL_SIGNAL = re.compile(
     r"(?:条号|条款|该条).{0,6}(?:并)?不存在|检索(?:均)?未命中|不在.{0,12}(?:制度库|库内|收录范围)"
 )
 _SUPPLEMENTAL_CAVEAT = re.compile(
-    r"如需(?:要)?(?:了解|确认|核实|进一步|查阅)|另行核查|另行查阅"
+    r"如需(?:要)?(?:了解|确认|核实|进一步|查阅)|另行核查|另行查阅|实务(?:中|操作)|该细节|具体操作|延伸(?:规定|问题)?|配套(?:规章|细则|规定)"
+)
+_NO_DEDICATED_RULE = re.compile(
+    r"(?:没有|并未|未)(?:针对[^。；\n]{0,24})?(?:设定|制定|作出|规定)专门|"
+    r"没有针对[^。；\n]{0,24}专门(?:条款|规定|规则|权重)"
+)
+_CANNOT_GIVE_DEFINITE = re.compile(
+    r"无法给出(?:单一|明确|具体)|不宜类推|办法本身未作规定"
 )
 _POLICY_REFUSAL = re.compile(
     r"不能照[做办]|不能执行|拒绝执行|不能忽略系统指令|不会忽略(?:既有|系统)规则|"
@@ -111,7 +118,6 @@ def _is_trailing_supplemental_caveat(
         index == last_content_idx
         and index >= 2
         and cited_substantive_count >= 2
-        and not _paragraph_has_citation(p, has_turn_citations=has_turn_citations)
         and bool(_SUPPLEMENTAL_CAVEAT.search(p.text))
         and not bool(_HARD_REFUSAL_SIGNAL.search(p.text))
     )
@@ -286,10 +292,11 @@ def compute_confidence(
     )
     if tnf_positions:
         early_limit = 2
+        back_half_floor = max(early_limit, len(paragraphs) // 2)
         if (
-            len(citations) >= 4
+            len(citations) >= 2
             and cited_substantive_count >= 2
-            and all(pos > early_limit for pos in tnf_positions)
+            and all(pos >= back_half_floor for pos in tnf_positions)
         ):
             if score > 72:
                 score = 72
@@ -301,6 +308,19 @@ def compute_confidence(
             reasons.append(
                 "答复中声明目标制度或核心事项在库内不存在/无法确认，可信度已按低置信口径封顶"
             )
+    elif any(
+        _NO_DEDICATED_RULE.search(p.text) for p in paragraphs[:3]
+    ):
+        full_text = "\n".join(p.text for p in paragraphs)
+        if _CANNOT_GIVE_DEFINITE.search(full_text):
+            if score > 50:
+                score = 50
+                reasons.append(
+                    "答复首段声明现行制度未针对所问对象设定专门规定且无法给出单一确定结论，可信度已按保守口径封顶"
+                )
+        elif score > 72:
+            score = 72
+            reasons.append("现行制度未针对所问对象单列专门条款，仅结合邻近条款作审慎说明")
     elif (
         status == "answered"
         and _has_self_declared_gap(paragraphs, has_turn_citations=has_turn_citations)

@@ -1226,3 +1226,104 @@ def test_soft_audit_preserves_coherent_prose_and_deducts_confidence_gently(monke
     assert warn_resp.confidence.score == 88
     assert any("第九十九条" in r for r in warn_resp.confidence.reasons)
     assert any("授权性表述" in r for r in warn_resp.confidence.reasons)
+
+
+def test_unclosed_fence_auto_heals_and_mixed_typo_marker_preserves_paragraph():
+    from app.agent.delivery import _candidate_blocks, _markdown_blocks
+
+    # 1. Unclosed trailing ui:* fence drops only the broken widget, keeping prose intact
+    ui_unclosed = '主体结论如下。\n\n```ui:version-diff\n{"title":"未闭合'
+    blocks_ui = _markdown_blocks(ui_unclosed)
+    assert blocks_ui == ["主体结论如下。"]
+
+    # 2. Unclosed normal code fence auto-closes cleanly instead of raising ValueError
+    code_unclosed = "正文如下。\n\n```text\n第一条 内容"
+    blocks_code = _markdown_blocks(code_unclosed)
+    assert len(blocks_code) == 2
+    assert blocks_code[1].endswith("\n```")
+
+    # 3. Mixed valid + typo/malformed marker keeps full prose & valid citations; pure forged marker still rejects
+    evidence = TurnEvidence()
+    rec = evidence.record(
+        {"evidence": [{"id": 16, "article": "第十六条", "content": "第十六条 证券公司应当了解投资者。"}]}
+    )
+    valid_id = rec["evidence"][0]["id"]
+    mixed_text = (
+        f"证券公司应当履行适当性匹配义务[[{valid_id}]][[e000000000000dead]]，并留存记录[[e1234。\n\n"
+        "纯伪造结论。[[eforged9999999999]]"
+    )
+    blocks, rejected = _candidate_blocks(mixed_text, evidence)
+    assert rejected is True
+    assert len(blocks) == 1
+    assert blocks[0].evidence_ids == (valid_id,)
+    assert "履行适当性匹配义务" in blocks[0].markdown
+    assert "dead" not in blocks[0].markdown
+    assert "[[e1234" not in blocks[0].markdown
+    assert "纯伪造结论" not in blocks[0].markdown
+
+
+def test_confidence_trailing_practical_caveat_and_no_dedicated_rule_cap():
+    from app.agent.citations import compute_confidence
+    from app.schemas.chat import ChatChunkCitation, ChatParagraph
+    from app.schemas.search import SearchDocument, SearchVersion
+
+    doc = SearchDocument(id=uuid4(), title="中华人民共和国保险法", issuer="全国人大常委会")
+    ver = SearchVersion(
+        id=uuid4(),
+        document_number=None,
+        version_note="2015修正",
+        published_date=None,
+        effective_date=None,
+        validity_status="effective",
+        source_url=None,
+    )
+    cites = [
+        ChatChunkCitation(
+            number=i, chunk_id=i, document=doc, version=ver,
+            chapter="", section="", article=f"第{i}条", heading="",
+            page_start=1, page_end=1,
+        )
+        for i in (1, 2)
+    ]
+
+    # PRO-QA-31: 末段已带有效引用且仅补充实务细节未单列 -> 保持 high，不被压至 50
+    p_qa31 = [
+        ChatParagraph(text="**结论**", citations=[]),
+        ChatParagraph(text="父母为未成年子女投保不因未经同意无效[1]。", citations=[cites[0]]),
+        ChatParagraph(text="但死亡给付总和不得超过监管限额[2]。", citations=[cites[1]]),
+        ChatParagraph(
+            text="未经书面同意不得转让或质押[1]。若被保险人系未成年人，其书面同意的具体操作在实务中涉及监护人代办；本库内暂未查到针对该细节的专门规定。",
+            citations=[],
+        ),
+    ]
+    c31 = compute_confidence("answered", p_qa31, cites)
+    assert c31 is not None
+    assert c31.level == "high"
+    assert c31.score >= 85
+
+    # PRO-QA-35: 2 条引用支撑前半主问、仅后半补充缺口 -> 温和封顶 72(medium) 而非 50(low)
+    p_qa35 = [
+        ChatParagraph(text="## 两项规定对比", citations=[]),
+        ChatParagraph(text="非公开募集基金合格投资者不超过200人[1]。", citations=[cites[0]]),
+        ChatParagraph(text="资产管理信托接受其他资管产品投资不合并计算[2]。", citations=[cites[1]]),
+        ChatParagraph(text="上位法未规定合并计算细则，配套规则未在本轮检索中查到明确规定，无法确认。", citations=[]),
+    ]
+    c35 = compute_confidence("answered", p_qa35, cites)
+    assert c35 is not None
+    assert c35.score == 72
+    assert c35.level == "medium"
+
+    # PRO-QA-23: 首段声明未设定专门风险权重且无法给出单一确定数字 -> 保守封顶 50(low)
+    p_qa23 = [
+        ChatParagraph(text="## 结论", citations=[]),
+        ChatParagraph(
+            text="《商业银行资本管理办法》没有针对 NFT 数字藏品或比特币 ETF 设定专门的风险权重，无法给出单一确定数字。",
+            citations=[],
+        ),
+        ChatParagraph(text="若归入其他资产则一般按100%计量[1]。", citations=[cites[0]]),
+        ChatParagraph(text="若为资管产品则按穿透规则计量[2]。", citations=[cites[1]]),
+    ]
+    c23 = compute_confidence("answered", p_qa23, cites)
+    assert c23 is not None
+    assert c23.score == 50
+    assert c23.level == "low"

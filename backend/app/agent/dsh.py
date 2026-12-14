@@ -139,9 +139,10 @@ async def run_updates(
                     return
     except (TimeoutError, httpx.HTTPError, ValueError, TypeError, KeyError) as error:
         logger.warning(
-            "chat_dsh_failed turn_id=%s reason=%s agent_model_calls=%d tool_calls=%d",
+            "chat_dsh_failed turn_id=%s reason=%s detail=%s agent_model_calls=%d tool_calls=%d",
             turn.id,
             type(error).__name__,
+            str(error)[:160],
             model_calls,
             tool_calls,
             extra={"request_id": request_id},
