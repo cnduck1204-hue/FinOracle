@@ -3,7 +3,9 @@
 > **评测日期**：2026-12-13  
 > **现有制度库快照**：**36 部**已发布金融制度（`effective` 24 部、`repealed` 1 部、`unknown` 新入库 11 部，其中含 1 部 2027-01-01 未来生效制度；另含 2 个历史归档版本），共 **3,035 条**已发布条文切片，**192 条**知识图谱关系（69 条已发布库内有效关联）。  
 > **评测数据集**：[`backend/eval/finoracle_v2_suite.jsonl`](../backend/eval/finoracle_v2_suite.jsonl)（共 **50 题** = **24 道全文检索** + **26 道 LLM 智能问答**）  
-> **复现脚本与原始结果**：[`backend/scripts/eval_v2_suite.py`](../backend/scripts/eval_v2_suite.py) · [`backend/eval/results_v2_search.json`](../backend/eval/results_v2_search.json) · [`backend/eval/results_v2_qa.json`](../backend/eval/results_v2_qa.json)
+> **复现脚本与原始结果**：[`backend/scripts/eval_v2_suite.py`](../backend/scripts/eval_v2_suite.py) · `results_v2_search.json` · `results_v2_qa.json`
+
+> 结果 JSON 未随仓库提交。可按[评测说明](../backend/eval/README.md)选用本报告的题集复跑。数据、模型或代码变化会影响结果。
 
 ---
 
@@ -160,7 +162,7 @@
 
 ## 六、P0 专项修复与复测对比（2026-12-13）
 
-针对上述 P0 问题已完成代码修复、补充单测（`52 passed`、`ruff check` 零告警）、重建后端容器并复跑全量 50 题回归（原始结果见 [`results_v2_search_after.json`](../backend/eval/results_v2_search_after.json) 与 [`results_v2_qa_after.json`](../backend/eval/results_v2_qa_after.json)）：
+针对上述 P0 问题已完成代码修复、补充单测（`52 passed`、`ruff check` 零告警）、重建后端容器并复跑全量 50 题回归（原始结果见 `results_v2_search_after.json` 与 `results_v2_qa_after.json`）：
 
 ### 6.1 代码修改清单
 - [`backend/app/services/search.py`](../backend/app/services/search.py)：① 无精排排序阶段对纯图谱扩展节点（无主路召回）做比例封顶（`<= min_direct_score * 0.99`），防止上位法 `effective` 加权反超 `unknown` 新规 Top-1；② 校准 `compute_hit_confidence`：收紧无精排 `dense_score` 分段阈值、低相关性（`dense_score < 0.68` / `rerank < 0.25` / 纯词面）禁用 `best_rank <= 3` 与 `effective (+10)` 虚高加分，并对 `effective_date > as_of` 的未来生效条文施加未生效扣分与 `<=78` 封顶。

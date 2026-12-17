@@ -2,7 +2,9 @@
 
 > **测试日期**：2026-12-13  
 > **设计原则**：完全避开 v2 已调优测例，聚焦现有 36 部制度库中**未充分覆盖的 9 部制度**（《上市公司治理准则》《保险公司信息披露管理办法》《证监会派出机构监管职责规定》《私募投资基金高质量发展指导意见》《保险法》《证券投资基金法》《保险销售行为管理办法》《中国人民银行法》《外资银行管理条例》）以及高危对抗/边界场景，专攻“找问题、挖盲区”。  
-> **测例与原始产物**：[`finoracle_v3_stress.jsonl`](../backend/eval/finoracle_v3_stress.jsonl)（40 题 = 18 全文检索 + 22 LLM 问答） · [`results_v3_search.json`](../backend/eval/results_v3_search.json) · [`results_v3_qa.json`](../backend/eval/results_v3_qa.json)
+> **测例与原始产物**：[`finoracle_v3_stress.jsonl`](../backend/eval/finoracle_v3_stress.jsonl)（40 题 = 18 全文检索 + 22 LLM 问答） · `results_v3_search.json` · `results_v3_qa.json`
+
+> 结果 JSON 未随仓库提交。可按[评测说明](../backend/eval/README.md)选用本报告的题集复跑。数据、模型或代码变化会影响结果。
 
 ---
 
@@ -92,7 +94,7 @@
 
 ## 四、修复实施与 40 题 v3 复测验证（Before vs After）
 
-已按上述清单完成全部代码修复、补充回归单测（`69 passed`、`ruff check` 零告警）、清洗库内 `国办函〔2026〕54号` 脏文号、重建后端容器并复跑全量 40 题 v3 压力测试（原始产物见 [`results_v3_search_after.json`](../backend/eval/results_v3_search_after.json) 与 [`results_v3_qa_after.json`](../backend/eval/results_v3_qa_after.json)）：
+已按上述清单完成全部代码修复、补充回归单测（`69 passed`、`ruff check` 零告警）、清洗库内 `国办函〔2026〕54号` 脏文号、重建后端容器并复跑全量 40 题 v3 压力测试（原始产物见 `results_v3_search_after.json` 与 `results_v3_qa_after.json`）：
 
 ### 4.1 代码修改清单
 - [`backend/app/agent/delivery.py`](../backend/app/agent/delivery.py)：新增 `_CODE_WRAPPED_MARKER` 在流式输出与交付解析前解包反引号包裹的 `` `[[e...]]` ``；新增 `_SOURCE_PROHIBITION_EXCEPTION` 放行原文为“不得/禁止……但是/除外/确有必要”法定例外的排他词转述。

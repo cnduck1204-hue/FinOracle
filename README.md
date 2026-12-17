@@ -38,3 +38,5 @@ compose.yaml    前后端完整本地开发环境
 - [前端说明](frontend/README.md)：前端功能、本地开发、认证约定与测试
 - [dsh 问答运行时](backend/dsh/README.md)：问答模型配置、本机调试与独立测试
 - [后端 API 说明](docs/api.md) · [文档入库架构](docs/document-ingestion.md) · [LLM 架构](docs/llm-architecture.md) · [DSH 集成 ADR](docs/adr-dsh-runtime-integration.md) · [前端风格](docs/frontend-style.md)
+- [系统架构](docs/system-architecture.md) · [知识图谱](docs/knowledge-graph.md)
+- [评测集与复跑命令](backend/eval/README.md) · [2026-12-13 评测报告（94 题）](docs/evaluation-report-ultimate.md)

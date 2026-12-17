@@ -2,7 +2,8 @@
 
 > **数据集文件**：[`finoracle_ultimate_bench.jsonl`](finoracle_ultimate_bench.jsonl)  
 > **评测脚本**：[`../scripts/eval_v2_suite.py`](../scripts/eval_v2_suite.py)  
-> **适用语料基准**：现有 **36 部**已发布金融制度（银行业、证券业、保险业、通用监管及 2025/2026/2027 新规，共 3,035 条结构化切片、192 条图谱关系）  
+> **适用语料基准**：2026-12-13 评测时的 **36 部**已发布金融制度（银行业、证券业、保险业、通用监管及 2025/2026/2027 新规，共 3,035 条结构化切片、192 条图谱关系）
+>
 > **全量校验结果**：**94 题**零重复，**36/36 部制度 100% 覆盖**（其中问答轨道单独覆盖 36/36、检索轨道覆盖 31/36），所有标注制度名与条号 100% 通过线上数据库原文校验（0 错配）。
 
 ---
@@ -52,10 +53,12 @@
 
 ---
 
-## 二、一键复跑命令
+## 二、复跑评测
+
+在仓库根目录打开 PowerShell。先按[后端说明](../README.md)安装依赖并启动 API，确认 `backend/.env` 的管理员凭据可用，且目标制度已发布。脚本默认访问 `http://127.0.0.1:8001`。问答评测会调用模型并创建会话。
 
 ```powershell
-cd f:\Project\FinOracle\backend
+Set-Location backend
 
 # 1. 全文检索三方案对比评测（44 题 × 3 方案 = 132 次检索）
 .\.venv\Scripts\python.exe scripts/eval_v2_suite.py --mode search --suite eval/finoracle_ultimate_bench.jsonl --out eval/results_ultimate_search.json
@@ -64,7 +67,7 @@ cd f:\Project\FinOracle\backend
 .\.venv\Scripts\python.exe scripts/eval_v2_suite.py --mode qa --suite eval/finoracle_ultimate_bench.jsonl --out eval/results_ultimate_qa.json
 ```
 
-> 提示：跑完问答评测后若需清理测试会话，可在 API 容器内清理 `chat_session_events` 与 `chat_sessions` 表，或通过前端会话管理删除测试会话。
+复跑 v2 或 v3 时，将两条命令的 `--suite` 改为 `eval/finoracle_v2_suite.jsonl` 或 `eval/finoracle_v3_stress.jsonl`，同时更换 `--out` 文件名以免覆盖结果。测试会话可在前端会话管理中删除。
 
 ---
 

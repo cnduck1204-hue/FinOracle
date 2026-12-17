@@ -2,7 +2,9 @@
 
 > **测试日期**：2026-12-13  
 > **评测合集**：[`backend/eval/finoracle_ultimate_bench.jsonl`](../backend/eval/finoracle_ultimate_bench.jsonl)（**94 题** = 44 全文检索 + 50 LLM 智能问答，覆盖全部 **36/36 部**现行制度）  
-> **原始实测产物**：[`backend/eval/results_ultimate_search.json`](../backend/eval/results_ultimate_search.json) · [`backend/eval/results_ultimate_qa.json`](../backend/eval/results_ultimate_qa.json)
+> **原始实测产物**：`results_ultimate_search.json` · `results_ultimate_qa.json`
+
+> 结果 JSON 未随仓库提交。可按[评测说明](../backend/eval/README.md)选用本报告的题集复跑。数据、模型或代码变化会影响结果。
 
 ---
 
