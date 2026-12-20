@@ -31,6 +31,7 @@ from app.rag.parsing.models import (
 from app.rag.parsing.ocr import OCRProvider
 from app.rag.parsing.options import AUTO, MIB, ParseOptions
 from app.rag.parsing.parsers import PARSER_TYPES, get_parser
+from app.rag.parsing.quality import quality_warnings
 
 logger = logging.getLogger(__name__)
 
@@ -96,7 +97,9 @@ def parse_file(
             removed_lines=removed,
             chunks=len(chunks),
         ),
-        warnings=document.warnings + ocr_warnings,
+        warnings=document.warnings
+        + ocr_warnings
+        + quality_warnings(blocks, chunks, has_images=bool(document.ocr_targets)),
     )
 
 
