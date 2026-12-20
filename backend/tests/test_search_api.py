@@ -341,37 +341,40 @@ def test_query_embedding_client_is_closed_on_shutdown(monkeypatch):
         indexing.get_query_embedding.cache_clear()
 
 
-def test_search_api_returns_hit_and_overall_confidence(search):
+def test_search_api_returns_hit_match_and_scope(search):
     response = search.client.post(URL, json={"query": "证券公司风险隐患"})
     assert response.status_code == 200
     body = response.json()
-    assert body["confidence"] is not None
-    assert 0 <= body["confidence"]["score"] <= 100
-    assert body["confidence"]["level"] in {"high", "medium", "low"}
-    assert body["confidence"]["reasons"]
+    assert body["confidence"] is None
+    assert body["coverage"]["document_count"] == len(
+        {r["document"]["id"] for r in body["results"]}
+    )
+    assert body["coverage"]["unique_hit_count"] == len(body["results"])
+    assert body["coverage"]["gaps"]
     assert body["results"]
     for item in body["results"]:
         assert item["confidence"] is not None
         assert 0 <= item["confidence"]["score"] <= 100
         assert item["confidence"]["level"] in {"high", "medium", "low"}
         assert item["confidence"]["reasons"]
+        assert item["temporal_note"] == "时效待核对"
 
 
-def test_search_api_empty_results_return_zero_confidence(search):
+def test_search_api_empty_results_return_scope_gap(search):
     response = search.client.post(
         URL, json={"query": "证券", "document_ids": [str(uuid4())]}
     )
     assert response.status_code == 200
     body = response.json()
     assert body["results"] == []
-    assert body["confidence"]["score"] == 0
-    assert body["confidence"]["level"] == "low"
-    assert body["confidence"]["reasons"]
+    assert body["confidence"] is None
+    assert body["coverage"]["unique_hit_count"] == 0
+    assert body["coverage"]["gaps"] == ["当前范围内未返回条文"]
 
 
 def test_compute_hit_confidence_distinguishes_channels_rerank_and_validity():
     from app.schemas.search import SearchDocument, SearchResult, SearchVersion
-    from app.services.search import compute_hit_confidence, compute_search_confidence
+    from app.services.search import compute_hit_confidence
 
     def make_hit(**overrides) -> SearchResult:
         validity = overrides.pop("validity_status", "effective")
@@ -409,7 +412,9 @@ def test_compute_hit_confidence_distinguishes_channels_rerank_and_validity():
     assert dual_conf.level == "high"
     assert dual_conf.score >= 85
 
-    rerank_high = make_hit(rerank_rank=1, rerank_score=0.92)
+    rerank_high = make_hit(
+        rerank_rank=1, rerank_score=0.92, rerank_score_domain="probability"
+    )
     rerank_conf = compute_hit_confidence(rerank_high)
     assert rerank_conf.level == "high"
     assert any("精排" in r for r in rerank_conf.reasons)
@@ -431,16 +436,7 @@ def test_compute_hit_confidence_distinguishes_channels_rerank_and_validity():
     repealed_conf = compute_hit_confidence(repealed_hit)
     assert repealed_conf.score <= 69
     assert repealed_conf.level != "high"
-    assert any("已废止" in r for r in repealed_conf.reasons)
-
-    overall = compute_search_confidence(
-        [
-            dual_effective.model_copy(update={"confidence": dual_conf}),
-            rerank_high.model_copy(update={"confidence": rerank_conf}),
-        ]
-    )
-    assert overall.level == "high"
-    assert overall.score >= 85
+    assert any("适用期间" in r for r in repealed_conf.reasons)
 
     # 库外弱相关双路命中（dense_score=0.58）不应因 effective + rank<=3 虚高为 high
     weak_dual = make_hit(dense_score=0.58, dense_rank=1, keyword_rank=3)
@@ -449,7 +445,9 @@ def test_compute_hit_confidence_distinguishes_channels_rerank_and_validity():
     assert weak_dual_conf.score < 55
 
     # 极低精排相关性（0.15）不应叠加双路/现行有效加分抬升至 medium
-    weak_rerank = make_hit(rerank_rank=1, rerank_score=0.15)
+    weak_rerank = make_hit(
+        rerank_rank=1, rerank_score=0.15, rerank_score_domain="probability"
+    )
     weak_rerank_conf = compute_hit_confidence(weak_rerank, as_of=date(2026, 12, 13))
     assert weak_rerank_conf.level == "low"
     assert weak_rerank_conf.score < 55
@@ -475,7 +473,7 @@ def test_compute_hit_confidence_distinguishes_channels_rerank_and_validity():
     future_conf = compute_hit_confidence(future_doc, as_of=date(2026, 12, 13))
     assert future_conf.score <= 78
     assert future_conf.level != "high"
-    assert any("尚未生效" in r for r in future_conf.reasons)
+    assert any("适用期间" in r for r in future_conf.reasons)
 
     # 口语/简称双路首位命中（d=1/0.65, k=1）应平滑落入 medium 而非断崖跌入 low
     colloquial_top1 = make_hit(dense_score=0.65, dense_rank=1, keyword_rank=1)
@@ -483,21 +481,28 @@ def test_compute_hit_confidence_distinguishes_channels_rerank_and_validity():
     assert colloquial_conf.level == "medium"
     assert 60 <= colloquial_conf.score <= 79
 
-    # 跨语言精排原始分偏低（0.19）但双路前列且相似度高（0.69）给予中置信托底
+    # 不能凭名次断言跨语言查询，并对低相关性做分段托底。
     cross_lingual = make_hit(
-        dense_score=0.69, dense_rank=1, keyword_rank=2, rerank_rank=1, rerank_score=0.19
+        dense_score=0.69,
+        dense_rank=1,
+        keyword_rank=2,
+        rerank_rank=1,
+        rerank_score=0.19,
+        rerank_score_domain="probability",
     )
     cl_conf = compute_hit_confidence(cross_lingual, as_of=date(2026, 12, 13))
-    assert cl_conf.level == "medium"
+    assert cl_conf.level == "low"
 
 
-def test_search_api_symbol_only_query_returns_empty_zero_confidence(search):
+def test_search_api_symbol_only_query_returns_empty_scope(search):
     response = search.client.post(URL, json={"query": "；。？！@#$%"})
     assert response.status_code == 200
     body = response.json()
     assert body["results"] == []
-    assert body["confidence"]["score"] == 0
-    assert body["confidence"]["level"] == "low"
+    assert body["confidence"] is None
+    assert body["coverage"]["document_count"] == 0
+    assert "检索词" in body["coverage"]["gaps"][0]
+    assert search.embedding.batches == []
 
 
 def test_metadata_strips_glued_title_tail_before_doc_code():

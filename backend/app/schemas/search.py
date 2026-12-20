@@ -74,14 +74,26 @@ SearchConfidenceLevel = Literal["high", "medium", "low"]
 
 
 class SearchConfidence(BaseModel):
-    score: int = Field(ge=0, le=100, description="0-100 检索可信度评分")
-    level: SearchConfidenceLevel = Field(description="可信度等级：high / medium / low")
-    reasons: list[str] = Field(default_factory=list, description="可信度评估依据说明")
+    score: int = Field(ge=0, le=100, description="单条查询匹配度；不是概率或法律效力")
+    level: SearchConfidenceLevel = Field(description="匹配度分段：high / medium / low")
+    reasons: list[str] = Field(default_factory=list, description="匹配原因与局限")
+
+
+class SearchCoverage(BaseModel):
+    as_of: date
+    document_count: int = Field(ge=0)
+    version_count: int = Field(ge=0)
+    unique_hit_count: int = Field(
+        ge=0, description="返回结果按版本、条号去重，无条号按片段去重"
+    )
+    gaps: list[str] = Field(
+        default_factory=list, description="从返回材料可观察到的缺口；未列出不代表完整"
+    )
 
 
 class SearchResult(BaseModel):
     chunk_id: int
-    # RRF 融合分数，只用于排序
+    # 保留原排序分（融合或精排后时效加权）；不可直接解释为匹配度
     score: float
     # 两路检索各自的名次与原始分数；未进入该路候选时为 null
     dense_rank: int | None
@@ -94,6 +106,7 @@ class SearchResult(BaseModel):
     graph_score: float | None = None
     rerank_rank: int | None = None
     rerank_score: float | None = None
+    rerank_score_domain: Literal["probability", "logit", "unknown"] = "unknown"
     retrieval_source: str | None = None
     relation_type: str | None = None
     seed_chunk_id: int | None = None
@@ -114,7 +127,8 @@ class SearchResult(BaseModel):
     modality: str | None = None
     # 结果是页面图片，用 GET /search/images/{chunk_id} 读取；此时 content 为空
     has_image: bool = False
-    # 单条检索命中的可信度评估
+    temporal_note: str | None = None
+    # 沿用旧字段名，表达单条与本次查询的匹配程度
     confidence: SearchConfidence | None = None
 
 
@@ -122,5 +136,6 @@ class SearchResponse(BaseModel):
     query: str
     pipeline: str
     results: list[SearchResult]
-    # 本次全文检索的整体可信度评估
+    coverage: SearchCoverage | None = None
+    # 仅供反序列化旧缓存，新响应不再给整次检索打分
     confidence: SearchConfidence | None = None

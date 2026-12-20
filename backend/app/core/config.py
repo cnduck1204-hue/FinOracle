@@ -321,6 +321,8 @@ class RerankSettings(BaseSettings):
         "https://dashscope.aliyuncs.com/api/v1/services/rerank/text-rerank/text-rerank"
     )
     rerank_model: str = "gte-rerank-v2"
+    # 仅按服务方对当前模型/部署的契约填写；未确认时只沿用排序，不把原始分折算成匹配度。
+    rerank_score_domain: Literal["unknown", "probability", "logit"] = "unknown"
     rerank_api_key: SecretStr | None = Field(default=None, repr=False)
     # 未单独设置 RERANK_API_KEY 且目标为 DashScope 时复用 DASHSCOPE_API_KEY
     dashscope_api_key: SecretStr | None = Field(default=None, repr=False)

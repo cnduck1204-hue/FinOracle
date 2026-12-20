@@ -8,7 +8,7 @@ import asyncio
 import time
 from collections.abc import Sequence
 from contextvars import ContextVar
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from uuid import UUID
 
 from app.cache.search_cache import SearchCache, get_search_cache
@@ -26,6 +26,17 @@ class RetrievalTrace:
     graph_lookup_ms: float = 0.0
     graph_expand_ms: float = 0.0
     embed_cache_hit: bool = False
+    started: float = field(default_factory=time.perf_counter)
+    spans: dict[str, dict[str, float]] = field(default_factory=dict)
+
+    def finish(self, name: str, start: float) -> float:
+        """Offsets share one search-local origin. Overlapping spans are not additive."""
+        end = time.perf_counter()
+        self.spans[name] = {
+            "start_ms": round((start - self.started) * 1000, 2),
+            "end_ms": round((end - self.started) * 1000, 2),
+        }
+        return (end - start) * 1000
 
 
 _CURRENT_TRACE: ContextVar[RetrievalTrace | None] = ContextVar(
@@ -168,7 +179,7 @@ class HybridRetriever:
                 limit=self.candidates,
             )
             if trace is not None:
-                trace.keyword_ms += (time.perf_counter() - t0) * 1000
+                trace.keyword_ms += trace.finish("keyword", t0)
             return res
 
         # 关键词检索不依赖查询向量，与向量化同时进行，缩短首次响应时间
@@ -190,11 +201,14 @@ class HybridRetriever:
                 if vector is not None and trace is not None:
                     trace.embed_cache_hit = True
             if vector is None:
+                vector_started = time.perf_counter()
                 vector = await self.embedding.embed_query(query)
+                if trace is not None:
+                    trace.finish("embed_query", vector_started)
                 if cache is not None and cache.enabled:
                     await cache.set_embedding(self.embedding.model_id, query, vector)
             if trace is not None:
-                trace.embed_ms += (time.perf_counter() - embed_t0) * 1000
+                trace.embed_ms += trace.finish("embedding", embed_t0)
 
             dense_t0 = time.perf_counter()
             dense = await asyncio.to_thread(
@@ -204,7 +218,7 @@ class HybridRetriever:
                 limit=self.candidates,
             )
             if trace is not None:
-                trace.dense_ms += (time.perf_counter() - dense_t0) * 1000
+                trace.dense_ms += trace.finish("dense", dense_t0)
             keywords = await keyword_task
         finally:
             if not keyword_task.done():

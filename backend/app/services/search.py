@@ -5,25 +5,27 @@
 """
 
 import logging
-import math
 import re
 import time
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterator
 from datetime import date
 
 import httpx
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.concurrency import run_in_threadpool
 
+from app.agent.turn_trace import record_search
 from app.cache.search_cache import SearchCache, get_search_cache
 from app.core.config import get_rerank_settings
 from app.core.exceptions import AppException
-from app.db.base import business_today
+from app.rag import DEFAULT_INGEST
 from app.rag.pipelines import (
+    GRAPH_HYBRID_PIPELINE,
     GRAPH_RERANK_PIPELINE,
     PipelineRegistry,
     pipeline_unavailable,
 )
+from app.rag.retrieval.coverage import broad_query, expand_section
 from app.rag.retrieval.hybrid import (
     RetrievalTrace,
     bind_retrieval_trace,
@@ -36,14 +38,15 @@ from app.repositories.documents import (
 )
 from app.repositories.graph import GraphRepository
 from app.schemas.search import (
-    SearchConfidence,
-    SearchConfidenceLevel,
+    SearchCoverage,
     SearchDocument,
     SearchRequest,
     SearchResponse,
     SearchResult,
     SearchVersion,
 )
+from app.services.search_match import attach_confidence as _attach_confidence
+from app.services.search_match import compute_hit_confidence as compute_hit_confidence
 from app.services.temporal import TemporalPolicy
 from app.storage import ObjectStorage
 from app.storage.keys import page_image_key
@@ -109,285 +112,6 @@ _RERANK_MAX_CHARS = 1500
 _RERANK_MAX_CANDIDATES = 30
 
 
-def _confidence_level(score: int) -> SearchConfidenceLevel:
-    if score >= 80:
-        return "high"
-    if score >= 55:
-        return "medium"
-    return "low"
-
-
-def _normalize_rerank_score(value: float) -> float:
-    """将精排分数归一化到 [0, 1]：支持 [0, 1] 概率值与原始 logit。"""
-    if 0.0 <= value <= 1.0:
-        return value
-    if value >= 40.0:
-        return 1.0
-    if value <= -40.0:
-        return 0.0
-    return 1.0 / (1.0 + math.exp(-value))
-
-
-def compute_hit_confidence(
-    result: SearchResult, *, as_of: date | None = None
-) -> SearchConfidence:
-    """基于多路召回印证、精排相关性与条文时效计算单条检索命中的 0-100 可信度评分。"""
-    reasons: list[str] = []
-    has_dense = result.dense_rank is not None
-    has_keyword = result.keyword_rank is not None
-    has_visual = result.visual_rank is not None
-    has_graph = result.graph_rank is not None
-    low_relevance = False
-    effective_bonus = 10
-
-    if result.rerank_score is not None:
-        norm = _normalize_rerank_score(result.rerank_score)
-        rank_text = f"精排第 {result.rerank_rank} 位" if result.rerank_rank else "已精排复核"
-        if norm < 0.25:
-            # 跨语言/口语查询在精排模型下原始分偏低（如 0.17~0.25），但语义与词面双路均居前列且相似度较高时给予中置信托底
-            is_unanimous_colloquial = (
-                norm >= 0.17
-                and has_dense
-                and has_keyword
-                and result.dense_rank == 1
-                and result.keyword_rank == 1
-                and result.dense_score is not None
-                and result.dense_score >= 0.62
-            )
-            is_cross_lingual_top = (
-                norm >= 0.17
-                and has_dense
-                and has_keyword
-                and result.dense_rank == 1
-                and (result.keyword_rank or 99) <= 2
-                and result.dense_score is not None
-                and result.dense_score >= 0.68
-            )
-            if is_unanimous_colloquial or is_cross_lingual_top:
-                low_relevance = True
-                score = 56
-                reasons.append(
-                    f"精排原始分偏低（{rank_text}，可能受跨语言或口语表述影响），但语义与关键词双路均居前列"
-                )
-            else:
-                low_relevance = True
-                score = round(25 + norm * 80)
-                reasons.append(f"精排相关性偏低（{rank_text}），与检索意图匹配度弱")
-        else:
-            score = round(35 + norm * 53)
-            if norm >= 0.75:
-                reasons.append(f"精排相关性高（{rank_text}）")
-            elif norm >= 0.45:
-                reasons.append(f"精排相关性中等（{rank_text}）")
-            else:
-                reasons.append(f"精排相关性偏低（{rank_text}），建议核对条文语境")
-            if has_dense and has_keyword:
-                score += 5
-                reasons.append("语义与关键词双路召回印证")
-    elif has_dense and has_keyword:
-        best_rank = min(result.dense_rank, result.keyword_rank)  # type: ignore[type-var]
-        if result.dense_score is not None and 0.0 <= result.dense_score <= 1.0:
-            ds = result.dense_score
-            if ds >= 0.75:
-                score = 78 + (6 if best_rank <= 3 else 3 if best_rank <= 6 else 0)
-                reasons.append(
-                    f"语义（第 {result.dense_rank}）与关键词（第 {result.keyword_rank}）双路召回印证"
-                )
-            elif ds >= 0.68:
-                score = 72 + (4 if best_rank <= 3 else 2 if best_rank <= 6 else 0)
-                reasons.append(
-                    f"语义（第 {result.dense_rank}）与关键词（第 {result.keyword_rank}）双路召回印证"
-                )
-            elif ds >= 0.63 and result.dense_rank == 1 and result.keyword_rank == 1:
-                # 口语/简称精确命中：语义与关键词双双排名第 1 时平滑过渡，避免在 0.68 处断崖掉入 low
-                score = round(58 + (ds - 0.63) / 0.05 * 8)
-                effective_bonus = 6
-                reasons.append(
-                    f"语义（第 1）与关键词（第 1）双路首位印证（相似度 {ds:.2f}），建议核对口语简称语境"
-                )
-            elif ds >= 0.55:
-                low_relevance = True
-                score = round(38 + (ds - 0.55) / 0.13 * 16)
-                reasons.append(
-                    f"语义与关键词双路召回但语义相似度偏低（{ds:.2f}），建议谨慎核对条文语境"
-                )
-            else:
-                low_relevance = True
-                score = round(20 + ds * 32)
-                reasons.append(
-                    f"语义相似度很低（{ds:.2f}），可能仅为局部词面巧合命中"
-                )
-        else:
-            score = 74 + (6 if best_rank <= 3 else 3 if best_rank <= 6 else 0)
-            reasons.append(
-                f"语义（第 {result.dense_rank}）与关键词（第 {result.keyword_rank}）双路召回印证"
-            )
-    elif has_dense:
-        if result.dense_score is not None and 0.0 <= result.dense_score <= 1.0:
-            ds = result.dense_score
-            if ds >= 0.68:
-                score = round(42 + ds * 38)
-                if result.dense_rank is not None and result.dense_rank <= 3:
-                    score += 4
-                reasons.append(f"仅语义通道命中（第 {result.dense_rank} 位），缺少关键词字面印证")
-            elif ds >= 0.55:
-                low_relevance = True
-                score = round(40 + (ds - 0.55) / 0.13 * 14)
-                reasons.append(
-                    f"仅语义通道弱命中（第 {result.dense_rank} 位，相似度 {ds:.2f}），缺少关键词印证"
-                )
-            else:
-                low_relevance = True
-                score = round(18 + ds * 40)
-                reasons.append(
-                    f"仅语义通道低相关命中（相似度 {ds:.2f}），缺少关键词字面印证"
-                )
-        else:
-            score = 66 + (4 if result.dense_rank is not None and result.dense_rank <= 3 else 0)
-            reasons.append(f"仅语义通道命中（第 {result.dense_rank} 位），缺少关键词字面印证")
-    elif has_keyword:
-        rank = result.keyword_rank or 99
-        low_relevance = True
-        score = 52 if rank <= 3 else 46 if rank <= 8 else 40
-        reasons.append(f"仅关键词字面命中（第 {rank} 位），未进入语义通道前列")
-    elif has_visual:
-        rank = result.visual_rank or 99
-        score = 66 if rank <= 3 else 60
-        reasons.append(f"视觉页面通道命中（第 {rank} 位）")
-    elif has_graph:
-        if result.retrieval_source == "graph_direct_citation":
-            score = 64
-            reasons.append("由知识图谱直接援引关系补入，建议结合主命中条文核对")
-        else:
-            score = 52
-            reasons.append("由知识图谱关联扩展补入，相关性弱于直接命中条文")
-    else:
-        score = 55
-        reasons.append("已命中已发布制度条文")
-
-    today = as_of if as_of is not None else business_today()
-    validity = result.version.validity_status
-    is_future_effective = (
-        result.version.effective_date is not None
-        and result.version.effective_date > today
-    )
-    if validity == "not_yet_effective" or (
-        is_future_effective and validity in ("unknown", "effective")
-    ):
-        score -= 8
-        reasons.append("条文尚未生效（登记生效日晚于当前日期），请注意生效日期")
-        score = min(score, 78)
-    elif validity == "effective":
-        if not low_relevance:
-            score += effective_bonus
-            reasons.append("条文已核验为现行有效")
-        else:
-            reasons.append("条文虽为现行有效，但与当前检索词相关性偏低")
-    elif validity == "unknown":
-        score -= 5
-        reasons.append("条文时效状态尚未核验")
-    elif validity == "amended":
-        score -= 15
-        reasons.append("条文已修订，建议核对最新版本")
-        score = min(score, 74)
-    elif validity == "repealed":
-        score -= 25
-        reasons.append("条文已废止，请注意时效风险")
-        score = min(score, 69)
-
-    clamped = max(0, min(100, score))
-    return SearchConfidence(
-        score=clamped,
-        level=_confidence_level(clamped),
-        reasons=reasons,
-    )
-
-
-def compute_search_confidence(results: Sequence[SearchResult]) -> SearchConfidence:
-    """基于前列命中条文的相关性、多路印证与时效状态计算本次全文检索整体可信度。"""
-    if not results:
-        return SearchConfidence(
-            score=0,
-            level="low",
-            reasons=["未在当前可见已发布制度中检索到匹配条文"],
-        )
-
-    scored = [
-        item.confidence if item.confidence is not None else compute_hit_confidence(item)
-        for item in results
-    ]
-    top_slice = list(results[:3])
-    top_scores = [c.score for c in scored[:3]]
-    top1 = top_scores[0]
-    avg_top = sum(top_scores) / len(top_scores)
-    score = round(0.6 * top1 + 0.4 * avg_top)
-    first = top_slice[0]
-    if (
-        top1 >= 55
-        and first.rerank_score is not None
-        and first.dense_rank == 1
-        and (first.keyword_rank or 99) <= 2
-        and score < 55
-    ):
-        score = 55
-
-    reasons: list[str] = []
-    if first.rerank_score is not None:
-        reasons.append("已通过 Cross-Encoder 精排复核")
-    if first.dense_rank is not None and first.keyword_rank is not None:
-        reasons.append("首位命中条文获语义与关键词双路印证")
-    elif first.dense_rank is not None:
-        reasons.append("首位命中条文来自语义通道召回")
-    elif first.keyword_rank is not None:
-        reasons.append("首位命中条文来自关键词字面匹配")
-    elif first.visual_rank is not None:
-        reasons.append("首位命中条文来自视觉页面召回")
-    elif first.graph_rank is not None:
-        reasons.append("首位结果由知识图谱关联补入，建议核对原文")
-
-    high_count = sum(1 for item in scored if item.level == "high")
-    if high_count >= 2:
-        reasons.append(f"共 {high_count} 条高可信命中条文相互印证")
-
-    statuses = {item.version.validity_status for item in top_slice}
-    if statuses == {"effective"}:
-        reasons.append(f"前 {len(top_slice)} 条结果均已核验为现行有效")
-    elif "repealed" in statuses:
-        reasons.append("前列结果包含已废止条文，请注意时效范围")
-    elif "amended" in statuses:
-        reasons.append("前列结果包含已修订条文，建议核对最新版本")
-    else:
-        reasons.append("前列结果包含尚未生效或时效待核验条文")
-
-    clamped = max(0, min(100, score))
-    return SearchConfidence(
-        score=clamped,
-        level=_confidence_level(clamped),
-        reasons=reasons,
-    )
-
-
-def _attach_confidence(
-    response: SearchResponse, *, as_of: date | None = None
-) -> SearchResponse:
-    """补齐检索结果与整体响应的可信度字段（兼容历史缓存条目）。"""
-    needs_update = response.confidence is None or any(
-        item.confidence is None for item in response.results
-    )
-    if not needs_update:
-        return response
-    enriched = [
-        item
-        if item.confidence is not None
-        else item.model_copy(
-            update={"confidence": compute_hit_confidence(item, as_of=as_of)}
-        )
-        for item in response.results
-    ]
-    overall = compute_search_confidence(enriched)
-    return response.model_copy(update={"results": enriched, "confidence": overall})
-
-
 async def search(
     payload: SearchRequest,
     session: AsyncSession,
@@ -401,15 +125,19 @@ async def search(
     pipeline = pipelines.get(payload.pipeline)
     if pipeline.unavailable_reason is not None:
         raise pipeline_unavailable(pipeline.unavailable_reason)
+    policy = TemporalPolicy.from_search_request(payload, as_of=as_of)
+    explicit_date = payload.as_of is not None or as_of is not None
     if not _MEANINGFUL_QUERY.search(payload.query):
         return SearchResponse(
             query=payload.query,
             pipeline=pipeline.name,
             results=[],
-            confidence=SearchConfidence(
-                score=0,
-                level="low",
-                reasons=["检索词未包含有效中英文或数字内容"],
+            coverage=SearchCoverage(
+                as_of=policy.as_of,
+                document_count=0,
+                version_count=0,
+                unique_hit_count=0,
+                gaps=["检索词未包含有效中英文或数字内容"],
             ),
         )
     ingest = pipeline.ingest.name
@@ -437,9 +165,10 @@ async def search(
         else payload.top_k
     )
 
-    policy = TemporalPolicy.from_search_request(payload, as_of=as_of)
     effective_as_of = policy.effective_as_of
 
+    trace = RetrievalTrace(started=started)
+    scope_started = time.perf_counter()
     async with session.begin():
         version_ids = await DocumentVersionRepository(session).published_ids(
             payload.document_ids,
@@ -449,6 +178,7 @@ async def search(
             validity_status=policy.explicit_validity_status,
             as_of=effective_as_of,
         )
+    trace.finish("mysql_scope", scope_started)
 
     # 检索结果缓存：仅在有可见版本且非测试假对象（或显式注入 cache）时启用，键绑定 kb_version 与可见版本集
     active_cache = (
@@ -462,16 +192,27 @@ async def search(
             else None
         )
     )
+    expand = (
+        pipeline.name == GRAPH_HYBRID_PIPELINE
+        and ingest == DEFAULT_INGEST
+        and not use_rerank
+        and payload.top_k >= 5
+        and broad_query(payload.query)
+    )
     cache_key: str | None = None
     embed_model_id = getattr(
         getattr(pipeline.retrieval, "embedding", None), "model_id", None
     )
-    rerank_model = rerank_settings.rerank_model if use_rerank else None
+    rerank_model = getattr(active_reranker, "model_id", None) if use_rerank else None
+    domain = (
+        getattr(active_reranker, "score_domain", "unknown") if use_rerank else "unknown"
+    )
     if active_cache is not None and active_cache.enabled and version_ids:
+        cache_started = time.perf_counter()
         kb_version = await active_cache.get_kb_version()
         cache_key = active_cache.search_key(
             kb_version,
-            pipeline=pipeline.name,
+            pipeline=f"{pipeline.name}:section-v1" if expand else pipeline.name,
             query=payload.query,
             version_ids=version_ids,
             top_k=payload.top_k,
@@ -481,11 +222,19 @@ async def search(
             use_rerank=use_rerank,
             embed_model_id=embed_model_id,
             rerank_model=rerank_model,
-            as_of=effective_as_of,
+            rerank_score_domain=domain,
+            temporal_mode=policy.mode,
+            as_of=policy.as_of,
         )
         cached = await active_cache.get_search(cache_key)
+        trace.finish("cache_read", cache_started)
         if cached is not None:
-            cached = _attach_confidence(cached, as_of=policy.as_of)
+            cached = _attach_confidence(
+                cached.model_copy(update={"query": payload.query}),
+                as_of=policy.as_of,
+                temporal_mode=policy.mode,
+                explicit_date=explicit_date,
+            )
             logger.info(
                 "search_completed: pipeline=%s cache_hit=true embed_cache=false "
                 "versions=%d hits=%d embed_ms=0.0 dense_ms=0.0 keyword_ms=0.0 "
@@ -494,6 +243,14 @@ async def search(
                 len(version_ids),
                 len(cached.results),
                 (time.perf_counter() - started) * 1000,
+            )
+            record_search(
+                payload,
+                cached,
+                version_ids,
+                (time.perf_counter() - started) * 1000,
+                cache_hit=True,
+                timing=trace.spans,
             )
             return cached
 
@@ -507,7 +264,7 @@ async def search(
                 seed_chunk_ids, allowed_version_ids
             )
 
-    trace = RetrievalTrace()
+    retrieval_started = time.perf_counter()
     trace_token = bind_retrieval_trace(trace)
     try:
         hits = await pipeline.retrieval.retrieve(
@@ -525,15 +282,20 @@ async def search(
         raise search_unavailable() from error
     finally:
         reset_retrieval_trace(trace_token)
-    retrieved_ms = (time.perf_counter() - started) * 1000
+    retrieved_ms = trace.finish("retrieval", retrieval_started)
 
     rerank_ms = 0.0
     results: list[SearchResult] = []
     if hits:
+        hydrate_started = time.perf_counter()
         async with session.begin():
-            rows = await DocumentChunkRepository(session).published_with_context(
-                [hit.chunk_id for hit in hits]
-            )
+            repo = DocumentChunkRepository(session)
+            rows = await repo.published_with_context([hit.chunk_id for hit in hits])
+            if expand:
+                hits, rows = await expand_section(
+                    repo, hits, rows, version_ids, payload.query
+                )
+        trace.finish("mysql_hydrate", hydrate_started)
         found = {
             chunk.id: (chunk, version, document) for chunk, version, document in rows
         }
@@ -566,7 +328,7 @@ async def search(
                     rerank_map[item.index] = (rank, item.score)
             except (httpx.HTTPError, RuntimeError, ValueError, KeyError) as error:
                 logger.warning("search_rerank_failed: %s", type(error).__name__)
-            rerank_ms = (time.perf_counter() - rerank_started) * 1000
+            rerank_ms = trace.finish("rerank", rerank_started)
 
         preserved_direct: list[tuple[int, object, object, object, object]] = []
         for idx, (hit, chunk, version, document) in enumerate(candidates):
@@ -594,6 +356,7 @@ async def search(
                     graph_score=hit.graph_score,
                     rerank_rank=r_rank,
                     rerank_score=r_score,
+                    rerank_score_domain=domain if r_score is not None else "unknown",
                     retrieval_source=hit.retrieval_source,
                     relation_type=hit.relation_type,
                     seed_chunk_id=hit.seed_chunk_id,
@@ -713,13 +476,15 @@ async def search(
         else:
             results = results[: payload.top_k]
     response = _attach_confidence(
-        SearchResponse(
-            query=payload.query, pipeline=pipeline.name, results=results
-        ),
+        SearchResponse(query=payload.query, pipeline=pipeline.name, results=results),
         as_of=policy.as_of,
+        temporal_mode=policy.mode,
+        explicit_date=explicit_date,
     )
     if active_cache is not None and cache_key is not None:
+        cache_started = time.perf_counter()
         await active_cache.set_search(cache_key, response)
+        trace.finish("cache_write", cache_started)
 
     # 只记录耗时与数量，不记录用户的问题
     logger.info(
@@ -737,5 +502,14 @@ async def search(
         rerank_ms,
         retrieved_ms,
         (time.perf_counter() - started) * 1000,
+    )
+    record_search(
+        payload,
+        response,
+        version_ids,
+        (time.perf_counter() - started) * 1000,
+        cache_hit=False,
+        timing=trace.spans,
+        embed_cache_hit=trace.embed_cache_hit if "embedding" in trace.spans else None,
     )
     return response

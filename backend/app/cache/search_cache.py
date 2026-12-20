@@ -31,6 +31,7 @@ logger = logging.getLogger(__name__)
 _KB_VERSION_KEY = "finoracle:v1:rag:kb_version"
 _EMBED_PREFIX = "finoracle:v1:rag:embed:"
 _SEARCH_PREFIX = "finoracle:v1:rag:search:"
+_MATCH_VERSION = "match-v3"
 _LOOP_CLIENTS: WeakKeyDictionary[asyncio.AbstractEventLoop, Redis] = WeakKeyDictionary()
 
 
@@ -145,6 +146,8 @@ class SearchCache:
         use_rerank: bool,
         embed_model_id: str | None = None,
         rerank_model: str | None = None,
+        rerank_score_domain: str = "unknown",
+        temporal_mode: str | None = None,
         as_of: date | None = None,
     ) -> str:
         payload_dict: dict[str, Any] = {
@@ -157,6 +160,9 @@ class SearchCache:
             "fut": include_not_yet_effective,
             "vs": validity_status,
             "rr": use_rerank,
+            "domain": rerank_score_domain,
+            "mode": temporal_mode,
+            "scoring": _MATCH_VERSION,
         }
         if embed_model_id is not None:
             payload_dict["em"] = embed_model_id

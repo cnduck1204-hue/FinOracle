@@ -6,6 +6,7 @@ from uuid import uuid4
 
 from redis.exceptions import ConnectionError as RedisConnectionError
 
+from app.agent.turn_trace import capture_searches
 from app.cache.search_cache import SearchCache, normalize_cache_query
 from app.core.config import ChatSettings, SearchCacheSettings
 from app.models.document import Document, DocumentChunk, DocumentVersion
@@ -125,7 +126,8 @@ def test_search_result_cache_invalidation_and_stage_trace_logs(tmp_path, caplog)
         cache = SearchCache(redis, SearchCacheSettings(search_cache_enabled=True))
         req = SearchRequest(query="核心一级资本充足率", pipeline=STRUCTURED_PIPELINE)
 
-        with caplog.at_level(logging.INFO):
+        owner = {}
+        with caplog.at_level(logging.INFO), capture_searches(owner):
             # 1. 首次冷查询：未命中缓存，记录完整分阶段耗时字段
             async with env.sessions() as session:
                 res1 = await search_service(req, session, fakes.registry, cache=cache)
@@ -159,6 +161,25 @@ def test_search_result_cache_invalidation_and_stage_trace_logs(tmp_path, caplog)
                 res3 = await search_service(req, session, fakes.registry, cache=cache)
             assert [r.chunk_id for r in res3.results] == [chunk_id]
             assert dense_calls == 2
+
+        cold, warm, refreshed = owner["searches"]
+        assert cold["embed_cache_hit"] is False
+        assert warm["embed_cache_hit"] is None
+        assert refreshed["embed_cache_hit"] is True
+        assert set(warm["timing"]) == {"mysql_scope", "cache_read"}
+        assert "embed_query" not in refreshed["timing"]
+        spans = cold["timing"]
+        for stage in ("embedding", "embed_query", "dense", "keyword"):
+            assert (
+                spans["retrieval"]["start_ms"]
+                <= spans[stage]["start_ms"]
+                <= spans[stage]["end_ms"]
+                <= spans["retrieval"]["end_ms"]
+            )
+        assert spans["embedding"]["end_ms"] <= spans["dense"]["start_ms"]
+        assert spans["retrieval"]["end_ms"] <= spans["mysql_hydrate"]["start_ms"]
+        assert spans["cache_write"]["end_ms"] <= cold["elapsed_ms"]
+        assert all("timing" not in r.model_dump() for r in (res1, res2, res3))
 
     run_with_database(tmp_path, scenario)
 

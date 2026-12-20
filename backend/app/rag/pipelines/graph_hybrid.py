@@ -104,7 +104,7 @@ class GraphHybridRetriever(HybridRetriever):
         graph_lookup_ms = (time.perf_counter() - lookup_started) * 1000
         trace = current_retrieval_trace()
         if trace is not None:
-            trace.graph_lookup_ms += graph_lookup_ms
+            trace.graph_lookup_ms += trace.finish("mysql_graph", lookup_started)
 
         if not expansion.direct_citations and not expansion.related_version_ids:
             total_ms = (time.perf_counter() - started) * 1000
@@ -128,7 +128,7 @@ class GraphHybridRetriever(HybridRetriever):
         )
         graph_expand_ms = (time.perf_counter() - expand_started) * 1000
         if trace is not None:
-            trace.graph_expand_ms += graph_expand_ms
+            trace.graph_expand_ms += trace.finish("graph_expand", expand_started)
         total_ms = (time.perf_counter() - started) * 1000
 
         logger.info(

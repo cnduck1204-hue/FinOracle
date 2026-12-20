@@ -8,6 +8,7 @@
 控制；调用失败时由检索服务优雅降级为精排前顺序，不影响检索可用性。
 """
 
+import math
 from collections.abc import Sequence
 from dataclasses import dataclass
 from functools import lru_cache
@@ -53,6 +54,10 @@ class HttpReranker:
     @property
     def model_id(self) -> str:
         return self.settings.rerank_model
+
+    @property
+    def score_domain(self) -> str:
+        return self.settings.rerank_score_domain
 
     @property
     def _is_dashscope_native(self) -> bool:
@@ -124,7 +129,14 @@ class HttpReranker:
             if idx < 0 or idx >= len(documents) or idx in seen:
                 continue
             seen.add(idx)
-            score = float(item.get("relevance_score", item.get("score", 0.0)))
+            raw_score = item.get("relevance_score", item.get("score"))
+            if isinstance(raw_score, bool) or not isinstance(
+                raw_score, (float, int, str)
+            ):
+                raise ValueError("Invalid reranker score")
+            score = float(raw_score)
+            if not math.isfinite(score):
+                raise ValueError("Invalid reranker score")
             hits.append(RerankHit(index=idx, score=score))
         hits.sort(key=lambda item: (-item.score, item.index))
         return hits[:effective_top_n]
