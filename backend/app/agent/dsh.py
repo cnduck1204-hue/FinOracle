@@ -1,9 +1,11 @@
 import asyncio
 import json
 import logging
+import re
 import time
+import unicodedata
 from collections.abc import AsyncIterator, Sequence
-from contextlib import aclosing
+from contextlib import AsyncExitStack, aclosing
 from typing import cast, get_args
 from urllib.parse import quote
 from uuid import UUID
@@ -20,6 +22,14 @@ from app.agent.tools import (
     tool_summary,
     tool_target,
 )
+from app.agent.turn_trace import (
+    capture_searches,
+    citation_map,
+    safe_args,
+    safe_text,
+    visible_sources,
+)
+from app.agent.verified_lookup import verified_lookup
 from app.core.config import ChatSettings
 from app.core.exceptions import AppException
 from app.rag.pipelines import PipelineRegistry
@@ -53,6 +63,28 @@ ChatUpdate = (
     | ChatParagraph
     | ChatResponse
 )
+
+
+# Route the current question only: cited text, attachments and past turns are not instructions.
+_EXPOSURE = re.compile(
+    r"\d+(?:\.\d+)?(?:%|个百分点|亿|万|元|份|票|天|日逾期)|"
+    r"[一二三四五六七八九十百千万两]+(?:亿|万元|万份|万票|天)|百分之|分之[一二三四五六七八九]"
+)
+_DECISION = re.compile(
+    r"达标|过线|合规|满足|触发|不足|有余|缺口|差[几多]|要补|超标|"
+    r"属[于哪]|[一二三哪几]档|归[入为哪]|[分划]为|下限|临界|重点核查|"
+    r"能否|能开|能通过|可否|是否|必须|一律|强制|通过[吗了]|如何判|怎么判|够不够"
+)
+_EXCEPTION = re.compile(
+    r"例外|除外|豁免|但书|相互冲突|适用冲突|以谁为准|优先适用|"
+    r"(?:已知|明知|知情|已清楚|已经知道).{0,60}(?:解除|解约|拒赔|赔付)|"
+    r"(?:国务院决定|经批准|经同意|未经同意).{0,80}(?:贷款|放款|担保|兼营|质押|转让)"
+)
+
+
+def needs_deliberation(question: str) -> bool:
+    text = "".join(unicodedata.normalize("NFKC", question).split())
+    return bool(_EXCEPTION.search(text) or (_EXPOSURE.search(text) and _DECISION.search(text)))
 
 
 def chat_unavailable() -> AppException:
@@ -96,10 +128,10 @@ async def run_updates(
     model_calls = tool_calls = 0
     try:
         async with (
-            httpx.AsyncClient(timeout=None, trust_env=False) as client,
+            AsyncExitStack() as resources,
             aclosing(
                 _run_turn(
-                    client,
+                    resources,
                     request,
                     session,
                     pipelines,
@@ -139,10 +171,9 @@ async def run_updates(
                     return
     except (TimeoutError, httpx.HTTPError, ValueError, TypeError, KeyError) as error:
         logger.warning(
-            "chat_dsh_failed turn_id=%s reason=%s detail=%s agent_model_calls=%d tool_calls=%d",
+            "chat_dsh_failed turn_id=%s reason=%s agent_model_calls=%d tool_calls=%d",
             turn.id,
             type(error).__name__,
-            str(error)[:160],
             model_calls,
             tool_calls,
             extra={"request_id": request_id},
@@ -188,7 +219,7 @@ async def _visible_history(
 
 
 async def _run_turn(
-    client: httpx.AsyncClient,
+    resources: AsyncExitStack,
     request: ChatRequest,
     session: AsyncSession,
     pipelines: PipelineRegistry,
@@ -205,6 +236,30 @@ async def _run_turn(
     headers = {"Authorization": f"Bearer {secret.get_secret_value()}"}
     context = ChatContext()
     evidence = TurnEvidence()
+    trace = turn.trace
+    think = settings.chat_risk_thinking and needs_deliberation(request.question)
+    trace.update(
+        request_id=request_id,
+        tools=[],
+        models=[],
+        as_of=context.as_of.isoformat(),
+        reasoning_effort="low" if think else "off",
+    )
+    clock = trace.setdefault("api_ms", {})
+    clock["agent_start"] = turn.elapsed_ms()
+    if settings.chat_verified_lookup and not (
+        turn.history or attachments or request.attachment_ids
+    ):
+        async with aclosing(
+            verified_lookup(
+                request, session, context, trace, settings.chat_max_tool_executions
+            )
+        ) as lookup:
+            async for item in lookup:
+                yield item
+                if isinstance(item, ChatResponse):
+                    return
+    model_started = None
     visible_turns = await _visible_history(turn.history, request.document_ids, session)
     history = history_hints(visible_turns)
     history_ids = {hint["turn_id"] for hint in history}
@@ -233,12 +288,17 @@ async def _run_turn(
         else request.question
     )
 
+    client = await resources.enter_async_context(
+        httpx.AsyncClient(timeout=None, trust_env=False)
+    )
+    clock["dsh_request"] = turn.elapsed_ms()
     async with aclosing(
         _frames(
             client,
             f"{base_url}/turns",
             headers,
             {
+                "request_id": request_id,
                 "session_id": str(turn.session_id),
                 "turn_id": str(turn.id),
                 "question": prompt_question,
@@ -250,6 +310,7 @@ async def _run_turn(
                     ),
                     "tools": TOOL_DEFINITIONS,
                     "max_model_calls": max_models,
+                    "think": think,
                 },
                 "history": history,
             },
@@ -259,6 +320,10 @@ async def _run_turn(
         pending_markup = ""
         async for frame in frames:
             event = frame["type"]
+            if "dsh_first_frame" not in clock:
+                clock["dsh_first_frame"] = turn.elapsed_ms()
+            if event in ("done", "error") and isinstance(frame.get("timing"), dict):
+                trace["dsh"] = frame["timing"]
             if event == "tool":
                 name = frame["name"]
                 if name not in PUBLIC_TOOLS:
@@ -275,7 +340,22 @@ async def _run_turn(
                 )
                 yield step
                 tool_started = time.perf_counter()
-                result = await tools.execute(name, args, context)
+                entry = dict(
+                    request_id=request_id,
+                    turn_id=str(turn.id),
+                    tool_id=step.id,
+                    start_ms=turn.elapsed_ms(),
+                    name=name,
+                    args=safe_args(args.model_dump(mode="json"))
+                    if args and not attachments
+                    else None,
+                )
+                trace["tools"].append(entry)
+                with capture_searches(entry):
+                    result = await tools.execute(name, args, context)
+                if attachments:
+                    for search in entry.get("searches", []):
+                        search["request"].pop("query", None)
                 tool_ms = (time.perf_counter() - tool_started) * 1000
                 tool_calls += 1
                 tool_total_ms += tool_ms
@@ -286,12 +366,30 @@ async def _run_turn(
                     "failed" if result.get("error") else "completed",
                     tool_ms,
                 )
+                visible = evidence.record(result)
+                visible["remaining_tool_calls"] = tools.remaining_calls
+                entry["budget"] = safe_args(tools.last_budget)
+                if attachments:
+                    entry["budget"].pop("effective_args", None)
+                entry.update(
+                    end_ms=turn.elapsed_ms(),
+                    elapsed_ms=round(tool_ms, 2),
+                    error=result.get("error"),
+                    remaining=tools.remaining_calls,
+                    visible=visible_sources(visible, evidence.by_alias),
+                    truncated=[
+                        s["id"]
+                        for s in visible.get("evidence", [])
+                        if s.get("truncated")
+                    ],
+                )
                 receipt = await client.post(
                     f"{base_url}/turns/{turn.id}/tools/{quote(step.id, safe='')}",
                     headers=headers,
-                    json=evidence.record(result),
+                    json=visible,
                 )
                 receipt.raise_for_status()
+                entry["receipt_ms"] = turn.elapsed_ms()
                 yield step.model_copy(
                     update={
                         "state": "failed" if result.get("error") else "completed",
@@ -302,10 +400,27 @@ async def _run_turn(
                 for_tools = False
                 pending_markup = ""
                 model_calls += 1
+                model_started = time.perf_counter()
                 if "attempt" in frame:
                     yield ChatModelStep(attempt=frame["attempt"], state="running")
                 yield ChatProgress(stage="generating")
             elif event == "end":
+                trace["models"].append(
+                    dict(
+                        attempt=frame["attempt"],
+                        state=frame["state"],
+                        start_ms=round((model_started - turn.started_at) * 1000, 2)
+                        if model_started
+                        else None,
+                        end_ms=turn.elapsed_ms(),
+                        usage=frame.get("usage"),
+                        elapsed_ms=round(
+                            (time.perf_counter() - model_started) * 1000, 2
+                        )
+                        if model_started
+                        else None,
+                    )
+                )
                 yield ChatModelStep(attempt=frame["attempt"], state=frame["state"])
             elif event == "text":
                 text, pending_markup = split_stream_text(pending_markup + frame["text"])
@@ -314,6 +429,7 @@ async def _run_turn(
                         ttft_ms = (time.perf_counter() - turn_started) * 1000
                     yield ChatAnswerDelta(text=text)
             elif event == "done":
+                clock["review_start"] = turn.elapsed_ms()
                 paragraphs, response = await deliver(
                     frame["text"],
                     request,
@@ -321,6 +437,7 @@ async def _run_turn(
                     evidence,
                     session,
                 )
+                clock["review_end"] = turn.elapsed_ms()
                 total_ms = (time.perf_counter() - turn_started) * 1000
                 if ttft_ms is None:
                     ttft_ms = total_ms
@@ -334,6 +451,21 @@ async def _run_turn(
                     tool_total_ms,
                     ttft_ms,
                     total_ms,
+                )
+                trace.update(
+                    draft=safe_text(frame["text"]) if not attachments else None,
+                    citation_numbers=citation_map(
+                        response, evidence.by_alias, context.version_evidence
+                    ),
+                    versions={
+                        k: str(v.version_id)
+                        for k, v in context.version_evidence.items()
+                    },
+                    ttft_ms=round(ttft_ms, 2),
+                    total_ms=round(total_ms, 2),
+                    model_calls=model_calls,
+                    budget=max_tools,
+                    tool_calls=tool_calls,
                 )
                 for paragraph in paragraphs:
                     yield paragraph

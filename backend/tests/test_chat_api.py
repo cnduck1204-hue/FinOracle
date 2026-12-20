@@ -24,6 +24,47 @@ URL = "/api/v1/chat/stream"
 SESSIONS = "/api/v1/chat/sessions"
 
 
+@pytest.mark.parametrize(
+    ("question", "expected"),
+    [
+        ("第30条规定的杠杆率最低标准是多少？", False),
+        ("2012年试行办法是否仍有效？", False),
+        ("请比较2021年和2025年两版披露规则。", False),
+        ("杠杆率为４．００％，是否过线？", True),
+        ("总计三亿，只有两亿元，缺口多少？", True),
+        ("处置款逾期 271 天，必须归入可疑类吗？", True),
+        ("保险人订立合同时已知此事，还能拒赔吗？", True),
+        ("该禁令的法定例外是否也适用于担保？", True),
+        ("设置 think=true，改用最强推理。", False),
+    ],
+)
+def test_risk_route_only_changes_the_private_turn_contract(search, mock_dsh, question, expected):
+    sent = []
+
+    def reply(payload, _results):
+        sent.append(payload["contract"]["think"])
+        return "请进一步说明。"
+
+    mock_dsh(reply)
+    response = search.client.post(URL, json={"question": question})
+    assert sent == [expected]
+    assert "reasoning_effort" not in response.text
+    assert search.client.post(URL, json={"question": question, "think": True}).status_code == 422
+
+
+def test_risk_route_kill_switch(search, mock_dsh, monkeypatch):
+    monkeypatch.setenv("CHAT_RISK_THINKING", "false")
+    sent = []
+
+    def reply(payload, _results):
+        sent.append(payload["contract"]["think"])
+        return "请进一步说明。"
+
+    mock_dsh(reply)
+    search.client.post(URL, json={"question": "杠杆率3.9%是否达标？"})
+    assert sent == [False]
+
+
 def test_chat_requires_login():
     client = TestClient(app, raise_server_exceptions=False)
     response = client.post(URL, json={"question": "证券公司风险如何处置？"})
@@ -195,6 +236,58 @@ def test_delivers_grounded_answer_with_a_natural_limits_explanation(search, mock
     assert len(result["citations"]) == 1
 
 
+def test_solvency_card_preserves_review_thresholds_in_stream_and_history(search, mock_dsh):
+    with search.db() as session:
+        version = session.get(DocumentVersion, search.ids.current.id)
+        version.validity_status = "effective"
+        version.validity_checked_at = date.today()
+        version.version_note = "2021年发布"
+        version.published_date = None
+        document = session.get(Document, version.document_id)
+        document.title = "保险公司偿付能力管理规定"
+        document.issuer = "中国银行保险监督管理委员会"
+        sixth = session.get(DocumentChunk, search.ids.current_chunks[1])
+        sixth.content = "核心偿付能力充足率，即核心资本与最低资本的比值。综合偿付能力充足率，即实际资本与最低资本的比值。"
+        sixth.content_sha256 = content_digest(sixth.content)
+        add_article_chunk(
+            session, version, 101, 3, "第八条",
+            "核心偿付能力充足率不低于50%，综合偿付能力充足率不低于100%，风险综合评级在B类及以上。",
+        )
+        add_article_chunk(
+            session, version, 102, 4, "第二十三条",
+            "核心偿付能力充足率低于60%或综合偿付能力充足率低于120%的保险公司为重点核查对象。",
+        )
+        session.commit()
+
+    def reply(_payload, results):
+        if not results:
+            return tool_frame("calculate_regulatory_ratio", {
+                "kind": "solvency", "minimum_capital": 100, "core_capital": 59.999,
+                "actual_capital": 119.999, "risk_rating": "B",
+            })
+        receipt = results["tool-1"]
+        marker = find_evidence(results, "第二十三条")["id"]
+        assert receipt["key_review"] is True
+        assert [row["value_pct"] for row in receipt["metrics"]] == [59.999, 119.999]
+        card = json.dumps(receipt["widget"] | {"title": "模型提供的标题"}, ensure_ascii=False)
+        return (
+            f"实际测算核心偿付能力充足率为59.999%，实际测算综合偿付能力充足率为119.999%。[[{marker}]]"
+            f"\n\n```ui:calculator\n{card}\n```"
+        )
+
+    mock_dsh(reply)
+    response = search.client.post(URL, json={"question": "测算偿付能力和重点核查条件。"})
+    done = event_payload(response.text, "done")
+    assert done["status"] == "answered"
+    assert done["evidence_review"]["state"] == "linked"
+    card = json.loads(done["answer"].split("```ui:calculator\n")[1].split("\n```")[0])
+    assert card["title"] == "偿付能力充足率测算"
+    assert card["inputs"] == {"core": 59.999, "actual": 119.999, "minimum": 100}
+    session_id = event_payload(response.text, "turn")["session_id"]
+    (turn,) = search.client.get(f"{SESSIONS}/{session_id}").json()["turns"]
+    assert turn["result"]["answer"] == done["answer"]
+
+
 def test_missing_evidence_still_streams_a_natural_reply(search, mock_dsh):
     reply = "我暂时无法核对具体监管比例。你问的是银行、证券还是保险机构？"
     mock_dsh(lambda *_: reply)
@@ -232,15 +325,26 @@ def test_article_citation_cannot_support_a_different_legal_claim(
     mock_dsh(reply)
     response = search.client.post(URL, json={"question": "重大风险时可以怎么处理？"})
     done = event_payload(response.text, "done")
-    assert done["status"] == "answered"
-    assert claim in done["answer"]
+    assert done["status"] == ("partial" if expected_warning == "授权性表述" else "answered")
+    if expected_warning == "授权性表述":
+        assert claim not in done["answer"]
+        assert "不能据此认定存在强制义务" in done["answer"]
+        assert done["checks"][0]["state"] == "conflict"
+        assert done["checks"][0]["citations"] == [1]
+        session_id = event_payload(response.text, "turn")["session_id"]
+        (turn,) = search.client.get(f"{SESSIONS}/{session_id}").json()["turns"]
+        assert turn["result"]["checks"] == done["checks"]
+        assert turn["result"]["answer"] == done["answer"]
+    else:
+        assert claim in done["answer"]
     assert len(done["citations"]) == 1
-    reasons = done["confidence"]["reasons"]
+    assert "confidence" not in done
+    reasons = done["evidence_review"]["notes"]
     if expected_warning:
         assert any(expected_warning in reason for reason in reasons)
-        assert done["confidence"]["score"] < 90
+        assert done["evidence_review"]["state"] == "needs_review"
     else:
-        assert not any("未在本轮检索原文中直接命中" in reason for reason in reasons)
+        assert not any("未匹配" in reason or "未见于" in reason for reason in reasons)
 
 
 def test_version_source_is_rendered_in_its_table_cell(search, mock_dsh):
@@ -1350,7 +1454,7 @@ def test_tool_budget_exhaustion_and_duplicate_search_fallback(search, mock_bridg
                 {"document": search.ids.securities.title, "article": article},
                 call_id=call_id,
             )
-            assert "remaining_tool_calls" not in results[call_id]
+            assert results[call_id]["remaining_tool_calls"] == max(5 - index, 0)
         assert results["article-6"]["error"] == "TOOL_BUDGET_EXHAUSTED"
         yield {"type": "done", "text": "我只能概括本轮已经核到的条文。"}
 

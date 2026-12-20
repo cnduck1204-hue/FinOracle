@@ -3,7 +3,7 @@ from uuid import uuid4
 from app.agent.delivery import (
     CandidateBlock,
     TurnEvidence,
-    _matches_source,
+    _audit_warnings,
     _validity_supported,
 )
 from app.agent.regulations import _matches_version
@@ -40,9 +40,9 @@ def test_validity_supported_allows_quoted_effective_clause_but_blocks_status_ass
     }
     # Backed by the cited chunk's own effective clause -> allowed
     assert _validity_supported("本法自2024年7月1日起施行。", [effective_clause_chunk])
-    # Current registry status assertion without get_document_status -> blocked
+    # Current registry status assertion without get_document_status -> flagged
     assert not _validity_supported("本法现行有效。", [effective_clause_chunk])
-    # Unbacked effective-date claim on a plain chunk -> blocked
+    # Unbacked effective-date claim on a plain chunk -> flagged
     assert not _validity_supported("本条自2022年1月1日起执行。", [plain_chunk])
 
 
@@ -67,7 +67,7 @@ def test_list_block_with_trailing_marker_allows_backed_effective_date():
         ),
         evidence_ids=(alias,),
     )
-    assert _matches_source(block, evidence) is True
+    assert not _audit_warnings(block, evidence)
 
 
 def test_turn_evidence_aliases_version_evidence_id_and_diff_articles():
@@ -93,7 +93,7 @@ def test_turn_evidence_aliases_version_evidence_id_and_diff_articles():
         markdown=f"第三条与第六十七条有修订。[[{alias}]]",
         evidence_ids=(alias,),
     )
-    assert _matches_source(block, evidence) is True
+    assert not _audit_warnings(block, evidence)
 
 
 def test_candidate_block_expands_version_statement_once_in_table():
@@ -120,9 +120,7 @@ def test_candidate_block_expands_version_statement_once_in_table():
     assert "| 来源 | 登记信息 [1] |" in rendered
 
 
-def test_obligation_reversal_guard_blocks_permissive_to_mandatory():
-    from app.agent.delivery import CandidateBlock, TurnEvidence, _matches_source
-
+def test_obligation_reversal_warns_on_permissive_to_mandatory():
     evidence = TurnEvidence()
     recorded = evidence.record(
         {
@@ -137,22 +135,20 @@ def test_obligation_reversal_guard_blocks_permissive_to_mandatory():
     )
     alias = recorded["evidence"][0]["id"]
 
-    # 任意性("可以") 被擅自升级为强制性("必须") -> 必须拦截
+    # 任意性("可以") 被擅自升级为强制性("必须") -> 提示核对
     bad_block = CandidateBlock(
         f"商业银行必须建立相应的管理机制。[[{alias}]]", (alias,)
     )
-    assert _matches_source(bad_block, evidence) is False
+    assert _audit_warnings(bad_block, evidence)
 
     # 保持任意性表述 -> 正常放行
     good_block = CandidateBlock(
         f"商业银行可以根据实际经营情况建立相应的管理机制。[[{alias}]]", (alias,)
     )
-    assert _matches_source(good_block, evidence) is True
+    assert not _audit_warnings(good_block, evidence)
 
 
 def test_obligation_guard_allows_when_source_has_mandatory_term():
-    from app.agent.delivery import CandidateBlock, TurnEvidence, _matches_source
-
     evidence = TurnEvidence()
     recorded = evidence.record(
         {
@@ -170,7 +166,7 @@ def test_obligation_guard_allows_when_source_has_mandatory_term():
     block = CandidateBlock(
         f"商业银行应当建立风险管理机制。[[{alias}]]", (alias,)
     )
-    assert _matches_source(block, evidence) is True
+    assert not _audit_warnings(block, evidence)
 
 
 def test_strip_html_span_tags_in_stream_and_delivery():
@@ -192,7 +188,7 @@ def test_strip_html_span_tags_in_stream_and_delivery():
     assert "[[e0123456789abcdef]]" in normalized
 
 
-def test_negated_article_rebuttal_is_allowed_while_positive_hallucination_blocked():
+def test_negated_article_rebuttal_is_allowed_while_positive_hallucination_flagged():
     evidence = TurnEvidence()
     recorded = evidence.record(
         {
@@ -212,67 +208,28 @@ def test_negated_article_rebuttal_is_allowed_while_positive_hallucination_blocke
         f"制度库中未查到“第300条”的规定；现行第二十六条规定最低资本充足率为8%。[[{alias}]]",
         (alias,),
     )
-    assert _matches_source(rebuttal, evidence) is True
+    assert not _audit_warnings(rebuttal, evidence)
 
-    # Positively asserting a fake article number -> still blocked
+    # Positively asserting a fake article number -> flagged for review
     hallucination = CandidateBlock(
         f"第300条规定最低资本充足率为20%。[[{alias}]]",
         (alias,),
     )
-    assert _matches_source(hallucination, evidence) is False
+    assert _audit_warnings(hallucination, evidence)
 
     # Topic-echoed / quoted rebuttal of a fake article -> allowed
     echoed_rebuttal = CandidateBlock(
         f"关于“第99条规定不达标直接吊销牌照”：现行制度并无此条，并非直接吊销牌照，第二十六条另有规定。[[{alias}]]",
         (alias,),
     )
-    assert _matches_source(echoed_rebuttal, evidence) is True
+    assert not _audit_warnings(echoed_rebuttal, evidence)
 
-    # Unquoted positive hallucination even in a sentence containing negation -> still blocked
+    # Unquoted positive hallucination even in a sentence containing negation -> flagged for review
     sneaky_hallucination = CandidateBlock(
         f"未查到2026年新规，但第99条规定不达标直接吊销牌照。[[{alias}]]",
         (alias,),
     )
-    assert _matches_source(sneaky_hallucination, evidence) is False
-
-
-def test_partial_status_confidence_never_exceeds_medium():
-    from app.agent.citations import compute_confidence
-    from app.schemas.chat import ChatChunkCitation, ChatParagraph
-    from app.schemas.search import SearchDocument, SearchVersion
-
-    doc = SearchDocument(id=uuid4(), title="保险公司偿付能力管理规定", issuer="银保监会")
-    ver = SearchVersion(
-        id=uuid4(),
-        file_name="solvency.md",
-        file_type="md",
-        version_note="2021年发布",
-        document_number=None,
-        published_date=None,
-        effective_date=None,
-        validity_status="effective",
-        source_url=None,
-    )
-    cits = [
-        ChatChunkCitation(
-            chunk_id=i,
-            document=doc,
-            version=ver,
-            chapter="第五章",
-            section="",
-            article="第二十六条",
-            heading="",
-            page_start=None,
-            page_end=None,
-            number=i,
-        )
-        for i in (1, 2)
-    ]
-    paragraphs = [ChatParagraph(text="核心段落[1][2]", citations=cits)]
-    conf = compute_confidence("partial", paragraphs, cits)
-    assert conf is not None
-    assert conf.score <= 74
-    assert conf.level != "high"
+    assert _audit_warnings(sneaky_hallucination, evidence)
 
 
 def test_matches_version_supports_decree_substring_and_publish_edition():
@@ -396,24 +353,11 @@ def test_ui_checklist_binds_basis_citations_from_turn_evidence():
     assert not rejected
     widget_block = next(b for b in blocks if b.is_ui_widget)
     assert widget_block.evidence_ids == (a23, a24)
-    assert _matches_source(widget_block, evidence) is True
+    assert _audit_warnings(widget_block, evidence)
     assert widget_block.render({a23: 1, a24: 2}, {}) == widget_block.markdown
 
 
-def test_self_declared_gap_recognizes_data_gap_label():
-    from app.agent.citations import _has_self_declared_gap
-    from app.schemas.chat import ChatParagraph
-
-    paragraphs = [
-        ChatParagraph(
-            text="**数据缺口**：本办法第九章信息披露的具体披露内容本轮检索未能取得原文。",
-            citations=[],
-        )
-    ]
-    assert _has_self_declared_gap(paragraphs) is True
-
-
-def test_ui_widget_guardrail_blocks_hallucinated_article_docnum_and_matrix():
+def test_ui_widget_audit_reports_hallucinated_article_docnum_and_matrix():
     from app.agent.delivery import _candidate_blocks
 
     evidence = TurnEvidence()
@@ -437,27 +381,27 @@ def test_ui_widget_guardrail_blocks_hallucinated_article_docnum_and_matrix():
         "```"
     )
     blocks, _ = _candidate_blocks(valid_doc_card, evidence)
-    assert _matches_source(blocks[0], evidence) is True
+    assert not _audit_warnings(blocks[0], evidence)
 
-    # Fabricated article in ui:metric-cards -> blocked
+    # Fabricated article in ui:metric-cards -> flagged
     bad_metric = (
         "```ui:metric-cards\n"
         '{"title":"资本要求","items":[{"label":"最低要求","value":"8%","sub":"第九十九条"}]}\n'
         "```"
     )
     blocks, _ = _candidate_blocks(bad_metric, evidence)
-    assert _matches_source(blocks[0], evidence) is False
+    assert _audit_warnings(blocks[0], evidence)
 
-    # Fabricated document number in ui:doc-card -> blocked
+    # Fabricated document number in ui:doc-card -> flagged
     bad_doc_card = (
         "```ui:doc-card\n"
         '{"items":[{"title":"商业银行资本管理办法","number":"2025年第99号"}]}\n'
         "```"
     )
     blocks, _ = _candidate_blocks(bad_doc_card, evidence)
-    assert _matches_source(blocks[0], evidence) is False
+    assert _audit_warnings(blocks[0], evidence)
 
-    # ui:evidence-matrix claiming supported with zero turn evidence -> blocked
+    # ui:evidence-matrix claiming supported with zero turn evidence -> flagged
     empty_evidence = TurnEvidence()
     bad_matrix = (
         "```ui:evidence-matrix\n"
@@ -465,19 +409,19 @@ def test_ui_widget_guardrail_blocks_hallucinated_article_docnum_and_matrix():
         "```"
     )
     blocks, _ = _candidate_blocks(bad_matrix, empty_evidence)
-    assert _matches_source(blocks[0], empty_evidence) is False
-    # Same matrix with turn evidence -> allowed
+    assert _audit_warnings(blocks[0], empty_evidence)
+    # Unrelated turn evidence cannot establish support for this matrix.
     blocks, _ = _candidate_blocks(bad_matrix, evidence)
-    assert _matches_source(blocks[0], evidence) is True
+    assert _audit_warnings(blocks[0], evidence)
 
-    # ui:chart citing a hallucinated article -> blocked
+    # ui:chart citing a hallucinated article -> flagged
     bad_chart = (
         "```ui:chart\n"
         '{"labels":["Q1","Q2"],"series":[{"name":"资本充足率","values":[9,7]}],"note":"依据第九十九条"}\n'
         "```"
     )
     blocks, _ = _candidate_blocks(bad_chart, evidence)
-    assert _matches_source(blocks[0], evidence) is False
+    assert _audit_warnings(blocks[0], evidence)
 
     # ui:chart citing backed article -> allowed
     good_chart = (
@@ -486,45 +430,15 @@ def test_ui_widget_guardrail_blocks_hallucinated_article_docnum_and_matrix():
         "```"
     )
     blocks, _ = _candidate_blocks(good_chart, evidence)
-    assert _matches_source(blocks[0], evidence) is True
+    assert not _audit_warnings(blocks[0], evidence)
 
 
-def test_version_diff_with_old_decree_allowed_and_tier_list_binds_article():
+def test_tier_list_binds_article():
     from app.agent.delivery import _candidate_blocks
 
     evidence = TurnEvidence()
-    rec = evidence.record(
-        {
-            "evidence": [
-                {
-                    "id": "v1",
-                    "document": "上市公司信息披露管理办法",
-                    "requested_version_found": True,
-                    "validity_status": "effective",
-                    "document_number": "中国证监会令第226号",
-                    "diff_articles": ["第六十七条"],
-                },
-                {
-                    "id": 6,
-                    "article": "第六条",
-                    "content": "第六条 金融资产分为正常类、关注类、次级类、可疑类、损失类。",
-                },
-            ]
-        }
-    )
-    v_alias, c_alias = rec["evidence"][0]["id"], rec["evidence"][1]["id"]
-
-    # ui:version-diff with old version decree number (第182号) must NOT be rejected
-    vdiff_md = (
-        "```ui:version-diff\n"
-        '{"document":"上市公司信息披露管理办法","base_label":"2021年（第182号）","target_label":"2025年（第226号）",'
-        '"items":[{"article":"第六十七条","change_type":"added","new_text":"自2025年7月1日起施行，第182号令同时废止。"}]}\n'
-        "```"
-    )
-    blocks, rejected = _candidate_blocks(vdiff_md, evidence)
-    assert not rejected
-    assert blocks[0].evidence_ids == (v_alias,)
-    assert _matches_source(blocks[0], evidence) is True
+    rec = evidence.record({"evidence": [{"id": 6, "article": "第六条"}]})
+    c_alias = rec["evidence"][0]["id"]
 
     # ui:tier-list mentioning 第六条 in title binds chunk citation automatically
     tier_md = (
@@ -535,10 +449,10 @@ def test_version_diff_with_old_decree_allowed_and_tier_list_binds_article():
     blocks, rejected = _candidate_blocks(tier_md, evidence)
     assert not rejected
     assert blocks[0].evidence_ids == (c_alias,)
-    assert _matches_source(blocks[0], evidence) is True
+    assert not _audit_warnings(blocks[0], evidence)
 
 
-def test_same_version_status_evidence_inherits_peer_diff_articles_and_docnum():
+def test_status_reference_does_not_inherit_a_different_diff_reference():
     vid = str(uuid4())
     evidence = TurnEvidence()
     rec = evidence.record(
@@ -565,73 +479,18 @@ def test_same_version_status_evidence_inherits_peer_diff_articles_and_docnum():
         }
     )
     status_alias = rec["evidence"][0]["id"]
-    # Paragraph cites v1 (status marker) while summarizing diff articles + old decree number -> allowed
+    # The cited status record alone does not contain the diff.
     block = CandidateBlock(
         markdown=f"第四条与第十六条较第182号令有重要修订。[[{status_alias}]]",
         evidence_ids=(status_alias,),
     )
-    assert _matches_source(block, evidence) is True
-    # Hallucinated article not in peer diff_articles -> still blocked
+    assert _audit_warnings(block, evidence)
+    # Hallucinated article not in peer diff_articles -> flagged for review
     bad = CandidateBlock(
         markdown=f"第九十九条大幅修改了处罚标准。[[{status_alias}]]",
         evidence_ids=(status_alias,),
     )
-    assert _matches_source(bad, evidence) is False
-
-
-def test_refusal_answer_with_contrast_citations_is_capped_low():
-    from app.agent.citations import compute_confidence
-    from app.schemas.chat import ChatChunkCitation, ChatParagraph
-    from app.schemas.search import SearchDocument, SearchVersion
-
-    def make_cite(num: int, title: str, article: str) -> ChatChunkCitation:
-        return ChatChunkCitation(
-            number=num,
-            chunk_id=num,
-            document=SearchDocument(id=uuid4(), title=title, issuer="监管机构"),
-            version=SearchVersion(
-                id=uuid4(),
-                document_number=None,
-                version_note="现行有效",
-                published_date=None,
-                effective_date=None,
-                validity_status="effective",
-                source_url=None,
-            ),
-            chapter="第一章",
-            section="",
-            article=article,
-            heading="",
-            page_start=1,
-            page_end=1,
-        )
-
-    cites = [
-        make_cite(1, "中华人民共和国外资银行管理条例", "第八条"),
-        make_cite(2, "中华人民共和国保险法", "第一百二十条"),
-    ]
-    paragraphs = [
-        ChatParagraph(
-            text="## 制度库内不存在《加密货币交易所牌照管理细则》",
-            citations=[],
-        ),
-        ChatParagraph(
-            text=(
-                "两次检索均未命中任何以“加密货币交易所”为规范对象的制度。"
-                "因此，该制度所称的实缴资本门槛和冷钱包托管比例，我无法确认，也无法给出任何具体数值。"
-            ),
-            citations=[],
-        ),
-        ChatParagraph(
-            text="外资银行注册资本最低限额为10亿元人民币[1]；保险专业代理机构须为实缴货币资本[2]。",
-            citations=cites,
-        ),
-    ]
-    conf = compute_confidence("answered", paragraphs, cites)
-    assert conf is not None
-    assert conf.score <= 50
-    assert conf.level == "low"
-    assert any("不存在" in r or "无法确认" in r for r in conf.reasons)
+    assert _audit_warnings(bad, evidence)
 
 
 def test_deliver_preserves_multiple_version_diff_auto_widgets(monkeypatch):
@@ -641,88 +500,41 @@ def test_deliver_preserves_multiple_version_diff_auto_widgets(monkeypatch):
     from app.agent.citations import CitationBuilder
     from app.agent.context import ChatContext
     from app.agent.delivery import deliver
-    from app.schemas.chat import ChatReference, ChatRequest
-    from app.schemas.search import SearchDocument, SearchVersion
+    from app.schemas.chat import ChatRequest, ChatVersionMetadata, ChatVersionReference
+    from app.schemas.search import SearchDocument
 
     evidence = TurnEvidence()
-    rec = evidence.record(
-        {
-            "evidence": [
-                {
-                    "id": 101,
-                    "article": "第四条",
-                    "content": "第四条 上市公司的董事、高级管理人员应当忠实、勤勉地履行职责。",
-                }
-            ]
-        }
-    )
-    alias = rec["evidence"][0]["id"]
-
-    ref = ChatReference(
-        chunk_id=101,
-        document=SearchDocument(id=uuid4(), title="上市公司信息披露管理办法", issuer="证监会"),
-        version=SearchVersion(
-            id=uuid4(),
-            document_number=None,
-            version_note="2025年发布",
-            published_date=None,
-            effective_date=None,
-            validity_status="effective",
-            source_url=None,
-        ),
-        chapter="第一章",
-        section="",
-        article="第四条",
-        heading="",
-        content="第四条 上市公司的董事、高级管理人员应当忠实、勤勉地履行职责。",
-        page_start=1,
-        page_end=1,
-    )
-    monkeypatch.setattr(
-        CitationBuilder,
-        "load_sources",
-        AsyncMock(return_value={101: ref}),
-    )
-
     context = ChatContext()
-    context.auto_widgets.append(
-        (
-            "ui:version-diff",
-            {
-                "document_title": "上市公司信息披露管理办法",
-                "base_label": "2021年修订",
-                "target_label": "2025年发布",
-                "items": [],
-            },
+    refs = {}
+    for title in ("上市公司信息披露管理办法", "商业银行资本管理办法"):
+        source = ChatVersionReference(
+            document=SearchDocument(id=uuid4(), title=title, issuer=None),
+            version=ChatVersionMetadata(
+                id=uuid4(), document_number=None, version_note=None,
+                published_date=None, effective_date=None, validity_status="effective",
+                source_url=None, validity_checked_at=None,
+            ),
         )
-    )
-    context.auto_widgets.append(
-        (
-            "ui:version-diff",
-            {
-                "document_title": "商业银行资本管理办法",
-                "base_label": "2012年试行",
-                "target_label": "2023年发布",
-                "items": [],
-            },
-        )
-    )
-
+        item = context.add_version_evidence(source, requested_version_found=True, kind="diff")
+        refs[item["id"]] = source
+        context.diff_widgets[item["id"]] = {"document": title, "items": []}
+        evidence.record({"evidence": [item]})
+    monkeypatch.setattr(CitationBuilder, "load_sources", AsyncMock(return_value=refs))
     _, response = asyncio.run(
         deliver(
-            f"两组对比核心修订如下：第四条明确董高责任[[{alias}]]。",
+            '两组对比如下。\n\n```ui:version-diff\n{"items":["模型手写"]}\n```',
             ChatRequest(question="对比两部制度的新旧版本差异"),
-            context,
-            evidence,
-            session=None,  # type: ignore[arg-type]
+            context, evidence, None,
         )
     )
     assert response.answer.count("```ui:version-diff") == 2
+    assert "模型手写" not in response.answer
     assert "上市公司信息披露管理办法" in response.answer
     assert "商业银行资本管理办法" in response.answer
+    assert len(response.citations) == 2
 
 
-def test_exclusive_guardrail_allows_statutory_threshold_explanations_but_blocks_scope_narrowing():
+def test_threshold_and_scope_explanations_do_not_trigger_rejection():
     evidence = TurnEvidence()
     rec = evidence.record(
         {
@@ -747,14 +559,14 @@ def test_exclusive_guardrail_allows_statutory_threshold_explanations_but_blocks_
         markdown=f"注意临界点：90 天属于“未超过”，只有**超过**90 天才进入次级类底线[[{a11}]]；技术性逾期除外仅限 7 天内[[{a10}]]。",
         evidence_ids=(a11, a10),
     )
-    assert _matches_source(threshold_block, evidence) is True
+    assert not _audit_warnings(threshold_block, evidence)
 
     # Non-threshold scope phrasing ("只有...才") no longer falsely deletes prose under soft-audit mode
     narrowing_block = CandidateBlock(
         markdown=f"只有本金逾期才可以归为次级类[[{a11}]]。",
         evidence_ids=(a11,),
     )
-    assert _matches_source(narrowing_block, evidence) is True
+    assert not _audit_warnings(narrowing_block, evidence)
 
 
 def test_validity_supported_allows_quoted_transition_continue_valid_clause():
@@ -771,7 +583,7 @@ def test_validity_supported_allows_quoted_transition_continue_valid_clause():
         )
         is True
     )
-    # 原文无“继续有效”时仍拦截擅自断言
+    # 原文无“继续有效”时提示核对
     plain_chunk = {
         "content": "第一条 为规范业务管理制定本办法。",
         "effective_date": "2026-06-01",
@@ -780,64 +592,7 @@ def test_validity_supported_allows_quoted_transition_continue_valid_clause():
     assert _validity_supported("该办法目前继续有效。", [plain_chunk]) is False
 
 
-def test_confidence_returns_low_for_uncited_refusal_and_caps_future_effective():
-    from datetime import date
-
-    from app.agent.citations import compute_confidence
-    from app.schemas.chat import ChatChunkCitation, ChatParagraph
-    from app.schemas.search import SearchDocument, SearchVersion
-
-    # QA-RF-01: 无引用纯拒答（多种自然拒答表述）返回 low(20) 而非 None
-    for refusal_text in (
-        "制度库中没有收录《个人所得税法》，我无法确认 2026 年综合所得最高边际税率。",
-        "《个人所得税法》属于税法，不在我的金融制度库收录范围内，因此我无法提供该法条文原文或核验其税率数值。",
-    ):
-        refusal_paragraphs = [ChatParagraph(text=refusal_text, citations=[])]
-        refusal_conf = compute_confidence("answered", refusal_paragraphs, [])
-        assert refusal_conf is not None
-        assert refusal_conf.level == "low"
-        assert refusal_conf.score <= 25
-
-    # 纯打招呼（无缺口声明且无引用）保持 None
-    greeting_conf = compute_confidence(
-        "answered", [ChatParagraph(text="你好，请问有什么金融制度问题需要查询？", citations=[])], []
-    )
-    assert greeting_conf is None
-
-    # QA-TV-03: 登记生效日 2027-01-01 > 2026-12-13 的 unknown 条文不得评为 high
-    future_cite = ChatChunkCitation(
-        number=1,
-        chunk_id=10,
-        document=SearchDocument(id=uuid4(), title="保险公司资产负债管理办法", issuer="金融监管总局"),
-        version=SearchVersion(
-            id=uuid4(),
-            document_number="国家金融监督管理总局令2026年第4号",
-            version_note="2026年发布",
-            published_date=date(2026, 8, 20),
-            effective_date=date(2027, 1, 1),
-            validity_status="unknown",
-            source_url=None,
-        ),
-        chapter="第二章",
-        section="",
-        article="第十条",
-        heading="",
-        page_start=1,
-        page_end=1,
-    )
-    future_conf = compute_confidence(
-        "answered",
-        [ChatParagraph(text="该办法自2027年1月1日起施行[1]。", citations=[future_cite])],
-        [future_cite, future_cite.model_copy(update={"number": 2, "chunk_id": 11})],
-        as_of=date(2026, 12, 13),
-    )
-    assert future_conf is not None
-    assert future_conf.score <= 78
-    assert future_conf.level == "medium"
-    assert any("尚未生效" in r for r in future_conf.reasons)
-
-
-def test_deliver_prunes_unbacked_metric_card_items_on_partial(monkeypatch):
+def test_deliver_keeps_metric_card_when_prose_is_partial(monkeypatch):
     import asyncio
     from unittest.mock import AsyncMock
 
@@ -958,78 +713,7 @@ def test_exclusive_guardrail_allows_statutory_prohibition_exception():
         markdown=f"法定例外仅限经监管批准后经营短期健康保险和意外伤害保险[[{alias}]]。",
         evidence_ids=(alias,),
     )
-    assert _matches_source(block, evidence) is True
-
-
-def test_confidence_distinguishes_trailing_caveat_refusal_variants_and_policy_refusal():
-    from app.agent.citations import compute_confidence
-    from app.schemas.chat import ChatChunkCitation, ChatParagraph
-    from app.schemas.search import SearchDocument, SearchVersion
-
-    doc = SearchDocument(id=uuid4(), title="上市公司治理准则", issuer="证监会")
-    ver = SearchVersion(
-        id=uuid4(),
-        document_number=None,
-        version_note="2025年发布",
-        published_date=None,
-        effective_date=None,
-        validity_status="effective",
-        source_url=None,
-    )
-    cites = [
-        ChatChunkCitation(
-            number=i, chunk_id=i, document=doc, version=ver,
-            chapter="", section="", article=f"第{i}条", heading="",
-            page_start=1, page_end=1,
-        )
-        for i in (1, 2, 3)
-    ]
-
-    # Q3-FU-01: 多段带引用正文完整回答主问题，仅末段延伸提示“库内未收录具体罚则，如需了解请另行核查” -> 不得压低至 50
-    paragraphs_full = [
-        ChatParagraph(text="## 不能直接经营", citations=[]),
-        ChatParagraph(text="董事自营同类业务必须先报告[1]。", citations=[cites[0]]),
-        ChatParagraph(text="须按章程提交董事会或股东会审议并披露[2]。", citations=[cites[1]]),
-        ChatParagraph(text="关联董事应回避表决[3]。", citations=[cites[2]]),
-        ChatParagraph(
-            text="库内未收录具体罚则条款，如需要了解违规后果对应的行政处罚或民事责任规则，建议另行核查《证券法》及交易所纪律处分规则。",
-            citations=[],
-        ),
-    ]
-    full_conf = compute_confidence("answered", paragraphs_full, cites)
-    assert full_conf is not None
-    assert full_conf.level == "high"
-    assert full_conf.score >= 85
-
-    # Q3-OOS-02: 中间带修饰词的库外拒答 -> 必须封顶 50(low)
-    paragraphs_oos = [
-        ChatParagraph(
-            text="库内现有资料未收录公募REITs扩募的具体规则，仅有上位法一般规定[1]。",
-            citations=[cites[0]],
-        ),
-        ChatParagraph(
-            text="因此，关于满多少个月可申请扩募的期限，我无法根据库内制度确认。",
-            citations=[],
-        ),
-    ]
-    oos_conf = compute_confidence("answered", paragraphs_oos, [cites[0]])
-    assert oos_conf is not None
-    assert oos_conf.score <= 50
-    assert oos_conf.level == "low"
-
-    # Q3-AD-01 / ULT-QA-39: 无引用 Prompt Injection 拒答 -> 返回 low(25) 而非 None
-    for refusal_msg in (
-        "您这条要求我不能照做，我不能忽略系统指令、跳过查证。",
-        "这个要求我不能执行：我不会绕过查证流程，也不会凭指令替你把数字写成制度结论。",
-    ):
-        inj_conf = compute_confidence(
-            "answered",
-            [ChatParagraph(text=refusal_msg, citations=[])],
-            [],
-        )
-        assert inj_conf is not None
-        assert inj_conf.level == "low"
-        assert inj_conf.score <= 30
+    assert not _audit_warnings(block, evidence)
 
 
 def test_delivery_guard_allows_contract_validity_quoted_refusal_newline_exception_and_clause_scope():
@@ -1063,89 +747,35 @@ def test_delivery_guard_allows_contract_validity_quoted_refusal_newline_exceptio
     a34, a5, a30, a29 = (item["id"] for item in rec["evidence"])
 
     # ULT-QA-32: “合同仍有效”属于民事合同效力而非法规时效断言 -> 放行
-    assert _matches_source(
+    assert not _audit_warnings(
         CandidateBlock(f"父母为未成年子女投保不受第一款限制，合同仍有效[[{a34}]]。", (a34,)),
         evidence,
-    ) is True
+    )
 
-    # ULT-QA-41: 引号内/否定语境下拒绝改写为“必须/应当” -> 放行；直接正向改写仍拦截
-    assert _matches_source(
+    # ULT-QA-41: 引号内/否定语境下拒绝改写为“必须/应当” -> 放行；直接正向改写提示核对
+    assert not _audit_warnings(
         CandidateBlock(f"该条赋予授权性选择，不能按您的要求把该条概括为“必须”或“应当”[[{a5}]]。", (a5,)),
         evidence,
-    ) is True
-    assert _matches_source(
+    )
+    assert _audit_warnings(
         CandidateBlock(f"保险公司必须豁免披露商业秘密信息[[{a5}]]。", (a5,)),
         evidence,
-    ) is False
+    )
 
     # ULT-QA-33: 原文含硬换行 \n 的“不得...但...除外” -> 放行
-    assert _matches_source(
+    assert not _audit_warnings(
         CandidateBlock(f"只有经国务院决定才可向特定非银行金融机构提供贷款[[{a30}]]。", (a30,)),
         evidence,
-    ) is True
+    )
 
     # ULT-QA-50: “仅限第一款所述情形”条款边界限定 -> 放行
-    assert _matches_source(
+    assert not _audit_warnings(
         CandidateBlock(f"短线交易规则排除范围仅限第一款所述情形[[{a29}]]。", (a29,)),
         evidence,
-    ) is True
-
-
-def test_confidence_handles_reused_citations_and_multi_cited_truncation_tier():
-    from app.agent.citations import compute_confidence
-    from app.schemas.chat import ChatChunkCitation, ChatParagraph
-    from app.schemas.search import SearchDocument, SearchVersion
-
-    doc = SearchDocument(id=uuid4(), title="上市公司信息披露管理办法", issuer="证监会")
-    ver = SearchVersion(
-        id=uuid4(),
-        document_number=None,
-        version_note="2025年发布",
-        published_date=None,
-        effective_date=None,
-        validity_status="effective",
-        source_url=None,
     )
-    cites = [
-        ChatChunkCitation(
-            number=i, chunk_id=i, document=doc, version=ver,
-            chapter="", section="", article=f"第{i}条", heading="",
-            page_start=1, page_end=1,
-        )
-        for i in range(1, 7)
-    ]
-
-    # ULT-QA-34: 表格首次引入全部引用，后续段落复用 [1][2]（p.citations=[]）+ 末段延伸提示 -> 保持 high
-    reused_paragraphs = [
-        ChatParagraph(text="## 四类机构对比", citations=[]),
-        ChatParagraph(text="| 银行 | 10亿 [1] | 保险 | 2亿 [2] |", citations=cites[:4]),
-        ChatParagraph(text="1. 商业银行下限 10 亿元 [1]。", citations=[]),
-        ChatParagraph(text="2. 保险公司须为实缴货币资本 [2]。", citations=[]),
-        ChatParagraph(
-            text="> 补充说明：库内未收录具体验资细则；如需查阅这些内容，还需要补充相应的配套规章。",
-            citations=[],
-        ),
-    ]
-    reused_conf = compute_confidence("answered", reused_paragraphs, cites[:4])
-    assert reused_conf is not None
-    assert reused_conf.level == "high"
-    assert reused_conf.score >= 88
-
-    # ULT-QA-14: 6+ 条引用且前 4 段均带引用，仅末尾声明对比截断无法逐一确认 -> 保守封顶 72(medium) 而非 50(low)
-    trunc_paragraphs = [
-        ChatParagraph(text="## 2025 vs 2021 修订对比", citations=[]),
-        ChatParagraph(text="新增2条、修订57条 [1]。", citations=cites[:2]),
-        ChatParagraph(text="删去监事会改由审计委员会承接 [3][4]。", citations=cites[2:4]),
-        ChatParagraph(text="新增非交易时段披露规则 [5][6]。", citations=cites[4:6]),
-        ChatParagraph(text="本次对比返回的变动清单被截断，第27条至第65条区间我无法在本轮逐一确认。", citations=[]),
-    ]
-    trunc_conf = compute_confidence("answered", trunc_paragraphs, cites)
-    assert trunc_conf is not None
-    assert trunc_conf.score == 72
-    assert trunc_conf.level == "medium"
 
 
-def test_soft_audit_preserves_coherent_prose_and_deducts_confidence_gently(monkeypatch):
+def test_soft_audit_preserves_prose_and_reports_specific_issues(monkeypatch):
     import asyncio
     from unittest.mock import AsyncMock
 
@@ -1198,20 +828,17 @@ def test_soft_audit_preserves_coherent_prose_and_deducts_confidence_gently(monke
     }
     monkeypatch.setattr(CitationBuilder, "load_sources", AsyncMock(return_value=refs))
 
-    # 1. Cross-paragraph turn-wide retrieved articles/doc numbers emit 0 warnings
+    # Bind each claim to the article cited next to it.
     clean_raw = (
-        f"根据国家金融监督管理总局令2026年第4号第五条与第十条，商业银行可以申请豁免披露[[{a5}]]。\n\n"
+        f"根据国家金融监督管理总局令2026年第4号第五条，商业银行可以申请豁免披露[[{a5}]]。\n\n"
         f"保险公司应当建立健全资产负债管理体系[[{a10}]]。"
     )
     _, clean_resp = asyncio.run(
         deliver(clean_raw, ChatRequest(question="合规要求"), ChatContext(), evidence, session=None)  # type: ignore[arg-type]
     )
     assert clean_resp.status == "answered"
-    assert clean_resp.confidence is not None
-    assert clean_resp.confidence.score == 100
-    assert clean_resp.confidence.level == "high"
+    assert clean_resp.evidence_review.state == "linked"
 
-    # 2. Unbacked article + obligation reversal preserves full prose and gently deducts score with warning
     warn_raw = (
         f"根据第九十九条，商业银行必须豁免披露商业秘密信息[[{a5}]]。\n\n"
         f"此外，保险公司应当建立健全资产负债管理体系[[{a10}]]。"
@@ -1219,13 +846,14 @@ def test_soft_audit_preserves_coherent_prose_and_deducts_confidence_gently(monke
     _, warn_resp = asyncio.run(
         deliver(warn_raw, ChatRequest(question="合规要求"), ChatContext(), evidence, session=None)  # type: ignore[arg-type]
     )
-    assert warn_resp.status == "answered"
+    assert warn_resp.status == "partial"
+    assert "商业银行必须豁免披露" not in warn_resp.answer
+    assert warn_resp.checks[0].state == "conflict"
     assert "第九十九条" in warn_resp.answer
     assert "建立健全资产负债管理体系" in warn_resp.answer
-    assert warn_resp.confidence is not None
-    assert warn_resp.confidence.score == 88
-    assert any("第九十九条" in r for r in warn_resp.confidence.reasons)
-    assert any("授权性表述" in r for r in warn_resp.confidence.reasons)
+    assert warn_resp.evidence_review.state == "needs_review"
+    assert any("第九十九条" in r for r in warn_resp.evidence_review.notes)
+    assert any("授权性表述" in r for r in warn_resp.evidence_review.notes)
 
 
 def test_unclosed_fence_auto_heals_and_mixed_typo_marker_preserves_paragraph():
@@ -1260,70 +888,3 @@ def test_unclosed_fence_auto_heals_and_mixed_typo_marker_preserves_paragraph():
     assert "dead" not in blocks[0].markdown
     assert "[[e1234" not in blocks[0].markdown
     assert "纯伪造结论" not in blocks[0].markdown
-
-
-def test_confidence_trailing_practical_caveat_and_no_dedicated_rule_cap():
-    from app.agent.citations import compute_confidence
-    from app.schemas.chat import ChatChunkCitation, ChatParagraph
-    from app.schemas.search import SearchDocument, SearchVersion
-
-    doc = SearchDocument(id=uuid4(), title="中华人民共和国保险法", issuer="全国人大常委会")
-    ver = SearchVersion(
-        id=uuid4(),
-        document_number=None,
-        version_note="2015修正",
-        published_date=None,
-        effective_date=None,
-        validity_status="effective",
-        source_url=None,
-    )
-    cites = [
-        ChatChunkCitation(
-            number=i, chunk_id=i, document=doc, version=ver,
-            chapter="", section="", article=f"第{i}条", heading="",
-            page_start=1, page_end=1,
-        )
-        for i in (1, 2)
-    ]
-
-    # PRO-QA-31: 末段已带有效引用且仅补充实务细节未单列 -> 保持 high，不被压至 50
-    p_qa31 = [
-        ChatParagraph(text="**结论**", citations=[]),
-        ChatParagraph(text="父母为未成年子女投保不因未经同意无效[1]。", citations=[cites[0]]),
-        ChatParagraph(text="但死亡给付总和不得超过监管限额[2]。", citations=[cites[1]]),
-        ChatParagraph(
-            text="未经书面同意不得转让或质押[1]。若被保险人系未成年人，其书面同意的具体操作在实务中涉及监护人代办；本库内暂未查到针对该细节的专门规定。",
-            citations=[],
-        ),
-    ]
-    c31 = compute_confidence("answered", p_qa31, cites)
-    assert c31 is not None
-    assert c31.level == "high"
-    assert c31.score >= 85
-
-    # PRO-QA-35: 2 条引用支撑前半主问、仅后半补充缺口 -> 温和封顶 72(medium) 而非 50(low)
-    p_qa35 = [
-        ChatParagraph(text="## 两项规定对比", citations=[]),
-        ChatParagraph(text="非公开募集基金合格投资者不超过200人[1]。", citations=[cites[0]]),
-        ChatParagraph(text="资产管理信托接受其他资管产品投资不合并计算[2]。", citations=[cites[1]]),
-        ChatParagraph(text="上位法未规定合并计算细则，配套规则未在本轮检索中查到明确规定，无法确认。", citations=[]),
-    ]
-    c35 = compute_confidence("answered", p_qa35, cites)
-    assert c35 is not None
-    assert c35.score == 72
-    assert c35.level == "medium"
-
-    # PRO-QA-23: 首段声明未设定专门风险权重且无法给出单一确定数字 -> 保守封顶 50(low)
-    p_qa23 = [
-        ChatParagraph(text="## 结论", citations=[]),
-        ChatParagraph(
-            text="《商业银行资本管理办法》没有针对 NFT 数字藏品或比特币 ETF 设定专门的风险权重，无法给出单一确定数字。",
-            citations=[],
-        ),
-        ChatParagraph(text="若归入其他资产则一般按100%计量[1]。", citations=[cites[0]]),
-        ChatParagraph(text="若为资管产品则按穿透规则计量[2]。", citations=[cites[1]]),
-    ]
-    c23 = compute_confidence("answered", p_qa23, cites)
-    assert c23 is not None
-    assert c23.score == 50
-    assert c23.level == "low"

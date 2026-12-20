@@ -25,6 +25,7 @@ class RequestContextMiddleware(BaseHTTPMiddleware):
         request_id = create_request_id(request)
         request.state.request_id = request_id
         start_time = time.perf_counter()
+        request.state.started_at = start_time
 
         try:
             response = await call_next(request)

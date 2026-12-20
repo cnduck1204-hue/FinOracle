@@ -101,6 +101,16 @@
 
 `/chat/stream` 事件依次包含 `turn`、`model`、`tool`、`progress`、`answer_delta`、`paragraph`、`done`（或 `error`）。架构细节见 [LLM 架构](llm-architecture.md)。
 
+聊天的 `done` 及会话历史中的 `result` 使用可选字段 `evidence_review`。它含 `state` 和字符串数组 `notes`。交付完整性仍由 `status` 表示，两者独立。客户端应以 `done.answer` 替换流式预览，并按 `citations[].number` 打开出处。
+
+| `evidence_review.state` | 界面 | 含义 |
+| --- | --- | --- |
+| `linked` | 引用可追溯 | 已找到发布范围内的引用，未发现已知核对项。结论是否成立及具体适用性仍需阅读原文。 |
+| `needs_review` | 依据待核对 | 已有可追溯引用，`notes` 给出未标注的正文、版本限制、条文或测算差异等提示。 |
+| `insufficient` | 依据不足 | 本轮没有可交付的制度依据。仍可保留澄清说明或部分正文。 |
+
+没有使用工具的普通答复、旧记录和未完成的检查点可能没有此字段。新版聊天接口不再返回 `confidence`。旧记录无需迁移，客户端忽略历史分数。检索、图谱等独立接口的评分字段不变。
+
 ## 统一错误格式
 
 错误响应统一为 `{code, message, request_id}`。常见状态码：

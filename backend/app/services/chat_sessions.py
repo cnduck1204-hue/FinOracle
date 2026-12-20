@@ -1,6 +1,7 @@
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
+from time import perf_counter
 from typing import cast
 from uuid import UUID, uuid4, uuid5
 
@@ -8,6 +9,7 @@ from pydantic import TypeAdapter
 from sqlalchemy import and_, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.agent.citation_markers import replace_aliases
 from app.core.exceptions import AppException
 from app.db.base import utc_now
 from app.models.chat_session import ChatSession, ChatSessionEvent
@@ -35,6 +37,11 @@ class StartedTurn:
     id: UUID
     history: list[ChatTurn]
     replay: ChatTurn | None = None
+    trace: dict = field(default_factory=dict, compare=False, repr=False)
+    started_at: float = field(default_factory=perf_counter, compare=False, repr=False)
+
+    def elapsed_ms(self) -> float:
+        return round((perf_counter() - self.started_at) * 1000, 2)
 
 
 def _not_found() -> AppException:
@@ -198,6 +205,28 @@ def _events(session_id: UUID):
     return select(ChatSessionEvent).where(ChatSessionEvent.session_id == session_id)
 
 
+def _restore_result(event: ChatSessionEvent) -> ChatResponse | None:
+    """Recover legacy alias leaks from this event only. Never rewrite the ledger."""
+    payload = event.payload.get("result")
+    if payload is None:
+        return None
+    result = ChatResponse.model_validate(payload)
+    trace = event.payload.get("trace")
+    numbers = trace.get("citation_numbers") if isinstance(trace, dict) else None
+    delivered = [c.number for c in result.citations]
+    unresolved = "（历史引用未能还原）"
+
+    def bound(key: str) -> str:
+        number = numbers.get(key) if isinstance(numbers, dict) else None
+        # A visible tool result without a delivered citation is not a new source.
+        if type(number) is int and number > 0 and delivered.count(number) == 1:
+            return f"[{number}]"
+        return unresolved
+
+    result.answer = replace_aliases(result.answer, bound)
+    return result
+
+
 def _project(
     events: list[ChatSessionEvent], active_turn: UUID | None = None
 ) -> list[ChatTurn]:
@@ -213,10 +242,7 @@ def _project(
             turn = turns[event.turn_id]
             if event.kind != "paragraph":
                 turn.state = cast(ChatTurnEnd, event.kind)
-            payload = event.payload.get("result")
-            turn.result = (
-                ChatResponse.model_validate(payload) if payload is not None else None
-            )
+            turn.result = _restore_result(event)
             turn.execution = _execution_steps.validate_python(
                 event.payload.get("execution", event.payload.get("tool_steps", []))
             )
@@ -476,6 +502,7 @@ async def finish_turn(
             conversation,
             turn.id,
             state,
-            _result_payload(result, execution),
+            _result_payload(result, execution)
+            | ({"trace": turn.trace} if turn.trace else {}),
         )
     return True

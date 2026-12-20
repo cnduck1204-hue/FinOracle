@@ -1,7 +1,8 @@
 import logging
 from collections.abc import AsyncIterator
 from contextlib import aclosing
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
+from time import perf_counter
 from typing import Annotated
 from uuid import UUID
 
@@ -50,7 +51,9 @@ logger = logging.getLogger(__name__)
 class PreparedStream:
     payload: ChatRequest
     turn: chat_sessions.StartedTurn
-    attachments: list[chat_attachments.StoredChatAttachment] = field(default_factory=list)
+    attachments: list[chat_attachments.StoredChatAttachment] = field(
+        default_factory=list
+    )
     paragraphs: list[ChatParagraph] = field(default_factory=list)
     execution: dict[int | str, ChatExecutionStep] = field(default_factory=dict)
     finished: bool = False
@@ -66,6 +69,7 @@ class PreparedStream:
             return None
         return ChatResponse(
             status="partial",
+            verified=self.paragraphs[0].verified if len(self.paragraphs) == 1 else None,
             answer="\n\n".join(paragraph.text for paragraph in self.paragraphs),
             citations=[
                 citation
@@ -103,6 +107,7 @@ async def finish_incomplete(prepared: PreparedStream, session: AsyncSession) -> 
 
 
 async def prepare_stream(
+    request: Request,
     payload: ChatRequest,
     user: Annotated[User, Depends(require_current_user)],
     session: Annotated[AsyncSession, Depends(get_db)],
@@ -123,6 +128,8 @@ async def prepare_stream(
                 names = "、".join(item.file_name for item in attachments)
                 prefix = f"[附件：{names}]\n"
                 stored_question = (prefix + payload.question)[:2000]
+            started = getattr(request.state, "started_at", perf_counter())
+            session_start_ms = round((perf_counter() - started) * 1000, 2)
             turn = await chat_sessions.start_turn(
                 session,
                 user.id,
@@ -131,6 +138,11 @@ async def prepare_stream(
                 request_id=payload.request_id,
                 document_ids=payload.document_ids,
             )
+            turn = replace(turn, started_at=started)
+            turn.trace["api_ms"] = {
+                "session_start": session_start_ms,
+                "session_ready": turn.elapsed_ms(),
+            }
             prepared = PreparedStream(
                 payload,
                 turn,
@@ -180,21 +192,18 @@ async def ask_stream(
 ) -> AsyncIterator[ServerSentEvent]:
     request_id = get_request_id(request)
     turn = prepared.turn
+    clock = turn.trace.setdefault("api_ms", {})
+    clock["turn_frame"] = turn.elapsed_ms()
     try:
         yield prepared.frame(
             "turn", {"session_id": str(turn.session_id), "turn_id": str(turn.id)}
         )
         if turn.replay is not None:
             if turn.replay.state == "completed" and turn.replay.result is not None:
-                replay_exclude = (
-                    {"confidence"} if turn.replay.result.confidence is None else None
-                )
                 yield prepared.frame(
                     "done",
                     {
-                        **turn.replay.result.model_dump(
-                            mode="json", exclude=replay_exclude
-                        ),
+                        **turn.replay.result.model_dump(mode="json"),
                         "turn_id": str(turn.id),
                     },
                 )
@@ -230,8 +239,15 @@ async def ask_stream(
                     prepared.execution[update.id] = update
                 elif isinstance(update, ChatAnswerDelta):
                     event = "answer_delta"
+                    if update.text.strip() and "first_delta" not in clock:
+                        clock["first_delta"] = turn.elapsed_ms()
+                    # Older clients consume preview deltas. New clients explicitly
+                    # request checkpointed content only. Skip before numbering.
+                    if request.headers.get("X-Answer-Delivery") == "checkpointed":
+                        continue
                 elif isinstance(update, ChatParagraph):
                     event = "paragraph"
+                    clock.setdefault("first_paragraph", turn.elapsed_ms())
                     prepared.paragraphs.append(update)
                     result = prepared.partial_result()
                     assert result is not None
@@ -243,8 +259,12 @@ async def ask_stream(
                             message="当前轮次已结束，请重新提问",
                             status_code=409,
                         )
+                    clock.setdefault("first_checkpoint", turn.elapsed_ms())
+                    if update.verified:
+                        clock.setdefault("verified_frame", turn.elapsed_ms())
                 else:
                     event = "done"
+                    clock["persist_start"] = turn.elapsed_ms()
                     prepared.finished = await chat_sessions.finish_turn(
                         session,
                         turn,
@@ -258,9 +278,17 @@ async def ask_stream(
                             message="当前轮次已结束，请重新提问",
                             status_code=409,
                         )
-                    done_exclude = {"confidence"} if update.confidence is None else None
+                    logger.info(
+                        "chat_persisted turn_id=%s persist_start_ms=%.2f",
+                        turn.id,
+                        clock["persist_start"],
+                        extra={
+                            "request_id": request_id,
+                            "elapsed_ms": turn.elapsed_ms(),
+                        },
+                    )
                     data = {
-                        **update.model_dump(mode="json", exclude=done_exclude),
+                        **update.model_dump(mode="json"),
                         "turn_id": str(turn.id),
                     }
                 yield prepared.frame(event, data)

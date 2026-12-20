@@ -218,6 +218,8 @@ class EmbeddingSettings(BaseSettings):
 
 class ChatSettings(BaseSettings):
     chat_timeout_seconds: float = Field(default=30, gt=0, le=180)
+    chat_risk_thinking: bool = True
+    chat_verified_lookup: bool = True
     chat_dsh_url: AnyHttpUrl = AnyHttpUrl("http://127.0.0.1:8091")
     chat_dsh_token: SecretStr | None = Field(default=None, repr=False)
     chat_search_pipeline: str = Field(default="graph-hybrid", max_length=64)

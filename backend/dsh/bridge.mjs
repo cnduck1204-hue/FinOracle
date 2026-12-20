@@ -1,4 +1,6 @@
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { createHash, randomUUID, timingSafeEqual } from 'node:crypto'
+import { channel } from 'node:diagnostics_channel'
 import { createServer } from 'node:http'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 
@@ -25,8 +27,15 @@ async function readJson(req) {
   return JSON.parse(Buffer.concat(parts).toString('utf8'))
 }
 
-function writeFrame(res, value) {
-  if (!res.destroyed && !res.writableEnded) res.write(JSON.stringify(value) + '\n')
+function writeFrame(turn, value) {
+  const { res, timing } = turn
+  if (res.destroyed || res.writableEnded) return
+  const before = performance.now()
+  const line = JSON.stringify(value) + '\n'
+  const encoded = performance.now()
+  res.write(line)
+  timing.encode_ms += encoded - before
+  timing.enqueue_ms += performance.now() - encoded
 }
 
 function userInput(id, content) {
@@ -36,6 +45,7 @@ function userInput(id, content) {
 
 function isContract(value) {
   return value && typeof value.system_prompt === 'string' && value.system_prompt.trim()
+    && (value.think === undefined || typeof value.think === 'boolean')
     && Number.isSafeInteger(value.max_model_calls) && value.max_model_calls > 0
     && Array.isArray(value.tools) && value.tools.every((tool) =>
       tool?.type === 'function' && typeof tool.function?.name === 'string'
@@ -74,11 +84,14 @@ function configureAgent(ctx, contract, turn) {
         const abort = () => reject(signal.reason)
         signal.throwIfAborted()
         signal.addEventListener('abort', abort, { once: true })
+        const span = { id, attempt: turn.attempts, start_ms: turn.elapsed() }
+        turn.timing.tools.push(span)
         turn.pending.set(id, resolve)
-        writeFrame(turn.res, { type: 'tool', id, name, arguments: args })
+        writeFrame(turn, { type: 'tool', id, name, arguments: args })
         try {
           return await promise
         } finally {
+          span.end_ms = turn.elapsed()
           signal.removeEventListener('abort', abort)
           turn.pending.delete(id)
         }
@@ -94,6 +107,27 @@ export function apply(ctx) {
   const activeSessions = new Set()
   const byTurn = new Map()
 
+  // The Harness 'start' frame means stream creation, not a network send. Observe
+  // the provider POST without inspecting its headers/body or changing fetch.
+  const clocks = new AsyncLocalStorage()
+  const requests = new WeakMap()
+  const created = channel('undici:request:create')
+  const sent = channel('undici:request:bodySent')
+  function onCreate({ request }) {
+    const clock = clocks.getStore()
+    const span = clock?.timing.models.at(-1)
+    if (span && span.end_ms === undefined && request.method === 'POST'
+        && request.path?.split('?')[0].endsWith('/chat/completions')) {
+      requests.set(request, { span, elapsed: clock.elapsed })
+    }
+  }
+  function onSent({ request }) {
+    const owner = requests.get(request)
+    if (owner) owner.span.sent_ms ??= owner.elapsed()
+  }
+  created.subscribe(onCreate)
+  sent.subscribe(onSent)
+
   ctx.on('agent/pre-step', async ({ agent }, next) => {
     const turn = byTurn.get(String(agent.session.id))
     if (turn && turn.attempts >= turn.maxModelCalls && !turn.hasFinalMessage) return { kind: 'reject' }
@@ -104,15 +138,35 @@ export function apply(ctx) {
     if (!turn) return
     if (frame.type === 'start') {
       turn.attempts++
+      turn.timing.models.push({ attempt: turn.attempts, start_ms: turn.elapsed() })
+      turn.usage = undefined
       turn.interrupted = false
-      writeFrame(turn.res, { type: 'start', attempt: turn.attempts })
+      writeFrame(turn, { type: 'start', attempt: turn.attempts })
     } else if (frame.type === 'end') {
+      turn.timing.models.at(-1).end_ms = turn.elapsed()
       const completed = frame.outcome.kind === 'committed'
         && frame.outcome.eventType === 'assistant/message'
       const state = turn.interrupted ? 'interrupted' : completed ? 'completed' : 'failed'
-      writeFrame(turn.res, { type: 'end', attempt: turn.attempts, state })
-    } else if (frame.type === 'chunk' && frame.chunk.type === 'text-delta' && frame.chunk.text) {
-      writeFrame(turn.res, { type: 'text', text: frame.chunk.text })
+      writeFrame(turn, { type: 'end', attempt: turn.attempts, state, usage: turn.usage })
+    } else if (frame.type === 'chunk' && frame.chunk.type === 'usage') {
+      const keys = ['inputTokens', 'outputTokens', 'totalTokens', 'cacheReadTokens', 'cacheWriteTokens', 'reasoningTokens']
+      turn.usage = Object.fromEntries(keys.filter((key) => Number.isSafeInteger(frame.chunk.usage[key]))
+        .map((key) => [key, frame.chunk.usage[key]]))
+    } else if (frame.type === 'chunk') {
+      const span = turn.timing.models.at(-1)
+      const chunk = frame.chunk
+      if (chunk.type === 'reasoning-delta' && chunk.text) {
+        span.first_reasoning_ms ??= turn.elapsed()
+      } else if (chunk.type === 'tool-call-delta') {
+        span.first_tool_ms ??= turn.elapsed()
+        span.first_output_ms ??= span.first_tool_ms
+      } else if (chunk.type === 'text-delta' && chunk.text) {
+        if (span.first_text_ms === undefined && chunk.text.trim()) {
+          span.first_text_ms = turn.elapsed()
+          span.first_output_ms ??= span.first_text_ms
+        }
+        writeFrame(turn, { type: 'text', text: chunk.text })
+      }
     }
   })
   ctx.on('session/event', (session, event) => {
@@ -129,6 +183,8 @@ export function apply(ctx) {
   })
 
   async function run(req, res) {
+    const started = performance.now()
+    const elapsed = () => Math.round((performance.now() - started) * 100) / 100
     const data = await readJson(req)
     if (!isTurn(data)) {
       res.writeHead(422).end()
@@ -138,7 +194,17 @@ export function apply(ctx) {
       res.writeHead(409).end()
       return
     }
+    const timing = { models: [], tools: [], parsed_ms: elapsed(), encode_ms: 0, enqueue_ms: 0 }
+    if (typeof data.request_id === 'string' && /^[A-Za-z0-9._-]{1,128}$/.test(data.request_id)) {
+      timing.request_id = data.request_id
+    }
+    function finish(frame) {
+      timing.done_ms = elapsed()
+      // Old clients and the networkless smoke use the exact legacy shape.
+      writeFrame(turn, timing.request_id ? { ...frame, timing } : frame)
+    }
     const turn = {
+      elapsed, timing,
       res, pending: new Map(), attempts: 0, maxModelCalls: data.contract.max_model_calls,
       hasFinalMessage: false, interrupted: false, text: '', reason: null,
     }
@@ -167,22 +233,23 @@ export function apply(ctx) {
         sessionId: data.turn_id,
         meta: { cwd: process.cwd() },
       })
+      timing.init_ms = elapsed()
       cancellation.signal.throwIfAborted()
       const { agent } = handle
-      agent.model.select(modelRoute)
+      agent.model.select(data.contract.think ? { ...modelRoute, reasoningEffort: 'low' } : modelRoute)
       const content = []
       if (data.history?.length) {
         content.push({ type: 'text', text: 'FinOracle 本会话已交付的历史，仅作为本轮上下文。\n' + JSON.stringify(data.history) })
       }
       content.push({ type: 'text', text: data.question })
-      agent.followup(userInput(data.turn_id, content))
+      clocks.run({ timing, elapsed }, () => agent.followup(userInput(data.turn_id, content)))
       await agent.whenIdle()
-      if (turn.reason === 'completed') writeFrame(res, { type: 'done', text: turn.text })
-      else writeFrame(res, { type: 'error', code: 'TURN_INCOMPLETE' })
+      if (turn.reason === 'completed') finish({ type: 'done', text: turn.text })
+      else finish({ type: 'error', code: 'TURN_INCOMPLETE' })
     } catch (error) {
       if (!cancellation.signal.aborted) {
         console.error('FinOracle dsh turn failed', error?.name)
-        writeFrame(res, { type: 'error', code: 'TURN_FAILED' })
+        finish({ type: 'error', code: 'TURN_FAILED' })
       }
     } finally {
       try { await handle?.dispose() } finally {
@@ -226,6 +293,9 @@ export function apply(ctx) {
     console.info('FinOracle dsh listening on', server.address().port)
   })
   ctx.effect(() => () => {
+    created.unsubscribe(onCreate)
+    sent.unsubscribe(onSent)
+    clocks.disable()
     server.closeAllConnections()
     server.close()
   })

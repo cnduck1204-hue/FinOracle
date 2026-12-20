@@ -15,13 +15,13 @@ from pydantic import (
 from app.schemas.search import SearchDocument, SearchVersion
 
 ChatStatus = Literal["answered", "partial", "insufficient_evidence"]
-ChatConfidenceLevel = Literal["high", "medium", "low"]
 
 
-class ChatConfidence(BaseModel):
-    score: int = Field(ge=0, le=100)
-    level: ChatConfidenceLevel
-    reasons: list[str] = Field(default_factory=list)
+class EvidenceReview(BaseModel):
+    """描述出处与待核对项，不对答案的事实正确性评分。"""
+
+    state: Literal["linked", "needs_review", "insufficient"]
+    notes: list[str]
 
 
 class ChatAttachmentResponse(BaseModel):
@@ -124,7 +124,16 @@ class ChatAnswerDelta(BaseModel):
     text: str
 
 
+class VerifiedSummary(BaseModel):
+    """Only constructed by the source-bound deterministic delivery path."""
+
+    kind: Literal["decision", "article", "status"]
+    title: str
+    metrics: list[tuple[str, str]] = Field(default_factory=list, max_length=4)
+
+
 class ChatParagraph(BaseModel):
+    verified: VerifiedSummary | None = Field(default=None, exclude_if=lambda v: v is None)
     text: str
     citations: list[ChatCitation]
 
@@ -133,11 +142,24 @@ class ChatReference(ChatSource):
     content: str
 
 
+class AnswerCheck(BaseModel):
+    """One bounded claim in this completed answer, not an answer-wide verdict."""
+
+    subject: str
+    state: Literal["verified", "conflict", "insufficient", "unchecked", "not_applicable"]
+    detail: str
+    citations: list[int] = Field(default_factory=list)
+
+
 class ChatResponse(BaseModel):
+    checks: list[AnswerCheck] | None = Field(default=None, exclude_if=lambda v: v is None)
+    verified: VerifiedSummary | None = Field(default=None, exclude_if=lambda v: v is None)
     status: ChatStatus
     answer: str
     citations: list[ChatCitation] = Field(default_factory=list)
-    confidence: ChatConfidence | None = None
+    evidence_review: EvidenceReview | None = Field(
+        default=None, exclude_if=lambda v: v is None
+    )
 
 
 ChatTurnEnd = Literal["completed", "interrupted", "failed"]

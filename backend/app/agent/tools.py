@@ -1,3 +1,5 @@
+import re
+import unicodedata
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, ValidationError
@@ -9,7 +11,7 @@ from app.agent.calculator import (
     calculate_regulatory_ratio_with_basis,
 )
 from app.agent.citations import EvidenceId, reference_from_chunk, reference_from_version
-from app.agent.context import ChatContext
+from app.agent.context import MAX_CHARS_PER_EXCERPT, ChatContext
 from app.agent.outline import OutlineArguments, get_document_outline
 from app.agent.regulations import StatusArguments, get_document_status
 from app.agent.relations import RelatedArguments, get_related_documents
@@ -65,43 +67,47 @@ ToolArguments = (
 _TOOL_SCHEMAS = {
     SEARCH_TOOL: (
         SearchArguments,
-        "在用户可见的金融制度资料中检索条文，返回正文及引用 ID。"
-        "默认按当前现行口径排除已废止制度以及尚未生效或生效日晚于当日的新规；"
-        "仅当用户明确询问历史年份、旧版或已废止制度时，将 include_repealed 设为 true；"
-        "仅当用户明确询问最新已发布但尚未生效的未来新规时，将 include_not_yet_effective 设为 true。",
+        "按主题、术语或场景检索条文及证据。默认排除废止和未生效制度。"
+        "查历史或旧版才开 include_repealed，查未生效新规才开 include_not_yet_effective。",
     ),
     ARTICLE_TOOL: (
         ArticleArguments,
-        "按制度和条号精确读取发布版本的条文。多个候选时返回定位选项。"
-        "用户询问某条文的相关条文、关联条文或上下文规定时，将 include_related 设为 true 以同时召回同节相邻条文与本制度内引用该条文的条文。",
+        "按制度和条号精确查原文。多处命中时按返回的候选位置消歧。",
     ),
     STATUS_TOOL: (
         StatusArguments,
-        "查询已发布的制度版本、登记时效、生效和核验日期。指定版本时传入版本线索。",
+        "核对制度版本、效力及生效日期，含已知废止的前身。",
     ),
     RELATED_TOOL: (
         RelatedArguments,
-        "查询一部已发布制度与其他制度的关系：它废止、修订、依据、引用了谁，"
-        "以及谁废止、修订、依据、引用了它。每条关系附原文依据。"
-        "只含条文写明的关系，没有记录不代表没有。",
+        "查制度间的废止、修订、依据和引用关系。没有记录不代表没有关系。",
     ),
     COMPARE_VERSIONS_TOOL: (
         CompareVersionsArguments,
-        "对比同一制度的新旧版本，或对比现行制度与其废止的前身制度（如新版《商业银行资本管理办法》与旧版试行办法）的条文差异，返回新增、删除与修订条文摘要。",
+        "对比同一制度的新旧版本或其废止的前身，返回增删、修订条文摘要。",
     ),
     CALC_TOOL: (
         CalculateArguments,
-        "确定性计算与规则判定工具：支持商业银行资本充足率、保险公司偿付能力、贷款逾期天数与多条件风险分类下限（严格区分超过/达到及7天技术性逾期例外）、以及法定期限截止日推算（年报/半年报截止日、反洗钱10年保存期），并自动附带法定依据条文与前端交互组件参数。",
+        "测算监管指标、分类下限或期限，附可查到的依据。金额须同单位，只传已知条件。",
     ),
     OUTLINE_TOOL: (
         OutlineArguments,
-        "获取一部已发布制度的完整章节目录与代表性关键条文摘要。用于总结整份制度或生成合规自查清单。",
+        "总结制度、生成合规清单时获取章节目录和代表性条文。",
     ),
     REUSE_TOOL: (
         ReuseEvidenceArguments,
-        "总结或改写已交付答复时，按上下文中的轮次 ID 复核原引用。新的制度主张请另行查证。",
+        "按历史 turn_id 复核原答复引用。新主张仍须另查。",
     ),
 }
+
+
+def _parameters(schema: type[BaseModel]) -> dict:
+    parameters = schema.model_json_schema()
+    # Pydantic 自动生成的英文标题与工具名、参数名重复。
+    for node in (parameters, *parameters["properties"].values()):
+        node.pop("title", None)
+    return parameters
+
 
 TOOL_DEFINITIONS = [
     {
@@ -109,7 +115,7 @@ TOOL_DEFINITIONS = [
         "function": {
             "name": name,
             "description": description,
-            "parameters": schema.model_json_schema(),
+            "parameters": _parameters(schema),
         },
     }
     for name, (schema, description) in _TOOL_SCHEMAS.items()
@@ -119,6 +125,7 @@ _TOOL_ERRORS = {
     "INVALID_TOOL_ARGUMENTS": "查询条件不完整",
     "ALREADY_SEARCHED": "已查询过相同条件",
     "TOOL_BUDGET_EXHAUSTED": "本轮查询次数已用完",
+    "ARTICLE_LOOKUP_RESERVED": "已为旧版原文保留一次查询",
     "DOCUMENT_NOT_FOUND": "未找到已发布的制度",
     "DOCUMENT_AMBIGUOUS": "匹配到多部制度或版本",
     "ARTICLE_NOT_FOUND": "未找到指定条文",
@@ -168,13 +175,17 @@ def tool_summary(name: str, result: dict) -> str:
         return f"返回 {count} 条关系" if count else "没有记录到相关关系"
     if name == COMPARE_VERSIONS_TOOL:
         total = result.get("total_changes", 0)
-        return f"发现 {total} 条变动" if total else "两个版本条文无实质差异"
+        return f"发现 {total} 条变动" if total else "查询范围内未发现条文变动"
     if name == CALC_TOOL:
         return result.get("summary") or "已完成指标测算"
     if name == OUTLINE_TOOL:
         chapters = len(result.get("chapters", []))
         items = len(result.get("evidence", []))
-        return f"返回 {chapters} 章目录与 {items} 条核心依据" if items else "未取得制度目录"
+        return (
+            f"返回 {chapters} 章目录与 {items} 条核心依据"
+            if items
+            else "未取得制度目录"
+        )
     matches = result.get("evidence_ids", result.get("evidence", []))
     if not matches:
         return "未取得可引用的依据"
@@ -182,10 +193,12 @@ def tool_summary(name: str, result: dict) -> str:
         SEARCH_TOOL: "条依据",
         ARTICLE_TOOL: "段条文",
         STATUS_TOOL: "个制度版本",
-        RELATED_TOOL: "条关系",
         REUSE_TOOL: "条原有依据",
     }[name]
-    return f"返回 {len(matches)} {unit}"
+    summary = f"返回 {len(matches)} {unit}"
+    if name == REUSE_TOOL and (unavailable := result.get("unavailable")):
+        summary += f"，{unavailable} 条不可复核"
+    return summary
 
 
 class ChatTools:
@@ -206,7 +219,15 @@ class ChatTools:
         self.search_pipeline = search_pipeline
         self.max_tool_executions = max_tool_executions
         self.executed: set[tuple[str, str]] = set()
-        self.empty_search_streak = 0
+        self.last_budget: dict = {}
+        self._comparison = bool(
+            re.search(
+                r"新旧|旧版|旧规|前身|修订前|对比|比较|区别|差异|变化|变动",
+                request.question,
+            )
+        )
+        self._historical: set[str] = set()
+        self._checked_old = False
 
     @property
     def remaining_calls(self) -> int:
@@ -215,19 +236,136 @@ class ChatTools:
     async def execute(
         self, name: str, args: ToolArguments | None, context: ChatContext
     ) -> dict:
+        self.last_budget = dict(
+            remaining_before=self.remaining_calls,
+            chars_before=context.remaining_chars,
+            decision="reject",
+            reason=None,
+        )
+        try:
+            result = await self._execute(name, args, context)
+            if self._comparison:
+                for item in result.get("evidence", []):
+                    if item.get("validity_status") != "repealed" or not item.get(
+                        "document"
+                    ):
+                        continue
+                    self._historical.add(item["document"])
+                    if isinstance(args, ArticleArguments) and not result.get(
+                        "truncated"
+                    ):
+                        self._checked_old = True
+            if not self.last_budget["reason"]:
+                self.last_budget["reason"] = result.get("error", "requested")
+            return result
+        finally:
+            self.last_budget.update(
+                remaining_after=self.remaining_calls,
+                chars_after=context.remaining_chars,
+            )
+
+    def _historical_query(
+        self, args: SearchArguments
+    ) -> ArticleArguments | SearchArguments:
+        query = unicodedata.normalize("NFKC", args.query)
+        matches = [
+            doc
+            for doc in self._historical
+            if unicodedata.normalize("NFKC", doc) in query
+        ]
+        if len(matches) != 1:
+            return args
+        labels = re.findall(
+            r"第[零〇一二两三四五六七八九十百千0-9]{1,12}条(?:之[零〇一二两三四五六七八九十百千0-9]{1,12})?",
+            query,
+        )
+        if len(labels) == 1:
+            article = parse_tool_arguments(
+                ARTICLE_TOOL,
+                dict(document=matches[0], article=labels[0], include_related=True),
+            )
+            if isinstance(article, ArticleArguments):
+                self.last_budget.update(
+                    reason="historical_article",
+                    effective_tool=ARTICLE_TOOL,
+                    effective_args={
+                        "article": article.article,
+                        "include_related": True,
+                    },
+                )
+                return article
+        if not args.include_repealed:
+            self.last_budget.update(
+                reason="historical_search",
+                effective_tool=SEARCH_TOOL,
+                effective_args={"include_repealed": True},
+            )
+            return args.model_copy(update={"include_repealed": True})
+        return args
+
+    async def _execute(
+        self, name: str, args: ToolArguments | None, context: ChatContext
+    ) -> dict:
         if args is None:
             return {"error": "INVALID_TOOL_ARGUMENTS"}
+        if isinstance(args, SearchArguments) and self._historical:
+            args = self._historical_query(args)
+            if isinstance(args, ArticleArguments):
+                name = ARTICLE_TOOL
+        if isinstance(args, ArticleArguments) and args.start_ordinal is None:
+            hit = context.article_hits.get((args.document, args.article))
+            if hit is not None and self._comparison:
+                self.last_budget.update(decision="reuse", reason="complete_article")
+                return {
+                    "evidence": [],
+                    "evidence_ids": [hit],
+                    "truncated": False,
+                    "note": "该条原文已完整返回，沿用此前依据，未扩查相邻条文。",
+                }
         key = name, args.model_dump_json()
         if key in self.executed:
             return {"error": "ALREADY_SEARCHED", "message": "请参考此前的查询结果。"}
-        if not self.remaining_calls:
+        if self.remaining_calls <= 0:
             return {"error": "TOOL_BUDGET_EXHAUSTED"}
 
+        reserve = (
+            self._historical
+            and not self._checked_old
+            and (
+                isinstance(args, (OutlineArguments, StatusArguments, RelatedArguments))
+                or isinstance(args, SearchArguments)
+                and not args.include_repealed
+            )
+        )
+        if reserve and self.remaining_calls == 1:
+            self.last_budget.update(reason="reserve_historical_article")
+            return {
+                "error": "ARTICLE_LOOKUP_RESERVED",
+                "message": "请用 get_article 查旧版关键条文并带 include_related=true，或含废止制度检索。",
+            }
         self.executed.add(key)
+        self.last_budget["decision"] = "execute"
+        # Keep one excerpt available for the missing side. Restore unspent
+        # characters even if a query fails; never increase the turn total.
+        held = min(context.remaining_chars, MAX_CHARS_PER_EXCERPT) if reserve else 0
+        context.remaining_chars -= held
+        try:
+            return await self._dispatch(args, context)
+        finally:
+            context.remaining_chars += held
+
+    async def _dispatch(self, args: ToolArguments, context: ChatContext) -> dict:
         if isinstance(args, ArticleArguments):
-            return await get_article(
+            result = await get_article(
                 args, self.request.document_ids, self.session, context
             )
+            if (
+                args.document in self._historical
+                and result.get("evidence_ids")
+                and not result.get("truncated")
+            ):
+                self._checked_old = True
+            return result
         if isinstance(args, StatusArguments):
             return await get_document_status(
                 args, self.request.document_ids, self.session, context
@@ -250,11 +388,6 @@ class ChatTools:
             )
         if isinstance(args, ReuseEvidenceArguments):
             return await self._reuse_evidence(args.turn_id, context)
-        if self.empty_search_streak >= 2:
-            return {
-                "evidence": [],
-                "note": "连续检索未新增有效依据，请停止重复检索并直接基于已有依据或说明库内缺口作答。",
-            }
         available_names = {p.name for p in self.pipelines.all()}
         chosen_pipeline = (
             self.search_pipeline
@@ -275,11 +408,17 @@ class ChatTools:
             as_of=context.as_of,
         )
         added = context.add_evidence(response.results)
-        if added:
-            self.empty_search_streak = 0
-        else:
-            self.empty_search_streak += 1
-        return {"evidence": added}
+        available = [
+            row.chunk_id
+            for row in response.results
+            if row.chunk_id in context.evidence_ids
+        ]
+        result: dict = {"evidence": added}
+        if len(available) > len(added):
+            result["evidence_ids"] = available
+        if len(available) < len(response.results) and not context.remaining_chars:
+            result["note"] = "本轮摘录预算已用完，部分命中未返回。"
+        return result
 
     async def _reuse_evidence(self, turn_id: UUID, context: ChatContext) -> dict:
         turn = self.approved_turns.get(turn_id)

@@ -53,6 +53,9 @@
               maxRetries: 0
             compat:
               thinkingFormat: deepseek
+              supportsStore: false
+              maxTokensField: max_tokens
+              requiresReasoningContentOnAssistantMessages: true
             models:
               - id: !!js "process.env.CHAT_MODEL || 'deepseek-flash'"
                 contextWindow: !!js "Number(process.env.CHAT_DSH_CONTEXT_WINDOW || 32768)"

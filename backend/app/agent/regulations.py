@@ -52,7 +52,7 @@ class StatusArguments(DocumentLookupArguments):
         | None
     ) = Field(
         default=None,
-        description="用户明确指定的版本发布年份或完整文号（例如 2012年版、2023年第4号）；仅询问某历史年份适用哪部制度时可省略",
+        description="指定版传发布年份加“版”或文号；查当年适用制度传年份，如 2020年",
     )
 
 
@@ -96,7 +96,7 @@ def _matches_version(version: ChatVersionMetadata, hint: str | None) -> bool:
 def _hint_year(hint: str | None) -> int | None:
     if hint is None:
         return None
-    match = _YEAR_HINT.fullmatch(_normalize(hint))
+    match = re.fullmatch(r"([0-9]{4})年?", _normalize(hint))
     return int(match[1]) if match else None
 
 

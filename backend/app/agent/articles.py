@@ -1,10 +1,11 @@
 import re
 import unicodedata
+from collections import Counter
 from typing import Annotated
 from uuid import UUID
 
 from pydantic import Field, StringConstraints, field_validator
-from sqlalchemy import Row, select
+from sqlalchemy import Row, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agent.citations import reference_from_chunk
@@ -21,6 +22,7 @@ from app.repositories.documents import (
     DocumentChunkRepository,
     DocumentVersionRepository,
 )
+from app.schemas.chat import ChatReference
 
 _NUMBER = r"(?:[0-9]+|[零〇一二两三四五六七八九十百千]+)"
 _ARTICLE_LABEL = re.compile(rf"(?:第)?({_NUMBER})(?:条(?:之({_NUMBER}))?)?")
@@ -89,7 +91,7 @@ class ArticleArguments(DocumentLookupArguments):
     )
     include_related: bool = Field(
         default=False,
-        description="设为 true 时同时返回同节相邻条文及本制度内引用该条文的相关条文（用于条文关联查询）",
+        description="同时查相邻条文及本制度内引用该条的条文",
     )
 
     @field_validator("article")
@@ -101,10 +103,19 @@ class ArticleArguments(DocumentLookupArguments):
         return label
 
 
-def _group_locations(locations: list[Row], article: str) -> list[list[Row]]:
+def _group_locations(
+    locations: list[Row],
+    article: str,
+    row_labels: list[str | None] | None = None,
+) -> list[list[Row]]:
     groups: list[list[Row]] = []
-    for location in locations:
-        if article_label(location.article) != article:
+    for idx, location in enumerate(locations):
+        label = (
+            row_labels[idx]
+            if row_labels is not None
+            else article_label(location.article)
+        )
+        if label != article:
             continue
         if groups and location.part > 1:
             previous = groups[-1][-1]
@@ -133,9 +144,9 @@ async def get_article(
         if len(documents) > 1:
             return document_ambiguity(documents)
         repository = DocumentChunkRepository(session)
-        groups = _group_locations(
-            await repository.article_locations(documents[0].version_id), args.article
-        )
+        all_locations = await repository.article_locations(documents[0].version_id)
+        row_labels = [article_label(loc.article) for loc in all_locations]
+        groups = _group_locations(all_locations, args.article, row_labels)
         if args.start_ordinal is not None:
             groups = [
                 group for group in groups if group[0].ordinal == args.start_ordinal
@@ -160,60 +171,39 @@ async def get_article(
         ids = [location.id for location in group[:_MAX_PARTS]]
         related_meta: list[tuple[int, str]] = []
         if args.include_related:
-            all_locations = await repository.article_locations(documents[0].version_id)
             target_chapter = group[0].chapter
             target_section = group[0].section
             target_ord = group[0].ordinal
             seen_articles = {args.article}
-            same_sec_candidates: list[Row] = []
-            for loc in all_locations:
-                lbl = article_label(loc.article)
+            same_sec_candidates: list[tuple[Row, str]] = []
+            for loc, lbl in zip(all_locations, row_labels, strict=True):
                 if not lbl or lbl in seen_articles or loc.part != 1:
                     continue
                 if target_section and loc.chapter == target_chapter and loc.section == target_section:
-                    same_sec_candidates.append(loc)
+                    same_sec_candidates.append((loc, lbl))
                 elif not target_section and loc.chapter == target_chapter and abs(loc.ordinal - target_ord) <= 4:
-                    same_sec_candidates.append(loc)
-            same_sec_candidates.sort(key=lambda loc: (abs(loc.ordinal - target_ord), loc.ordinal))
-            for loc in same_sec_candidates[:_MAX_SAME_SECTION_RELATED]:
-                lbl = article_label(loc.article)
-                if lbl and lbl not in seen_articles:
+                    same_sec_candidates.append((loc, lbl))
+            same_sec_candidates.sort(key=lambda item: (abs(item[0].ordinal - target_ord), item[0].ordinal))
+            for loc, lbl in same_sec_candidates[:_MAX_SAME_SECTION_RELATED]:
+                if lbl not in seen_articles:
                     seen_articles.add(lbl)
                     related_meta.append((loc.id, "同节关联"))
 
             variants = _article_search_variants(args.article)
             mention_stmt = (
-                select(DocumentChunk.id, DocumentChunk.article, DocumentChunk.ordinal)
+                select(DocumentChunk.id, DocumentChunk.article)
                 .where(
                     DocumentChunk.version_id == documents[0].version_id,
                     DocumentChunk.ingest == DEFAULT_INGEST,
                     DocumentChunk.id.notin_(ids),
+                    or_(*(DocumentChunk.content.contains(v) for v in variants)),
                 )
                 .order_by(DocumentChunk.ordinal, DocumentChunk.part)
             )
-            # Filter in Python over chunks mentioning the article label (safe across SQL dialects)
-            mention_rows = (
-                await session.execute(
-                    select(
-                        DocumentChunk.id,
-                        DocumentChunk.article,
-                        DocumentChunk.content,
-                    )
-                    .where(
-                        DocumentChunk.version_id == documents[0].version_id,
-                        DocumentChunk.ingest == DEFAULT_INGEST,
-                        DocumentChunk.id.notin_(ids),
-                    )
-                    .order_by(DocumentChunk.ordinal, DocumentChunk.part)
-                )
-            ).all()
-            del mention_stmt
             mention_count = 0
-            for chunk_id, chunk_article, chunk_content in mention_rows:
+            for chunk_id, chunk_article in await session.execute(mention_stmt):
                 if mention_count >= _MAX_MENTION_RELATED:
                     break
-                if not chunk_content or not any(v in chunk_content for v in variants):
-                    continue
                 lbl = article_label(chunk_article or "")
                 if lbl and lbl in seen_articles:
                     continue
@@ -229,9 +219,96 @@ async def get_article(
                 fetch_ids
             )
         }
-        if not any(chunk_id in references for chunk_id in ids):
-            return {"error": "ARTICLE_NOT_FOUND"}
+    return _article_result(
+        args,
+        context,
+        all_locations,
+        group,
+        references,
+        related_meta,
+        row_labels=row_labels,
+    )
 
+
+async def get_basis_articles(
+    requests: list[ArticleArguments],
+    document_ids: list[UUID] | None,
+    session: AsyncSession,
+    context: ChatContext,
+) -> list[dict]:
+    """Batch independent exact lookups; commit evidence in the original budget order."""
+    if len(requests) < 2 or any(
+        a.include_related
+        or a.start_ordinal is not None
+        or a.document != requests[0].document
+        for a in requests
+    ):
+        return [await get_article(a, document_ids, session, context) for a in requests]
+
+    async with session.begin():
+        documents = await DocumentVersionRepository(session).match_published_reference(
+            requests[0].reference, document_ids, limit=MAX_DOCUMENT_MATCHES
+        )
+        if len(documents) != 1:
+            error = (
+                document_ambiguity(documents)
+                if documents
+                else {"error": "DOCUMENT_NOT_FOUND"}
+            )
+            return [error.copy() for _ in requests]
+        repo = DocumentChunkRepository(session)
+        locations = await repo.article_locations(documents[0].version_id)
+        row_labels = [article_label(loc.article) for loc in locations]
+        label_counts = Counter(row_labels)
+        matches = [_group_locations(locations, a.article, row_labels) for a in requests]
+        ids = [
+            row.id
+            for groups in matches
+            if len(groups) == 1
+            for row in groups[0][:_MAX_PARTS]
+        ]
+        references = {
+            chunk.id: reference_from_chunk(chunk, version, document)
+            for chunk, version, document in await repo.published_with_context(ids)
+        }
+    # An ambiguous basis is missing, never silently resolve it to the first occurrence.
+    results = []
+    for args, groups in zip(requests, matches, strict=True):
+        if len(groups) != 1:
+            results.append(
+                {"error": "ARTICLE_AMBIGUOUS" if groups else "ARTICLE_NOT_FOUND"}
+            )
+        else:
+            results.append(
+                _article_result(
+                    args,
+                    context,
+                    locations,
+                    groups[0],
+                    references,
+                    [],
+                    row_labels=row_labels,
+                    label_counts=label_counts,
+                )
+            )
+    return results
+
+
+def _article_result(
+    args: ArticleArguments,
+    context: ChatContext,
+    all_locations: list[Row],
+    group: list[Row],
+    references: dict[int, ChatReference],
+    related_meta: list[tuple[int, str]],
+    *,
+    row_labels: list[str | None] | None = None,
+    label_counts: Counter[str | None] | None = None,
+) -> dict:
+    ids = [location.id for location in group[:_MAX_PARTS]]
+    if not any(chunk_id in references for chunk_id in ids):
+        return {"error": "ARTICLE_NOT_FOUND"}
+    fetch_ids = list(dict.fromkeys([*ids, *(cid for cid, _ in related_meta)]))
     evidence = context.add_evidence(
         [references[chunk_id] for chunk_id in fetch_ids if chunk_id in references],
         excerpt_limit=MAX_EVIDENCE_CHARS if not related_meta else 1_400,
@@ -241,6 +318,20 @@ async def get_article(
         for chunk_id in fetch_ids
         if chunk_id in references and chunk_id in context.evidence_ids
     ]
+    # A section hit can be a first part, or a duplicate label in an appendix.
+    # Only remember unique single-part articles actually shown in full.
+    computed_labels = (
+        row_labels
+        if row_labels is not None
+        else [article_label(row.article) for row in all_locations]
+    )
+    labels = label_counts if label_counts is not None else Counter(computed_labels)
+    available_set = set(available)
+    for row, label in zip(all_locations, computed_labels, strict=True):
+        if row.id not in available_set or row.id in context.truncated_ids:
+            continue
+        if label and labels[label] == 1 and row.part == row.part_count == 1:
+            context.article_hits[(args.document, label)] = row.id
     result: dict = {
         "evidence": evidence,
         "evidence_ids": available,

@@ -7,36 +7,11 @@ from uuid import uuid4
 import pytest
 
 from app.agent import regulations
-from app.agent.citations import compute_confidence
 from app.agent.context import ChatContext
 from app.agent.delivery import _strip_orphan_headings, _validity_supported
 from app.agent.regulations import StatusArguments, get_document_status
 from app.agent.tools import SearchArguments, parse_tool_arguments
-from app.schemas.chat import ChatChunkCitation, ChatParagraph
-from app.schemas.search import SearchDocument, SearchVersion
-
-
-def _make_chunk_citation(number: int, validity_status: str) -> ChatChunkCitation:
-    return ChatChunkCitation(
-        number=number,
-        chunk_id=number,
-        document=SearchDocument(id=uuid4(), title="测试制度", issuer="监管机构"),
-        version=SearchVersion(
-            id=uuid4(),
-            document_number=None,
-            version_note="测试版",
-            published_date=None,
-            effective_date=date(2013, 1, 1) if validity_status == "repealed" else date(2024, 1, 1),
-            validity_status=validity_status,  # type: ignore[arg-type]
-            source_url=None,
-        ),
-        chapter="第一章",
-        section="",
-        article=f"第{number}条",
-        heading="",
-        page_start=1,
-        page_end=1,
-    )
+from app.schemas.chat import ChatParagraph
 
 
 def test_search_knowledge_arguments_expose_include_repealed():
@@ -61,9 +36,9 @@ def test_validity_supported_accepts_matching_effective_date_metadata():
     # Matches version metadata effective_date -> allowed
     assert _validity_supported("本办法自2024年1月1日起施行。", [chunk]) is True
     assert _validity_supported("该办法自 2024-01-01 起施行。", [chunk]) is True
-    # Wrong date -> still blocked
+    # Wrong date -> flagged for review
     assert _validity_supported("本办法自2020年1月1日起施行。", [chunk]) is False
-    # Current status assertion without get_document_status -> still blocked
+    # Current status assertion without get_document_status -> flagged for review
     assert _validity_supported("本办法现行有效，自2024年1月1日起施行。", [chunk]) is False
 
     # Repealed chunk metadata supports stating "已废止" without dropping the paragraph
@@ -92,70 +67,6 @@ def test_strip_orphan_headings_removes_empty_sections():
         "## 提示",
         "提示内容。",
     ]
-
-
-def test_compute_confidence_softens_repealed_penalty_for_historical_questions():
-    repealed = _make_chunk_citation(1, "repealed")
-    effective = _make_chunk_citation(2, "effective")
-
-    # Historical question citing repealed + effective -> softened penalty (-5 instead of -25)
-    historical = compute_confidence(
-        "answered",
-        [ChatParagraph(text="2020年适用试行版[1]，现行适用2023版[2]", citations=[repealed, effective])],
-        [repealed, effective],
-        question="2020年商业银行适用哪个资本管理办法？",
-    )
-    assert historical is not None
-    assert historical.score == 85
-    assert historical.level == "high"
-    assert any("废止" in reason for reason in historical.reasons)
-
-    # Non-historical question citing only repealed -> keeps strict -25 penalty
-    non_historical = compute_confidence(
-        "answered",
-        [ChatParagraph(text="按规定执行[1]", citations=[repealed])],
-        [repealed],
-        question="商业银行资本充足率最低要求是多少？",
-    )
-    assert non_historical is not None
-    assert non_historical.score == 61
-    assert any("时效风险" in reason for reason in non_historical.reasons)
-
-
-def test_compute_confidence_excludes_headings_and_caps_self_declared_gap():
-    c1 = _make_chunk_citation(1, "effective")
-    c2 = _make_chunk_citation(2, "effective")
-
-    # Pure Markdown headings should not dilute citation coverage
-    structured = compute_confidence(
-        "answered",
-        [
-            ChatParagraph(text="## 结论", citations=[]),
-            ChatParagraph(text="符合最低要求[1]", citations=[c1]),
-            ChatParagraph(text="## 依据", citations=[]),
-            ChatParagraph(text="详见第二十六条[2]", citations=[c2]),
-        ],
-        [c1, c2],
-    )
-    assert structured is not None
-    assert structured.score == 100
-    assert structured.level == "high"
-
-    # Self-declared gap caps score at 72 (medium) even with valid effective citations
-    with_gap = compute_confidence(
-        "answered",
-        [
-            ChatParagraph(text="## 结论", citations=[]),
-            ChatParagraph(text="法律层面要求向协会登记[1][2]", citations=[c1, c2]),
-            ChatParagraph(text="## 说明与缺口", citations=[]),
-            ChatParagraph(text="具体登记条件未在本库中检索到可核对条文。", citations=[]),
-        ],
-        [c1, c2],
-    )
-    assert with_gap is not None
-    assert with_gap.score == 72
-    assert with_gap.level == "medium"
-    assert any("资料缺口" in reason for reason in with_gap.reasons)
 
 
 def test_get_document_status_surfaces_repealed_predecessor_and_resolves_version_hint(

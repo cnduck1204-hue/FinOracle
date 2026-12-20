@@ -32,7 +32,7 @@ class OutlineArguments(DocumentLookupArguments):
     focus: str | None = Field(
         default=None,
         max_length=120,
-        description="可选：重点关注的章节或主题关键词（如 监管要求、不达标后果、信息披露）",
+        description="重点章节或主题关键词",
     )
 
 
@@ -51,6 +51,8 @@ async def get_document_outline(
             short_matches = await _match_short_name(
                 GraphRepository(session), args.reference, document_ids
             )
+            if len(short_matches) > 1:
+                return document_ambiguity(short_matches)
             if short_matches:
                 matches = await version_repo.match_published_reference(
                     short_matches[0].document_id,
@@ -118,11 +120,8 @@ async def get_document_outline(
                 selected_ids.append(chunk.id)
 
     by_id = {chunk.id: chunk for chunk in chunks}
-    ordered_chunks = [by_id[cid] for cid in selected_ids if cid in by_id]
-    ordered_chunks.sort(key=lambda c: c.id)
-
     references = [
-        reference_from_chunk(chunk, version, document) for chunk in ordered_chunks
+        reference_from_chunk(by_id[cid], version, document) for cid in selected_ids
     ]
     evidence = context.add_evidence(references, excerpt_limit=_EXCERPT_LIMIT)
     result: dict = {

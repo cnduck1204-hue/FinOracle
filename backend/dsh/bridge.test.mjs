@@ -46,7 +46,11 @@ test('dsh streams reply deltas, executes tools, and uses the saved conversation 
     const frame = (delta, finish_reason) => `data: ${JSON.stringify({
       id: 'mock', object: 'chat.completion.chunk', created: 1, model: body.model,
       choices: [{ index: 0, delta, finish_reason }],
+      ...(finish_reason && { usage: { prompt_tokens: 40, completion_tokens: 5, total_tokens: 45 } }),
     })}\n\n`
+    if (body.thinking?.type === 'enabled') {
+      res.write(frame({ role: 'assistant', reasoning_content: 'private-test-reasoning' }, null))
+    }
     if (tool) {
       res.write(frame({ role: 'assistant', tool_calls: [{
         index: 0, id: `call_${requests.length}`, type: 'function',
@@ -87,6 +91,7 @@ test('dsh streams reply deltas, executes tools, and uses the saved conversation 
       ['end', 2, 'completed'], ['done', null, null],
     ],
   )
+  assert.deepEqual(events.filter((item) => item.type === 'end').map((item) => item.usage?.totalTokens), [45, 45])
   assert.ok(events.some((item) => item.type === 'tool' && item.name === toolName))
   assert.deepEqual(events.filter((item) => item.type === 'text').map((item) => item.text), [
     '这里是尚未交付的', '模型候选。[[e123]]',
@@ -106,10 +111,13 @@ test('dsh streams reply deltas, executes tools, and uses the saved conversation 
   const approved = { turn_id: firstTurn, question: '第一条是什么？', answer_excerpt: '这是已经交付的正文。', references: [] }
   const removedContext = '其他会话的旧上下文不再传给模型。'
   const secondEvents = await collectTurn(await openTurn(second.url, secondTurn, '继续追问', {
+    request_id: 'trace.followup-1',
     history: [approved],
     references: removedContext,
   }), second.url, secondTurn)
   assert.equal(secondEvents.at(-1).type, 'done')
+  assertTimings(secondEvents)
+  assert.equal(secondEvents.at(-1).timing.request_id, 'trace.followup-1')
   assert.ok(requests[2].messages.some((message) =>
     message.role === 'user' && message.content.includes('第一条是什么')))
   assert.ok(requests[2].messages.some((message) => String(message.content).includes(approved.answer_excerpt)))
@@ -134,6 +142,56 @@ test('dsh streams reply deltas, executes tools, and uses the saved conversation 
   assert.equal(requests[calls].tools.length, 1)
   assert.equal(requests[calls + 1].tools.length, 1)
 
+  const bad = await openTurn(second.url, randomUUID(), 'invalid', { contract: { ...contract, think: 'low' } })
+  assert.equal(bad.status, 422)
+  const riskId = randomUUID()
+  const start = requests.length
+  const requestId = randomUUID()
+  const risk = await openTurn(second.url, riskId, '临界值判断', {
+    request_id: requestId, contract: { ...contract, think: true },
+  })
+  const result = await collectTurn(risk, second.url, riskId)
+  assert.equal(result.at(-1).type, 'done')
+  assertTimings(result, true)
+  assert.equal(result.at(-1).timing.request_id, requestId)
+  assert.ok(!JSON.stringify(requests).includes(requestId))
+  assert.equal(requests.length, start + 2)
+  for (const request of requests.slice(start)) {
+    assert.deepEqual(request.thinking, { type: 'enabled' })
+    assert.equal(request.reasoning_effort, 'low')
+    assert.equal(request.max_tokens, 2048)
+  }
+  assert.ok(requests.at(-1).messages.some(m => m.reasoning_content === 'private-test-reasoning'))
+  assert.ok(!JSON.stringify(result).includes('private-test-reasoning'))
+  await turn(second.url, randomUUID(), '简单条文查询')
+  assert.deepEqual(requests.at(-1).thinking, { type: 'disabled' })
+  assert.ok(!JSON.stringify(requests.at(-1)).includes('private-test-reasoning'))
+
+  // A turn rejected at the request budget still has an attributable partial trace.
+  const limitedId = randomUUID()
+  const before = requests.length
+  const limited = await openTurn(second.url, limitedId, '限制一轮', {
+    request_id: 'limited', contract: { ...contract, max_model_calls: 1 },
+  })
+  const stopped = (await collectTurn(limited, second.url, limitedId)).at(-1)
+  assert.equal(requests.length, before + 1)
+  assert.equal(stopped.type, 'error')
+  assert.equal(stopped.timing.request_id, 'limited')
+  assert.equal(stopped.timing.models.length, 1)
+  assert.ok(stopped.timing.tools[0].end_ms <= stopped.timing.done_ms)
+
+  // Overlapping sessions on the shared HTTP client must not cross-wire spans.
+  await Promise.all([true, false].map(async (think) => {
+    const request_id = randomUUID()
+    const id = randomUUID()
+    const response = await openTurn(second.url, id, '并发测试', {
+      request_id, session_id: randomUUID(), contract: { ...contract, think },
+    })
+    const frames = await collectTurn(response, second.url, id)
+    assertTimings(frames, think)
+    assert.equal(frames.at(-1).timing.request_id, request_id)
+  }))
+
   // Verify same-session concurrency returns 409 and mid-tool cancellation releases the session.
   const cancelled = await openTurn(second.url, randomUUID(), '停止这一轮')
   const reader = cancelled.body.getReader()
@@ -156,6 +214,24 @@ test('dsh streams reply deltas, executes tools, and uses the saved conversation 
   }
   assert.equal((await collectTurn(next, second.url, nextId)).at(-1).type, 'done')
 })
+
+function assertTimings(events, thinking = false) {
+  const timing = events.at(-1).timing
+  assert.ok(timing.encode_ms >= 0 && timing.enqueue_ms >= 0)
+  const [a, b] = timing.models
+  const [tool] = timing.tools
+  assert.equal(tool.id, events.find(event => event.type === 'tool').id)
+  assert.deepEqual([a.attempt, tool.attempt, b.attempt], [1, 1, 2])
+  assert.equal(a.first_output_ms, a.first_tool_ms)
+  assert.equal(b.first_output_ms, b.first_text_ms)
+  assert.equal(a.first_text_ms, undefined)
+  assert.equal(b.first_tool_ms, undefined)
+  assert.equal(a.first_reasoning_ms !== undefined, thinking)
+  const stamps = [timing.parsed_ms, timing.init_ms, a.start_ms, a.sent_ms,
+    ...(thinking ? [a.first_reasoning_ms] : []), a.first_output_ms, a.end_ms,
+    tool.start_ms, tool.end_ms, b.start_ms, b.sent_ms, b.first_output_ms, b.end_ms, timing.done_ms]
+  assert.ok(stamps.every((ms, i) => Number.isFinite(ms) && ms >= (stamps[i - 1] ?? 0)), JSON.stringify(timing))
+}
 
 async function read(stream) {
   const parts = []

@@ -38,12 +38,11 @@ class RelatedArguments(DocumentLookupArguments):
     relation_types: list[RelatedType] | None = Field(
         default=None,
         max_length=4,
-        description="只看这些关系：repeals 废止、amends 修订、based_on 依据、cites 引用；省略为全部",
+        description="repeals 废止、amends 修订、based_on 依据、cites 引用；默认全部",
     )
     direction: Literal["outgoing", "incoming", "both"] = Field(
         default="both",
-        description="outgoing 为该制度对其他制度所做的（它废止、修订、依据、引用了谁）；"
-        "incoming 为其他制度对它所做的（谁废止、修订、依据、引用了它）",
+        description="outgoing 查它引用谁等，incoming 查谁引用它等",
     )
 
 
@@ -98,14 +97,16 @@ async def get_related_documents(
         # 合在一起查，而不是让模型在两份一模一样的制度里为难；真正不同的制度才请模型指明
         if len({canonical_key(match.title) for match in matches}) > 1:
             return document_ambiguity(matches)
-        subjects = set(dict.fromkeys(match.document_id for match in matches))
+        subjects = {match.document_id for match in matches}
+        allowed = set(document_ids) if document_ids is not None else None
         subject = matches[0].document_id
 
         graph = GraphRepository(session)
         found = [
             relation
             for relation in await graph.visible_touching(subjects, [], types)
-            if not (
+            if (allowed is None or relation.source_document_id in allowed)
+            and not (
                 relation.source_document_id in subjects
                 and relation.target_document_id in subjects
             )
@@ -127,6 +128,7 @@ async def get_related_documents(
                     relation.target_document_id,
                 )
                 if document_id is not None
+                and (allowed is None or document_id in allowed)
             }
         )
         # 同名的几份各自识别出同一条关系、或同名的几份各自做出同一条关系时，只留一条
@@ -186,8 +188,14 @@ async def get_related_documents(
                 "counterpart": {
                     "title": title,
                     "document_id": str(other[0].id) if other else None,
-                    # 对方不在制度库（或未发布）时，只知道条文里写下的名称
-                    "in_library": other is not None,
+                    # 范围外的制度仅保留所选条文中写明的名称。
+                    "in_library": (
+                        None
+                        if allowed is not None
+                        and other_id is not None
+                        and other_id not in allowed
+                        else other is not None
+                    ),
                     "validity_status": other[1].validity_status if other else None,
                 },
                 "cited_article": relation.article,

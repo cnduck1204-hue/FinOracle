@@ -4,47 +4,45 @@
 以及可直接用于前端 `ui:calculator` 交互组件的初始参数。
 """
 
+import math
+import sys
 from datetime import date
+from decimal import Decimal
+from fractions import Fraction
 from typing import Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.agent.articles import ArticleArguments, get_article
+from app.agent.articles import ArticleArguments, get_basis_articles
 from app.agent.context import ChatContext
 
 
 class CalculateArguments(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
 
     kind: Literal[
         "capital_adequacy",
         "solvency",
         "overdue_classification",
         "deadline",
-    ] = Field(
-        description=(
-            "测算类型：capital_adequacy（商业银行资本充足率）、solvency（保险公司偿付能力充足率）、"
-            "overdue_classification（贷款逾期天数与多条件风险分类下限判定）、"
-            "deadline（法定期限与截止日期推算，如年报/半年报披露截止日或反洗钱10年保存期）"
-        )
-    )
+    ] = Field(description="依次为银行资本充足率、保险偿付能力、逾期及信用减值风险分类下限、法定期限")
     # 商业银行资本充足率参数
     cet1_capital: float | None = Field(default=None, ge=0, description="核心一级资本净额")
     tier1_capital: float | None = Field(default=None, ge=0, description="一级资本净额")
     total_capital: float | None = Field(default=None, ge=0, description="资本净额")
     risk_weighted_assets: float | None = Field(default=None, gt=0, description="风险加权资产")
     conservation_buffer_pct: float = Field(
-        default=2.5, ge=0, le=10, description="储备资本要求百分比，默认 2.5"
+        default=2.5, ge=0, le=10, description="储备资本要求百分比"
     )
     surcharge_pct: float = Field(
-        default=0.0, ge=0, le=10, description="系统重要性银行附加资本要求百分比，默认 0"
+        default=0.0, ge=0, le=10, description="系统重要性银行附加资本百分比"
     )
     # 保险公司偿付能力参数
-    core_capital: float | None = Field(default=None, ge=0, description="保险公司核心资本")
-    actual_capital: float | None = Field(default=None, ge=0, description="保险公司实际资本")
-    minimum_capital: float | None = Field(default=None, gt=0, description="保险公司最低资本")
+    core_capital: Decimal | None = Field(default=None, ge=0, description="保险公司核心资本，高精度金额用十进制字符串")
+    actual_capital: Decimal | None = Field(default=None, ge=0, description="保险公司实际资本，高精度金额用十进制字符串")
+    minimum_capital: Decimal | None = Field(default=None, gt=0, description="保险公司最低资本，高精度金额用十进制字符串")
     risk_rating: str | None = Field(
         default=None, max_length=8, description="风险综合评级（如 A、B、C、D）"
     )
@@ -56,30 +54,61 @@ class CalculateArguments(BaseModel):
         default=False, description="是否属于操作性或技术性原因导致的短期逾期"
     )
     credit_impaired: bool = Field(default=False, description="是否已发生信用减值")
-    expected_loss_pct: float | None = Field(
-        default=None, ge=0, le=100, description="已发生信用减值时的预期信用损失占账面余额百分比"
+    expected_loss_pct: Decimal | None = Field(
+        default=None, ge=0, le=100, description="已减值时预期信用损失占账面余额百分比，高精度用十进制字符串"
     )
     # 法定期限与截止日期推算参数
     deadline_type: Literal["periodic_report", "aml_retention"] | None = Field(
         default=None,
-        description="期限推算子类型：periodic_report（上市公司年报/半年报披露截止日）或 aml_retention（反洗钱10年保存期）",
+        description="periodic_report 年报/半年报，aml_retention 反洗钱保存期",
     )
     fiscal_year: int | None = Field(
-        default=None, ge=2000, le=2100, description="会计年度（如 2026）"
+        default=None, ge=2000, le=2100, description="报告所属会计年度；若问披露年度，区分当年应披露的上年度年报"
     )
     base_date: str | None = Field(
         default=None,
         max_length=16,
         description="起算日期 YYYY-MM-DD（如业务关系结束日 2026-06-15）",
     )
-    unit: str = Field(default="亿元", max_length=16, description="金额单位，默认 亿元")
+    unit: str = Field(default="亿元", max_length=16, description="金额单位")
+
+    @field_validator("core_capital", "actual_capital", "minimum_capital", "expected_loss_pct")
+    @classmethod
+    def _finite_amount(cls, value: Decimal | None) -> Decimal | None:
+        if value is None or value.is_zero():
+            return None if value is None else Decimal(0)
+        if not math.isfinite(float(value)) or not float(value):
+            raise ValueError("金额超出测算范围")
+        return value
+
+
+def _json_amount(value: Decimal) -> float | str:
+    # Keep legacy numeric cards when the decimal survives a JSON round trip.
+    number = float(value)
+    return number if Decimal(str(number)) == value else str(value)
+
+
+def _percentage(amount: float | Decimal, base: float | Decimal) -> Fraction:
+    return Fraction(str(amount)) * 100 / Fraction(str(base))
+
+
+def _display_percentage(value: Fraction, *thresholds: float | Decimal) -> float:
+    raw = float(value)
+    rounded = round(raw, 2)
+    for candidate in (rounded, raw):
+        if all((Decimal(str(candidate)) >= t) == (value >= t) for t in thresholds):
+            return candidate
+    # Even float(value) can round a strict shortfall to the threshold itself.
+    return math.nextafter(raw, -math.inf if value < Decimal(str(raw)) else math.inf)
 
 
 def _calculate_capital_adequacy(args: CalculateArguments) -> dict:
     rwa = args.risk_weighted_assets
     if rwa is None or rwa <= 0:
         return {"error": "INVALID_TOOL_ARGUMENTS", "message": "缺少大于 0 的风险加权资产"}
-    buffer_total = round(args.conservation_buffer_pct + args.surcharge_pct, 4)
+    buffer_total = Decimal(str(args.conservation_buffer_pct)) + Decimal(
+        str(args.surcharge_pct)
+    )
     specs = [
         ("cet1_ratio", "核心一级资本充足率", args.cet1_capital, 5.0),
         ("tier1_ratio", "一级资本充足率", args.tier1_capital, 6.0),
@@ -89,8 +118,11 @@ def _calculate_capital_adequacy(args: CalculateArguments) -> dict:
     for key, label, numerator, minimum in specs:
         if numerator is None:
             continue
-        ratio = round((numerator / rwa) * 100.0, 2)
-        with_buffer = round(minimum + buffer_total, 2)
+        ratio = _percentage(numerator, rwa)
+        if ratio > sys.float_info.max:
+            return {"error": "INVALID_TOOL_ARGUMENTS", "message": "比率超出测算范围"}
+        with_buffer = Decimal(minimum) + buffer_total
+        gap = max(Decimal(0), Decimal(str(rwa)) * with_buffer / 100 - Decimal(str(numerator)))
         meets_min = ratio >= minimum
         meets_buf = ratio >= with_buffer
         status = (
@@ -104,9 +136,12 @@ def _calculate_capital_adequacy(args: CalculateArguments) -> dict:
             {
                 "key": key,
                 "label": label,
-                "value_pct": ratio,
+                "value_pct": _display_percentage(ratio, minimum, with_buffer),
+                "exact_pct_fraction": str(ratio),
                 "minimum_pct": minimum,
-                "with_buffer_pct": with_buffer,
+                "with_buffer_pct": float(with_buffer),
+                "gap_pp": float(gap * 100 / Decimal(str(rwa))),
+                "gap_amount": float(gap),
                 "meets_minimum": meets_min,
                 "meets_with_buffer": meets_buf,
                 "status": status,
@@ -124,29 +159,36 @@ def _calculate_capital_adequacy(args: CalculateArguments) -> dict:
     else:
         summary = "未满足基础最低资本要求"
 
-    widget = {
-        "kind": "capital_adequacy",
-        "title": "资本充足率测算",
-        "unit": args.unit,
-        "buffer_pct": buffer_total,
-        "inputs": {
-            "cet1": args.cet1_capital if args.cet1_capital is not None else 0,
-            "tier1": args.tier1_capital if args.tier1_capital is not None else 0,
-            "total": args.total_capital if args.total_capital is not None else 0,
-            "rwa": rwa,
-        },
-    }
-    return {
+    result = {
         "kind": "capital_adequacy",
         "unit": args.unit,
-        "buffer_pct": buffer_total,
+        "scope": "仅按一般口径测算；须另核机构档次、特殊规则及适用附加要求。各层资本相互包含，缺口不可直接相加。",
+        "buffer_pct": float(buffer_total),
         "metrics": metrics,
         "meets_minimum": all_min,
         "meets_with_buffer": all_buf,
         "summary": summary,
-        "widget_type": "ui:calculator",
-        "widget": widget,
     }
+    result["inputs"] = {
+        "rwa": rwa,
+        **{key.removesuffix("_ratio"): n for key, _, n, _ in specs if n is not None},
+    }
+    if len(metrics) == len(specs):
+        result["widget_type"] = "ui:calculator"
+        result["widget"] = {
+            "kind": "capital_adequacy",
+            "title": "资本充足率测算",
+            "unit": args.unit,
+            "buffer_pct": float(buffer_total),
+            "inputs": result["inputs"],
+        }
+    else:
+        result["summary"] = f"仅就已测算指标：{summary}"
+    return result
+
+
+SOLVENCY_LIMITS = {"core": (50, 60), "actual": (100, 120)}
+QUALIFYING_RATINGS = frozenset({"AAA", "AA", "A", "BBB", "BB", "B"})
 
 
 def _calculate_solvency(args: CalculateArguments) -> dict:
@@ -154,75 +196,82 @@ def _calculate_solvency(args: CalculateArguments) -> dict:
     if minimum is None or minimum <= 0:
         return {"error": "INVALID_TOOL_ARGUMENTS", "message": "缺少大于 0 的最低资本"}
     metrics = []
-    if args.core_capital is not None:
-        core_ratio = round((args.core_capital / minimum) * 100.0, 2)
+    inputs = {"minimum": _json_amount(minimum)}
+    # 第八条决定是否达标，第二十三条只决定是否重点核查。
+    for name, key, label, amount in (
+        ("core", "core_solvency_ratio", "核心偿付能力充足率", args.core_capital),
+        ("actual", "comprehensive_solvency_ratio", "综合偿付能力充足率", args.actual_capital),
+    ):
+        floor, review = SOLVENCY_LIMITS[name]
+        if amount is None:
+            continue
+        inputs[name] = _json_amount(amount)
+        ratio = _percentage(amount, minimum)
+        if ratio > sys.float_info.max:
+            return {"error": "INVALID_TOOL_ARGUMENTS", "message": "比率超出测算范围"}
         metrics.append(
             {
-                "key": "core_solvency_ratio",
-                "label": "核心偿付能力充足率",
-                "value_pct": core_ratio,
-                "minimum_pct": 50.0,
-                "meets_minimum": core_ratio >= 50.0,
-                "status": "达标" if core_ratio >= 50.0 else "低于50%监管底线",
-            }
-        )
-    if args.actual_capital is not None:
-        comp_ratio = round((args.actual_capital / minimum) * 100.0, 2)
-        metrics.append(
-            {
-                "key": "comprehensive_solvency_ratio",
-                "label": "综合偿付能力充足率",
-                "value_pct": comp_ratio,
-                "minimum_pct": 100.0,
-                "meets_minimum": comp_ratio >= 100.0,
-                "status": "达标" if comp_ratio >= 100.0 else "低于100%监管底线",
+                "key": key,
+                "label": label,
+                "value_pct": _display_percentage(ratio, floor, review),
+                "exact_pct_fraction": str(ratio),
+                "minimum_pct": floor,
+                "meets_minimum": ratio >= floor,
+                "status": "达标" if ratio >= floor else f"低于{floor}%监管底线",
+                "below_key_review_threshold": ratio < review,
             }
         )
     if not metrics:
         return {"error": "INVALID_TOOL_ARGUMENTS", "message": "至少需要提供核心资本或实际资本"}
 
     rating_ok: bool | None = None
-    rating_clean = (args.risk_rating or "").strip().upper()
-    if rating_clean:
-        rating_ok = rating_clean.startswith(("A", "B"))
+    rating_clean = (args.risk_rating or "").strip().upper().removesuffix("类").strip()
+    if args.risk_rating is not None:
+        if rating_clean not in QUALIFYING_RATINGS | {"C", "D"}:
+            return {"error": "INVALID_TOOL_ARGUMENTS", "message": "请提供明确的风险综合评级"}
+        rating_ok = rating_clean in QUALIFYING_RATINGS
 
     ratios_ok = all(m["meets_minimum"] for m in metrics)
-    if ratios_ok and rating_ok is True:
+    if ratios_ok and rating_ok is True and len(metrics) == 2:
         summary = "偿付能力三项指标均达标"
     elif ratios_ok and rating_ok is False:
-        summary = f"偿付能力充足率达标，但风险综合评级（{rating_clean}）未达B类及以上，整体不达标"
+        summary = f"已测算的充足率达标，但风险综合评级（{rating_clean}）未达B类及以上，整体不达标"
+    elif ratios_ok and len(metrics) < 2:
+        summary = "已测算指标达标，缺少另一项充足率，无法判定整体达标"
     elif ratios_ok:
         summary = "已测算的偿付能力充足率达标（还须同时满足风险综合评级B类及以上）"
     else:
         summary = "偿付能力充足率未达监管底线，属于偿付能力不达标"
 
-    widget = {
+    key_review = any(m["below_key_review_threshold"] for m in metrics)
+    result = {
         "kind": "solvency",
-        "title": "偿付能力充足率测算",
+        "key_review": key_review if key_review or len(metrics) == 2 else None,
         "unit": args.unit,
-        "inputs": {
-            "core": args.core_capital if args.core_capital is not None else 0,
-            "actual": args.actual_capital if args.actual_capital is not None else 0,
-            "minimum": minimum,
-        },
-        "risk_rating": rating_clean or None,
-    }
-    return {
-        "kind": "solvency",
-        "unit": args.unit,
+        "inputs": inputs,
         "metrics": metrics,
         "risk_rating": rating_clean or None,
         "risk_rating_meets_minimum": rating_ok,
         "summary": summary,
-        "widget_type": "ui:calculator",
-        "widget": widget,
     }
+    if len(metrics) == 2:
+        result["widget_type"] = "ui:calculator"
+        result["widget"] = {
+            "kind": "solvency",
+            "title": "偿付能力充足率测算",
+            "unit": args.unit,
+            "inputs": inputs,
+            "risk_rating": rating_clean or None,
+        }
+    return result
 
 
 _SEVERITY_ORDER = {"正常类": 0, "关注类": 1, "次级类": 2, "可疑类": 3, "损失类": 4}
 
 
 def _calculate_overdue_classification(args: CalculateArguments) -> dict:
+    if args.overdue_days is None and not args.credit_impaired:
+        return {"error": "INVALID_TOOL_ARGUMENTS", "message": "请提供逾期天数或确认信用减值"}
     days = args.overdue_days if args.overdue_days is not None else 0
     matched_rules: list[dict] = []
     floor = "正常类"
@@ -245,7 +294,7 @@ def _calculate_overdue_classification(args: CalculateArguments) -> dict:
                 {
                     "condition": f"操作性或技术性原因逾期 {days} 天（7天内）",
                     "rule": "第十条第一项但书",
-                    "floor": "正常类（可不因该项划为关注类）",
+                    "floor": "该项不触发关注类下限",
                 }
             )
         else:
@@ -270,30 +319,36 @@ def _calculate_overdue_classification(args: CalculateArguments) -> dict:
     summary = (
         f"仅按当前条件，分类下限为「至少{floor}」"
         if floor != "正常类"
-        else "未触发一般逾期下调底线（正常类）"
+        else "仅凭此项未触发下调，不能据此确定最终分类"
     )
-    widget = {
+    if args.expected_loss_pct is not None and not args.credit_impaired:
+        summary += "；未确认已发生信用减值，不能单凭损失比例套用分类标准"
+    result = {
         "kind": "overdue_classification",
-        "title": "贷款逾期天数与风险分类下限",
-        "unit": "天",
-        "buffer_pct": 0,
-        "inputs": {
-            "days": days,
-            "technical": 1 if args.is_technical_overdue else 0,
-        },
-    }
-    return {
-        "kind": "overdue_classification",
-        "overdue_days": days,
+        "overdue_days": args.overdue_days,
         "is_technical_overdue": args.is_technical_overdue,
         "credit_impaired": args.credit_impaired,
-        "expected_loss_pct": args.expected_loss_pct,
+        "expected_loss_pct": (
+            _json_amount(args.expected_loss_pct) if args.expected_loss_pct is not None else None
+        ),
         "classification_floor": floor,
         "matched_rules": matched_rules,
         "summary": summary,
-        "widget_type": "ui:calculator",
-        "widget": widget,
     }
+    # 交互卡只能模拟逾期天数，无法反映信用减值下限。
+    if not args.credit_impaired:
+        result["widget_type"] = "ui:calculator"
+        result["widget"] = {
+            "kind": "overdue_classification",
+            "title": "贷款逾期天数与风险分类下限",
+            "unit": "天",
+            "buffer_pct": 0,
+            "inputs": {
+                "days": days,
+                "technical": 1 if args.is_technical_overdue else 0,
+            },
+        }
+    return result
 
 
 def _calculate_deadline(args: CalculateArguments) -> dict:
@@ -327,6 +382,11 @@ def _calculate_deadline(args: CalculateArguments) -> dict:
             "fiscal_year": year,
             "interim_report_deadline": interim,
             "annual_report_deadline": annual,
+            # Distinguish the report year from the calendar year of publication.
+            "annual_due_in_calendar_year": {
+                "report_year": year - 1,
+                "deadline": date.fromisoformat(annual).replace(year=year).isoformat(),
+            },
             "summary": f"{year}年半年报最晚 {interim}，年报最晚 {annual}",
             "widget_type": "ui:deadline",
             "widget": widget,
@@ -337,8 +397,10 @@ def _calculate_deadline(args: CalculateArguments) -> dict:
             return {"error": "INVALID_TOOL_ARGUMENTS", "message": "缺少起算日期 base_date（YYYY-MM-DD）"}
         try:
             start = date.fromisoformat(args.base_date)
+            if start.isoformat() != args.base_date or start.year > date.max.year - 10:
+                raise ValueError
         except ValueError:
-            return {"error": "INVALID_TOOL_ARGUMENTS", "message": "base_date 须为 YYYY-MM-DD 格式"}
+            return {"error": "INVALID_TOOL_ARGUMENTS", "message": "请提供可推算十年的 YYYY-MM-DD 起算日期"}
         try:
             end = start.replace(year=start.year + 10)
         except ValueError:
@@ -351,7 +413,7 @@ def _calculate_deadline(args: CalculateArguments) -> dict:
             "start_label": "业务关系/交易结束",
             "end_date": end.isoformat(),
             "end_label": "满十年对应日期",
-            "note": "如届满时仍涉及反洗钱调查，须保存至调查结束",
+            "note": "仅为日期测算，适用条件另核。",
         }
         return {
             "kind": "deadline",
@@ -387,6 +449,7 @@ def _basis_articles_for(args: CalculateArguments) -> list[tuple[str, str]]:
         return [
             ("保险公司偿付能力管理规定", "第六条"),
             ("保险公司偿付能力管理规定", "第八条"),
+            ("保险公司偿付能力管理规定", "第二十三条"),
         ]
     if args.kind == "overdue_classification":
         return [
@@ -413,15 +476,25 @@ async def calculate_regulatory_ratio_with_basis(
     if "error" in result:
         return result
     basis_evidence: list[dict] = []
-    for doc_title, article in _basis_articles_for(args):
-        lookup = await get_article(
-            ArticleArguments(document=doc_title, article=article),
-            document_ids,
-            session,
-            context,
-        )
-        if items := lookup.get("evidence"):
-            basis_evidence.extend(items)
+    basis_ids: list[int] = []
+    missing_basis: list[str] = []
+    basis = _basis_articles_for(args)
+    lookups = await get_basis_articles(
+        [ArticleArguments(document=d, article=a) for d, a in basis],
+        document_ids,
+        session,
+        context,
+    )
+    for (doc_title, article), lookup in zip(basis, lookups, strict=True):
+        basis_evidence.extend(lookup.get("evidence", []))
+        if ids := lookup.get("evidence_ids"):
+            basis_ids.extend(ids)
+        else:
+            missing_basis.append(f"《{doc_title}》{article}")
     if basis_evidence:
         result["evidence"] = basis_evidence
+    if len(basis_ids) > len(basis_evidence):
+        result["evidence_ids"] = basis_ids
+    if missing_basis:
+        result["missing_basis"] = missing_basis
     return result

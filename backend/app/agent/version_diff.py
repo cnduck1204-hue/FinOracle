@@ -7,6 +7,7 @@ from pydantic import Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.agent.articles import article_label
 from app.agent.citations import reference_from_chunk, reference_from_version
 from app.agent.context import ChatContext
 from app.agent.regulations import (
@@ -22,10 +23,10 @@ from app.repositories.documents import DocumentVersionRepository
 from app.repositories.graph import GraphRepository
 from app.services.version_diff import (
     compare_document_pair,
-    compare_document_versions as run_version_diff,
+    normalize_article_key,
 )
 from app.services.version_diff import (
-    normalize_article_key,
+    compare_document_versions as run_version_diff,
 )
 
 MAX_DIFF_CHANGES = 12
@@ -37,7 +38,7 @@ class CompareVersionsArguments(DocumentLookupArguments):
     article: str | None = Field(
         default=None,
         max_length=64,
-        description="可选：只查看指定条号（如“第三十条”）的新旧版本变化；省略则返回主要变动摘要",
+        description="仅看指定条号的变动，如第三十条",
     )
     limit: int = Field(
         default=MAX_DIFF_CHANGES,
@@ -48,7 +49,7 @@ class CompareVersionsArguments(DocumentLookupArguments):
 
 
 async def _resolve_document(
-    reference: str,
+    reference: str | UUID,
     document_ids: list[UUID] | None,
     session: AsyncSession,
 ) -> tuple[UUID | None, dict | None]:
@@ -58,7 +59,7 @@ async def _resolve_document(
             reference, document_ids, limit=MAX_DOCUMENT_MATCHES
         )
         if not rows:
-            wanted = canonical_key(reference)
+            wanted = canonical_key(reference) if isinstance(reference, str) else None
             if wanted:
                 all_rows = await repo.list_published_with_documents()
                 allowed = set(document_ids) if document_ids else None
@@ -93,7 +94,7 @@ async def compare_versions_tool(
     session: AsyncSession,
     context: ChatContext,
 ) -> dict:
-    document_id, err = await _resolve_document(args.document, document_ids, session)
+    document_id, err = await _resolve_document(args.reference, document_ids, session)
     if err is not None or document_id is None:
         return err or {"error": "DOCUMENT_NOT_FOUND"}
 
@@ -104,41 +105,32 @@ async def compare_versions_tool(
         if error.code != "VERSION_DIFF_UNAVAILABLE":
             return {"error": error.code, "message": error.message}
         # 若同文档无归档旧版，尝试通过知识图谱的 repeals 关系找到被废止的前身制度进行跨文档对比
-        predecessor_id: UUID | None = None
         async with session.begin():
             graph = GraphRepository(session)
-            repeal_edges = [
-                rel
-                for rel in await graph.visible_touching(
-                    {document_id}, [], ["repeals"]
-                )
+            predecessors = {
+                rel.target_document_id
+                for rel in await graph.visible_touching({document_id}, [], ["repeals"])
                 if rel.source_document_id == document_id
                 and rel.target_document_id is not None
                 and rel.target_document_id != document_id
                 and (document_ids is None or rel.target_document_id in document_ids)
-            ]
-            if repeal_edges:
-                pub_map = await graph.published_documents(
-                    [document_id, *(rel.target_document_id for rel in repeal_edges if rel.target_document_id)]
-                )
-                cur_pair = pub_map.get(document_id)
-                cur_key = canonical_key(cur_pair[0].title) if cur_pair else ""
-                best_score = -1
-                for rel in repeal_edges:
-                    target_pair = pub_map.get(rel.target_document_id) if rel.target_document_id else None
-                    if target_pair is None:
-                        continue
-                    cand_title = target_pair[0].title
-                    cand_key = canonical_key(cand_title)
-                    overlap = sum(1 for ch in set(cur_key) if ch in cand_key)
-                    if cur_key and (cur_key in cand_key or cand_key in cur_key):
-                        overlap += 20
-                    if overlap > best_score:
-                        best_score = overlap
-                        predecessor_id = rel.target_document_id
-                        base_document_title = cand_title
-        if predecessor_id is None:
+            }
+            published = await graph.published_documents(predecessors)
+        if not published:
             return {"error": error.code, "message": error.message}
+        if len(published) > 1:
+            return {
+                "error": "DOCUMENT_AMBIGUOUS",
+                "message": "该制度废止了多部制度，请核对要比较的前身制度。",
+                "documents": [
+                    {"document_id": str(doc.id), "title": doc.title}
+                    for doc, _ in sorted(
+                        published.values(), key=lambda pair: pair[0].title
+                    )[:MAX_DOCUMENT_MATCHES]
+                ],
+            }
+        predecessor, _ = next(iter(published.values()))
+        predecessor_id, base_document_title = predecessor.id, predecessor.title
         try:
             diff = await compare_document_pair(predecessor_id, document_id, session)
         except AppException as pair_error:
@@ -177,11 +169,11 @@ async def compare_versions_tool(
 
     items = diff.items
     if args.article:
-        wanted = normalize_article_key(args.article)
+        wanted = article_label(args.article)
         items = [
             item
             for item in items
-            if item.article == wanted or (wanted and wanted in item.article)
+            if item.article == args.article or (wanted and article_label(item.article) == wanted)
         ]
 
     if len(items) <= args.limit:
@@ -214,7 +206,6 @@ async def compare_versions_tool(
     chunk_evidence = (
         context.add_evidence(matched_refs, excerpt_limit=600) if matched_refs else []
     )
-    valid_chunk_ids = {item["id"] for item in chunk_evidence}
 
     changes = []
     for item in shown:
@@ -224,7 +215,7 @@ async def compare_versions_tool(
         }
         if item.change_type != "removed":
             chunk = chunks_by_article.get(normalize_article_key(item.article))
-            if chunk is not None and chunk.id in valid_chunk_ids:
+            if chunk is not None and chunk.id in context.evidence_ids:
                 entry["evidence_id"] = chunk.id
         if item.base_content is not None:
             entry["base_content"] = item.base_content[:_CONTENT_EXCERPT]
@@ -276,6 +267,7 @@ async def compare_versions_tool(
             "validity_status": diff.target_version.validity_status,
         },
         "summary": diff.summary.model_dump(),
+        "comparison_basis": "按条号对齐，新增、删除不代表义务首次出现或取消。须按主题核实两版原文及迁移章节。",
         "total_changes": len(items),
         "truncated": len(items) > len(shown),
         "changes": changes,
@@ -309,7 +301,8 @@ async def compare_versions_tool(
             "truncated": len(items) > len(widget_items),
         }
         result["widget"] = widget
-        context.auto_widgets.append(("ui:version-diff", widget))
+        if version_evidence_id:
+            context.diff_widgets[version_evidence_id] = widget
     evidence_list: list[dict] = []
     if version_evidence is not None:
         doc_nums: list[str] = []

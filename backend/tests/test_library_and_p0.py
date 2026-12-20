@@ -3,13 +3,13 @@ from uuid import uuid4
 
 from fastapi.testclient import TestClient
 
-from app.agent.citations import compute_confidence
+from app.agent.citations import review_evidence
 from app.api.dependencies import require_current_user
 from app.main import app
 from app.models import Document, DocumentChunk, DocumentVersion
 from app.models.document import content_digest
 from app.rag.indexing import VectorRecord
-from app.schemas.chat import ChatChunkCitation, ChatParagraph
+from app.schemas.chat import ChatChunkCitation
 from app.schemas.ingestion import normalize_tags
 from app.schemas.search import SearchDocument, SearchVersion
 from tests.test_ingestion_api import make_user
@@ -273,35 +273,12 @@ def _make_citation(number: int, validity_status: str) -> ChatChunkCitation:
     )
 
 
-def test_answer_confidence_scoring():
-    # General non-cited answer omits confidence
-    assert (
-        compute_confidence("answered", [ChatParagraph(text="你好。", citations=[])], [])
-        is None
-    )
-
-    # Insufficient evidence -> low
-    low = compute_confidence("insufficient_evidence", [], [])
-    assert low is not None and low.level == "low" and low.score == 15
-
-    # Grounded answered with two effective citations -> high (100)
-    c1 = _make_citation(1, "effective")
-    c2 = _make_citation(2, "effective")
-    high = compute_confidence(
-        "answered", [ChatParagraph(text="符合要求[1][2]", citations=[c1, c2])], [c1, c2]
-    )
-    assert high is not None and high.level == "high" and high.score == 100
-
-    # Repealed citation significantly lowers score and adds warning reason
-    rep = _make_citation(1, "repealed")
-    penalized = compute_confidence(
-        "answered", [ChatParagraph(text="旧规定[1]", citations=[rep])], [rep]
-    )
-    assert penalized is not None and penalized.score < 70
-    assert any("废止" in reason for reason in penalized.reasons)
-
-    # Partial without citations -> low
-    partial_no_cite = compute_confidence(
-        "partial", [ChatParagraph(text="说明", citations=[])], []
-    )
-    assert partial_no_cite is not None and partial_no_cite.level == "low"
+def test_review_explains_evidence_without_scores():
+    as_of = date(2026, 1, 1)
+    assert review_evidence([], [], as_of=as_of).state == "insufficient"
+    current = _make_citation(1, "effective")
+    old = _make_citation(2, "repealed")
+    assert review_evidence([current], [], as_of=as_of).state == "linked"
+    mixed = review_evidence([current, old], [], as_of=as_of)
+    assert mixed.state == "needs_review"
+    assert any("[2]" in note and "废止" in note for note in mixed.notes)
