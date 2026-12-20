@@ -800,6 +800,20 @@ dialog.admin-confirm .auth-footnote {
   color: var(--ink-secondary);
 }
 
+.chat-evidence-review {
+  color: var(--ink-secondary);
+  font-size: 13px;
+}
+
+.chat-evidence-review summary {
+  cursor: pointer;
+}
+
+.chat-evidence-review ul {
+  margin: 6px 0 0;
+  padding-left: 18px;
+}
+
 .chat-answer-body {
   width: 100%;
   max-width: none;
@@ -5766,16 +5780,23 @@ button.lib-tag-pill.active {
   gap: 6px;
 }
 
-.chat-checklist-item label {
+.chat-checklist-item {
   display: flex;
   align-items: flex-start;
   gap: 10px;
   padding: 8px 10px;
   background: var(--surface);
   border: 1px solid var(--border);
-  cursor: pointer;
   font-size: var(--text-sm);
   color: var(--ink);
+}
+
+.chat-checklist-item label {
+  display: flex;
+  flex: 1;
+  align-items: flex-start;
+  gap: 10px;
+  cursor: pointer;
 }
 
 .chat-checklist-item.is-done .chat-checklist-text {
@@ -5791,6 +5812,26 @@ button.lib-tag-pill.active {
   font-size: var(--text-xs);
   color: var(--ink-muted);
   white-space: nowrap;
+}
+
+@media (max-width: 680px) {
+  .chat-checklist-item {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 4px;
+    overflow-wrap: anywhere;
+  }
+
+  .chat-checklist-basis,
+  .chat-answer-body thead th {
+    white-space: normal;
+  }
+
+  .chat-answer-body th,
+  .chat-answer-body td {
+    padding: 6px 4px;
+    overflow-wrap: anywhere;
+  }
 }
 
 /* Bottom Citation Summary Strip */

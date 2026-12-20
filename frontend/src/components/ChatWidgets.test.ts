@@ -1,5 +1,8 @@
+import { createElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 import {
+  ChatWidgetBlock,
   computeCapitalAdequacy,
   computeOverdueClassification,
   computeSolvency,
@@ -9,6 +12,36 @@ import {
   stripWidgetBlocksForCopy,
 } from './ChatWidgets'
 import type { ChatCitation } from '../lib/types'
+
+it('links only resolved checklist markers and keeps uninteractive basis text intact', () => {
+  const basis = '版本 [7]；未匹配 [8]；链接 [7](url)'
+  const props = {
+    spec: { type: 'checklist', title: '核查', items: [{ text: '核对版本', basis }] },
+    citations: [
+      {
+        kind: 'version',
+        number: 7,
+        document: { id: 'd', title: '制度', issuer: null },
+        version: {
+          id: 'v',
+          version_note: '',
+          document_number: '',
+          published_date: null,
+          effective_date: null,
+          validity_status: 'effective',
+          source_url: null,
+          validity_checked_at: null,
+        },
+      },
+    ],
+  } satisfies Parameters<typeof ChatWidgetBlock>[0]
+  expect(renderToStaticMarkup(createElement(ChatWidgetBlock, props))).toContain(basis)
+  const html = renderToStaticMarkup(
+    createElement(ChatWidgetBlock, { ...props, onSelectCitation: () => {} }),
+  )
+  expect(html).toContain('aria-label="查看引用 7"')
+  expect(html).toContain('；未匹配 [8]；链接 [7](url)')
+})
 
 describe('ChatWidgets parsing and calculation helpers', () => {
   it('parses valid metric-cards, tier-list, calculator, timeline, and checklist blocks', () => {
@@ -149,6 +182,78 @@ describe('ChatWidgets parsing and calculation helpers', () => {
     expect(computeOverdueClassification(361, false).tier).toBe('损失类')
   })
 
+  it('keeps capital ratios just below either threshold below it when displayed', () => {
+    const cap = computeCapitalAdequacy({ cet1: 4.999, tier1: 8.499, total: 10.5, rwa: 100 }, 2.5)
+    expect(cap.rows[0]).toMatchObject({ meetsMin: false, display: '4.999' })
+    expect(cap.rows[1]).toMatchObject({ meetsMin: true, meetsBuffer: false, display: '8.499' })
+    expect(cap.rows[2]).toMatchObject({ meetsBuffer: true, display: '10.50' })
+  })
+
+  it('requires a recognized solvency rating before confirming all conditions', () => {
+    const inputs = { core: 60, actual: 100, minimum: 100 }
+    expect(computeSolvency(inputs, 'BAD').ratingOk).toBeNull()
+    expect(computeSolvency(inputs, 'A或C').ratingOk).toBeNull()
+    expect(computeSolvency(inputs, 'B类').ratingOk).toBe(true)
+  })
+
+  it('does not round a solvency shortfall into a passing result', () => {
+    const solv = computeSolvency({ core: 50, actual: 99.999, minimum: 100 }, 'B')
+    expect(solv.rows[0]).toMatchObject({ meetsMin: true, display: '50.00' })
+    expect(solv.rows[1]).toMatchObject({ meetsMin: false, display: '99.999' })
+    expect(solv.conclusion).toContain('未达监管底线')
+  })
+
+  it.each([
+    [59.999, 120, 100, true],
+    [60, 119.999, 100, true],
+    [11.9998, 23.9998, 20, true],
+    [60, 120, 100, false],
+    [60.001, 120.001, 100, false],
+    [1.8, 3.6, 3, false],
+    [0, 0, 0, null],
+  ] as const)('checks review status separately for %s, %s / %s', (core, actual, minimum, review) => {
+    const result = computeSolvency({ core, actual, minimum }, 'B')
+    expect(result.keyReview).toBe(review)
+    if (minimum) expect(result.rows.every((row) => row.meetsMin)).toBe(true)
+  })
+
+  it('matches the API for hundredth-rounding boundaries and exact binary ties', () => {
+    const rounded = computeSolvency({ core: 60.005, actual: 120.005, minimum: 100 })
+    expect(rounded.rows.map((row) => row.display)).toEqual(['60.01', '120.00'])
+    const ties = computeSolvency({ core: 60.125, actual: 120.375, minimum: 100 })
+    expect(ties.rows.map((row) => row.display)).toEqual(['60.12', '120.38'])
+  })
+
+  it('keeps review shortfalls visible even if the raw float collapses', () => {
+    const collapsed = computeSolvency({
+      core: 5404319552844595,
+      actual: '10808639105689190',
+      minimum: 9007199254740992,
+    })
+    expect(collapsed.keyReview).toBe(true)
+    expect(collapsed.rows.map((row) => row.display)).toEqual(['59.99999999999999', '119.99999999999999'])
+    const scaled = computeSolvency({ core: 11.9998, actual: 23.9998, minimum: 20 })
+    expect(scaled.rows.map((row) => row.display)).toEqual(['59.999', '119.999'])
+    const spec = parseWidgetBlock(
+      'ui:calculator',
+      '{"kind":"solvency","inputs":{"core":"59.999999999999999","actual":120,"minimum":100}}',
+    )
+    expect(spec?.type === 'calculator' && spec.inputs.core).toBe('59.999999999999999')
+  })
+
+  it('keeps the configured buffer when checking capital minimums', () => {
+    const cap = computeCapitalAdequacy({ cet1: 7.5, tier1: 8.5001, total: 11, rwa: 100 }, 2.5001)
+    expect(cap.rows[0]).toMatchObject({ meetsBuffer: false, withBuffer: 7.5001 })
+    expect(cap.rows[1]).toMatchObject({ meetsBuffer: true, display: '8.5001' })
+  })
+
+  it('accepts an exact threshold even with fractional amounts', () => {
+    const cap = computeCapitalAdequacy({ cet1: 0.0055, tier1: 0.01, total: 0.02, rwa: 0.11 }, 2.5)
+    expect(cap.rows[0]).toMatchObject({ meetsMin: true, display: '5.00' })
+    const solv = computeSolvency({ core: 0.085, actual: 0.17, minimum: 0.17 }, 'B')
+    expect(solv.rows.every((r) => r.meetsMin)).toBe(true)
+  })
+
   it('strips ui:* widget fences into readable text for clipboard copy', () => {
     const md =
       '结论如下。\n\n```ui:metric-cards\n{"items":[{"label":"核心一级","value":"≥5%"}]}\n```\n\n结束。'
@@ -228,7 +333,7 @@ describe('ChatWidgets parsing and calculation helpers', () => {
       expect(matrix.rows[0].cells[0].status).toBe('supported')
       expect(matrix.suggested_sources?.[0].name).toBe('美国联邦储备委员会')
 
-      const sampleCitations: ChatCitation[] = [
+      const sampleCitations = [
         {
           kind: 'chunk',
           number: 1,
@@ -250,9 +355,23 @@ describe('ChatWidgets parsing and calculation helpers', () => {
             source_url: null,
           },
         },
-      ]
+      ] satisfies ChatCitation[]
       const matched = matchWidgetCitations(matrix, sampleCitations)
       expect(matched.map((c) => c.number)).toEqual([1])
+      const other = {
+        ...sampleCitations[0],
+        number: 2,
+        document: { id: 'd2', title: '另一部办法', issuer: null },
+        version: { ...sampleCitations[0].version, id: 'v2' },
+      }
+      const mixed = [...sampleCitations, other]
+      expect(matchWidgetCitations(matrix, mixed)).toEqual([])
+      const card = parseWidgetBlock(
+        'ui:doc-card',
+        JSON.stringify({ items: [{ title: '另一部办法', articles: ['第二十六条'] }] }),
+      )
+      expect(card?.type).toBe('doc-card')
+      if (card) expect(matchWidgetCitations(card, mixed)).toEqual([other])
     }
 
     const md =

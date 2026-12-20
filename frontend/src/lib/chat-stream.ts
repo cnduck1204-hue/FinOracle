@@ -1,6 +1,6 @@
 import type {
   ChatCitation,
-  ChatConfidence,
+  ChatEvidenceReview,
   ChatOutcome,
   ChatStepState,
   ChatStreamUpdate,
@@ -44,17 +44,18 @@ function isStepState(state: unknown): state is ChatStepState {
   )
 }
 
-function isChatConfidence(value: unknown): value is ChatConfidence {
+export function isChatEvidenceReview(
+  value: unknown,
+  citations: ChatCitation[],
+): value is ChatEvidenceReview {
   if (!value || typeof value !== 'object') return false
-  const candidate = value as Partial<ChatConfidence>
+  const { state, notes } = value as Partial<ChatEvidenceReview>
   return (
-    typeof candidate.score === 'number' &&
-    Number.isInteger(candidate.score) &&
-    candidate.score >= 0 &&
-    candidate.score <= 100 &&
-    (candidate.level === 'high' || candidate.level === 'medium' || candidate.level === 'low') &&
-    Array.isArray(candidate.reasons) &&
-    candidate.reasons.every((item) => typeof item === 'string')
+    ((state === 'linked' && citations.length > 0) ||
+      state === 'needs_review' ||
+      state === 'insufficient') &&
+    Array.isArray(notes) &&
+    notes.every((item) => typeof item === 'string')
   )
 }
 
@@ -127,13 +128,13 @@ function parseMessage(event: string, data: string): ChatStreamMessage | undefine
       }
       break
     case 'done': {
-      const { status, answer, citations, turn_id, confidence } = payload
+      const { status, answer, citations, turn_id, evidence_review } = payload
       if (
         (status === 'answered' || status === 'partial' || status === 'insufficient_evidence') &&
         typeof answer === 'string' &&
         hasCitationTargets(citations) &&
         (turn_id === undefined || (typeof turn_id === 'string' && turn_id)) &&
-        (confidence == null || isChatConfidence(confidence))
+        (evidence_review == null || isChatEvidenceReview(evidence_review, citations))
       ) {
         return {
           type: 'done',
@@ -142,7 +143,7 @@ function parseMessage(event: string, data: string): ChatStreamMessage | undefine
             answer,
             citations,
             ...(turn_id && { turn_id }),
-            ...(confidence != null && { confidence }),
+            ...(evidence_review != null && { evidence_review }),
           },
         }
       }

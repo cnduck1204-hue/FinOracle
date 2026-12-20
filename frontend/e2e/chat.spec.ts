@@ -4,6 +4,15 @@ import type { ChatTurn } from '../src/lib/types'
 const testUserId = 'c4c001ba-7718-41ff-963a-afcdf40a38de'
 
 test.beforeEach(async ({ page }) => {
+  await page.route('**/api/v1/library/facets', (route) =>
+    route.fulfill({ json: { categories: [], tags: [], total_documents: 0, total_chunks: 0 } }),
+  )
+  await page.route('**/api/v1/library?**', (route) =>
+    route.fulfill({ json: { items: [], page: 1, page_size: 20, total: 0 } }),
+  )
+  await page.route('**/api/v1/favorites/lookup?**', (route) =>
+    route.fulfill({ json: { items: {} } }),
+  )
   await page.route('**/api/v1/chat/sessions?**', (route) =>
     route.fulfill({ json: { items: [], next_cursor: null } }),
   )
@@ -139,7 +148,7 @@ test('manages a session from its row menu in the sidebar and directory', async (
   await rename.getByRole('button', { name: '保存标题' }).click()
   await expect(directory.getByRole('button', { name: '已整理会话', exact: true })).toBeVisible()
   await directory.getByRole('button', { name: '已整理会话', exact: true }).click()
-  await expect(page.getByRole('banner').getByText('已整理会话')).toBeVisible()
+  await expect(page.locator('.workspace-session-title[title="已整理会话"]')).toBeVisible()
 
   await pinned.getByRole('button', { name: '已整理会话', exact: true }).hover()
   await pinned.getByRole('button', { name: '会话操作 已整理会话' }).click()
@@ -151,13 +160,13 @@ test('manages a session from its row menu in the sidebar and directory', async (
   await page.keyboard.press('Enter')
   await menu.getByRole('button', { name: '删除', exact: true }).click()
   await confirmation.getByRole('button', { name: '确认删除' }).click()
-  await expect(page.getByRole('heading', { name: '查制度，核出处' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: /查制度，\s*核出处/ })).toBeVisible()
   await expect(pinned.getByRole('button', { name: '已整理会话', exact: true })).toHaveCount(0)
   expect(deleted).toBe(true)
 
   await pinned.locator('summary').click()
   await sidebar.getByRole('link', { name: /制度库/ }).click()
-  await expect(page.getByRole('heading', { name: '制度库，正在准备。' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: '制度库', exact: true })).toBeVisible()
   await expect(pinned.locator('details')).toBeVisible()
   await expect(pinned.locator('details')).not.toHaveAttribute('open', '')
   await expect(recent.getByRole('button', { name: newer.title, exact: true })).toBeVisible()
@@ -256,7 +265,7 @@ test('finds an old chat, reads older turns, and archives and restores it', async
   await main.getByRole('button', { name: summary.title, exact: true }).click()
   await expect(page).toHaveURL(/\/chat$/)
   await expect(question).toHaveValue('')
-  await expect(page.getByRole('banner').getByText(summary.title, { exact: true })).toBeVisible()
+  await expect(page.locator('.workspace-session-title').filter({ hasText: summary.title })).toBeVisible()
   await expect(page.getByText('第二条是什么')).toBeVisible()
   await page.getByRole('button', { name: '查看更早的问答' }).click()
   await expect(page.getByText('第一条是什么')).toBeVisible()
@@ -288,18 +297,18 @@ test('finds an old chat, reads older turns, and archives and restores it', async
 
   await sidebar.getByRole('link', { name: /制度库/ }).click()
   await expect(page).toHaveURL(/\/library$/)
-  await expect(main.getByRole('heading', { name: '制度库，正在准备。' })).toBeVisible()
+  await expect(main.getByRole('heading', { name: '制度库', exact: true })).toBeVisible()
   await recent.getByRole('button', { name: summary.title, exact: true }).click()
   await expect(page).toHaveURL(/\/chat$/)
   await expect(page.getByText('第二条是什么')).toBeVisible()
   await sidebar.getByRole('link', { name: /制度库/ }).click()
-  await expect(main.getByRole('heading', { name: '制度库，正在准备。' })).toBeVisible()
+  await expect(main.getByRole('heading', { name: '制度库', exact: true })).toBeVisible()
   const newSession = sidebar.getByRole('button', { name: '新会话', exact: true })
   await expect(newSession).toBeVisible()
   await expect(sidebar.getByRole('link', { name: '智能问答', exact: true })).toHaveCount(0)
   await newSession.click()
   await expect(page).toHaveURL(/\/chat$/)
-  await expect(main.getByRole('heading', { name: '查制度，核出处' })).toBeVisible()
+  await expect(main.getByRole('heading', { name: /查制度，\s*核出处/ })).toBeVisible()
   await expect(recent.getByRole('button', { name: summary.title, exact: true })).toBeVisible()
 })
 
@@ -418,6 +427,10 @@ test('renders tool progress and Markdown without closing an open citation on com
                         status: 'partial',
                         answer: text + '\n\n部分问题暂缺少可核对的制度依据。',
                         citations,
+                        evidence_review: {
+                          state: 'needs_review',
+                          notes: ['请核对专项检查的适用范围。'],
+                        },
                       }),
                     )
                     controller.close()
@@ -454,6 +467,7 @@ test('renders tool progress and Markdown without closing an open citation on com
   const answer = page.getByRole('region', { name: '制度问答结果' })
   await expect(answer.locator('strong')).toHaveText('专项检查')
   await expect(answer.locator('.chat-reply-caret')).toBeVisible()
+  await expect(answer.getByText('依据待核对')).toHaveCount(0)
   await expect(answer.getByRole('table')).toBeVisible()
   await expect(answer.locator('code')).toHaveText(['arr[1]', 'print(arr[1])'])
   await expect(answer.getByText('其他说法或。')).toBeVisible()
@@ -469,6 +483,8 @@ test('renders tool progress and Markdown without closing an open citation on com
   })
   await expect(page.getByRole('button', { name: '发送问题' })).toBeVisible()
   await expect(answer.locator('.chat-reply-caret')).toHaveCount(0)
+  await expect(answer.getByText('依据待核对')).toBeVisible()
+  await expect(answer.getByText('请核对专项检查的适用范围。')).toBeVisible()
   await expect(source).toBeVisible()
   await expect(citationButton).toHaveAttribute('aria-expanded', 'true')
   await expect(citationButton).toBeFocused()
@@ -495,7 +511,12 @@ test('streams native reply text and restores the saved answer and execution afte
             id: 'live-turn',
             question: '第六条说什么？',
             state: 'completed',
-            result: { status: 'answered', answer: '可以进行专项检查。', citations: [] },
+            result: {
+              status: 'answered',
+              answer: '可以进行专项检查。',
+              citations: [],
+              confidence: { score: 96, level: 'high', reasons: [] },
+            },
             tool_steps: [completedTool],
             execution: [
               { attempt: 1, state: 'completed' },
@@ -607,6 +628,7 @@ test('streams native reply text and restores the saved answer and execution afte
   }, testUserId)
   await page.reload()
   await expect(reply.getByText('可以进行专项检查。', { exact: true })).toBeVisible()
+  await expect(reply.getByText(/可信度/)).toHaveCount(0)
   await expect(question).toHaveValue('')
   await expect(steps).toHaveCount(3)
   await expect(steps.nth(0)).toContainText('第 1 次模型调用')
@@ -614,6 +636,60 @@ test('streams native reply text and restores the saved answer and execution afte
   await expect(steps.nth(2)).toContainText('第 2 次模型调用')
   await page.getByRole('button', { name: '新会话', exact: true }).click()
   await expect(question).toHaveValue('')
+})
+
+test('preserves solvency review thresholds on delivery, edits and history reload', async ({ page }) => {
+  const id = 'bb5c88bc-0495-4318-b9ea-cbb3f3e84573'
+  const question = '测算偿付能力和重点核查条件。'
+  const widget = {
+    kind: 'solvency',
+    title: '偿付能力充足率测算',
+    unit: '亿元',
+    inputs: { core: 59.999, actual: 119.999, minimum: 100 },
+    risk_rating: 'B',
+  }
+  const answer = `\`\`\`ui:calculator\n${JSON.stringify(widget)}\n\`\`\``
+  const result = { status: 'answered', answer, citations: [] }
+  const turn = { id: 'solvency-turn', state: 'completed', question, result, tool_steps: [] }
+  await page.route('**/api/v1/chat/sessions', (route) => route.fulfill({ status: 201, json: { id } }))
+  await page.route(`**/api/v1/chat/sessions/${id}`, (route) =>
+    route.fulfill({
+      json: { id, title: question, turns: [turn], through_seq: 2, next_before_seq: null },
+    }),
+  )
+  await page.route('**/api/v1/chat/stream', (route) =>
+    route.fulfill({
+      contentType: 'text/event-stream',
+      body: [
+        ['turn', { turn_id: turn.id }],
+        ['paragraph', { text: answer, citations: [] }],
+        ['done', { turn_id: turn.id, ...result }],
+      ]
+        .map(([event, data], i) => `id: ${i + 1}\nevent: ${event}\ndata: ${JSON.stringify(data)}\n\n`)
+        .join(''),
+    }),
+  )
+  await login(page)
+  const composer = page.getByLabel('你想了解什么？')
+  await composer.fill(question)
+  await composer.press('Enter')
+  const card = page.getByRole('region', { name: widget.title })
+  async function assertReview() {
+    await expect(card.getByText('59.999%', { exact: true })).toBeVisible()
+    await expect(card.getByText('119.999%', { exact: true })).toBeVisible()
+    await expect(card).toContainText('第八条 · 三项偿付能力监管指标均达标')
+    await expect(card).toContainText('第二十三条 · 属于重点核查对象')
+    await expect(card).not.toContainText(/60\.00%|120\.00%/)
+  }
+  await assertReview()
+  await card.getByLabel('核心资本').fill('60')
+  await expect(card).toContainText('属于重点核查对象')
+  await card.getByLabel('实际资本').fill('120')
+  await expect(card).toContainText('未触发重点核查条件')
+  await card.getByLabel('核心资本').fill('59.999999999999999')
+  await expect(card).toContainText('属于重点核查对象')
+  await page.reload()
+  await assertReview()
 })
 
 test('follows live reply growth until the reader scrolls away', async ({ page }) => {
@@ -744,5 +820,108 @@ for (const renewed of [false, true]) {
       await expect(page.getByLabel('你想了解什么？')).toHaveValue(question)
       await expect(send).toBeEnabled()
     }
+  })
+}
+
+for (const width of [1440, 390]) {
+  test(`checklist references and capital table fit at ${width}px`, async ({ page }) => {
+    const id = '98b46289-fb96-4bc9-b5e7-2ffd18d759de'
+    const session = {
+      id,
+      title: '历史清单',
+      archived: false,
+      pinned: false,
+      updated_at: '2026-11-18T00:00:00Z',
+    }
+    const citations = [1, 2].map((number) => ({
+      kind: 'chunk',
+      number,
+      chunk_id: 16 + number,
+      document: { id, title: '合成制度样本', issuer: '测试' },
+      version: { id, version_note: '', document_number: '', validity_status: 'effective' },
+      chapter: '',
+      section: '',
+      article: `第${number}条`,
+      heading: '',
+      page_start: 1,
+      page_end: 1,
+    }))
+    const items = [
+      {
+        text: '确认逾期天数是否严格超过90天（“超过”不含90天本身）',
+        basis: '《商业银行金融资产风险分类办法》第十一条第一项 [1]',
+      },
+      { text: '复核例外', basis: '第十条 [1][2]，待核 [99]' },
+      { text: '复核其他情形', basis: '第十条第二至四项 [2]' },
+    ]
+    const answer = [
+      '制度依据[1][2]',
+      '',
+      '```ui:checklist',
+      JSON.stringify({ items }),
+      '```',
+      '',
+      '| 指标 | 实际值 | 最低要求 | 最低要求 + 储备资本2.5% | 判断 |',
+      '|---|---|---|---|---|',
+      '| 核心一级资本充足率 | 60/1000 = **6%** | 5% | 7.5% | 满足最低要求，但未达到含储备资本的要求 |',
+    ].join('\n')
+    const result = { status: 'answered', answer, citations }
+    await page.addInitScript(({ key, id }) => sessionStorage.setItem(key, id), {
+      key: `finoracle.chat.session.v1:${testUserId}`,
+      id,
+    })
+    await page.route('**/api/v1/chat/sessions?**', (route) =>
+      route.fulfill({ json: { items: [session], next_cursor: null } }),
+    )
+    await page.route(`**/api/v1/chat/sessions/${id}`, (route) =>
+      route.fulfill({
+        json: {
+          ...session,
+          through_seq: 4,
+          next_before_seq: null,
+          turns: [{ id, question: session.title, state: 'completed', result }],
+        },
+      }),
+    )
+    for (const citation of citations) {
+      await page.route(`**/api/v1/chat/references/chunk/${citation.chunk_id}`, (route) =>
+        route.fulfill({ json: { ...citation, content: `样本条文${citation.chunk_id}` } }),
+      )
+    }
+    await login(page)
+    await page.setViewportSize({ width, height: 900 })
+    await page.goto('/chat')
+    const body = page.locator('.chat-answer-body')
+    await expect(body.getByRole('table')).toContainText('未达到含储备资本的要求')
+    await page.evaluate(() => document.fonts.ready)
+    for (const selector of ['.chat-checklist-item', 'table']) {
+      expect
+        .soft(
+          await body
+            .locator(selector)
+            .first()
+            .evaluate(
+              (el) =>
+                Math.max(el.scrollWidth, el.getBoundingClientRect().width) -
+                el.parentElement!.clientWidth,
+            ),
+        )
+        .toBeLessThanOrEqual(1)
+    }
+    expect.soft(await body.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0)
+    const basis = body.locator('.chat-checklist-basis')
+    await expect(basis.nth(1)).toContainText('待核 [99]')
+    const refs = basis.getByRole('button')
+    await expect(refs).toHaveText(['[1]', '[1]', '[2]', '[2]'])
+    const first = body.getByRole('checkbox').first()
+    await body.getByText(items[0].text).click()
+    await expect(first).toBeChecked()
+    for (const [index, number] of [1, 1, 2, 2].entries()) {
+      await refs.nth(index).click()
+      await expect(page.getByText(`样本条文${16 + number}`)).toBeVisible()
+      await page.getByRole('button', { name: '关闭引用' }).click()
+    }
+    await expect(first).toBeChecked()
+    await expect(body.getByRole('checkbox', { checked: true })).toHaveCount(1)
   })
 }

@@ -1,4 +1,14 @@
-import { isValidElement, memo, useEffect, useId, useRef, useState, type ReactNode } from 'react'
+import {
+  createContext,
+  useContext,
+  isValidElement,
+  memo,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react'
 import type { Element, Root } from 'hast'
 import 'katex/dist/katex.min.css'
 import {
@@ -8,7 +18,6 @@ import {
   GitFork,
   MessageSquarePlus,
   Printer,
-  ShieldCheck,
   Star,
   X,
 } from 'lucide-react'
@@ -20,6 +29,7 @@ import remarkMath from 'remark-math'
 import { SKIP, visit } from 'unist-util-visit'
 import { useAuth } from '../auth/AuthProvider'
 import { errorMessage } from '../lib/api'
+import { isChatEvidenceReview } from '../lib/chat-stream'
 import { formatDate } from '../lib/dates'
 import { citedDocumentIds } from '../lib/graph'
 import { articlePath, pageLabel } from '../lib/ingestion'
@@ -45,6 +55,7 @@ function answerMarkdown(
   selected: number | undefined,
   panelId: string,
   live: boolean,
+  completed: boolean,
 ) {
   // The server strips model-authored literal markers before appending its own.
   // Mark them before Markdown can decode entities or escapes into lookalikes.
@@ -87,9 +98,7 @@ function answerMarkdown(
             plain += literal.value
           })
           const trimmed = plain.trim()
-          if (
-            /^(?:数据缺口|资料缺口|信息缺口|部分问题暂缺少可核对的制度依据)/.test(trimmed)
-          ) {
+          if (/^(?:数据缺口|资料缺口|信息缺口|部分问题暂缺少可核对的制度依据)/.test(trimmed)) {
             const existing = Array.isArray(node.properties?.className)
               ? node.properties.className
               : []
@@ -138,7 +147,7 @@ function answerMarkdown(
       })
     }
   }
-  return { markdown, rehype }
+  return { markdown, rehype, delivered: completed && !live ? markdown : undefined }
 }
 
 function CitationPanel({
@@ -349,51 +358,53 @@ function extractCodeChild(children: ReactNode): { className: string; text: strin
   return { className, text }
 }
 
-function AnswerMarkdown({
-  body,
-  citations,
-  onFollowUp,
-  onSelectCitation,
-}: {
-  body: ReturnType<typeof answerMarkdown>
+type WidgetActions = {
   citations?: readonly ChatCitation[]
   onFollowUp?: (question: string) => void
   onSelectCitation?: (citation: ChatCitation) => void
-}) {
+}
+
+// Keep the renderer identity stable when opening a source, so widget state survives.
+const WidgetContext = createContext<WidgetActions & { delivered?: string }>({})
+
+function AnswerCodeBlock({ children, node }: { children?: ReactNode; node?: Element }) {
+  const { delivered, ...actions } = useContext(WidgetContext)
+  const code = extractCodeChild(children)
+  const lang = code?.className
+    .split(/\s+/)
+    .find((token) => token.toLowerCase().startsWith('language-ui:'))
+  if (!code || !lang) return <pre>{children}</pre>
+  const spec = parseWidgetBlock(lang, code.text)
+  if (spec?.type === 'calculator' || spec?.type === 'deadline') {
+    // Markdown also accepts unclosed, escaped and nested fences. Render only
+    // the literal block emitted by delivery, never an increment or a lookalike.
+    const pos = node?.position
+    if (!delivered || !pos || pos.start.column !== 1) return null
+    const raw = delivered.slice(pos.start.offset, pos.end.offset)
+    if (raw !== '```ui:' + spec.type + '\n' + code.text + '```') return null
+  }
+  return spec ? <ChatWidgetBlock key={code.text} spec={spec} {...actions} /> : null
+}
+
+function AnswerMarkdown({
+  body,
+  ...actions
+}: WidgetActions & { body: ReturnType<typeof answerMarkdown> }) {
   return (
-    <Markdown
-      skipHtml
-      disallowedElements={['img']}
-      remarkPlugins={[remarkGfm, remarkMath]}
-      rehypePlugins={[body.rehype, [rehypeKatex, { strict: false }]]}
-      components={{
-        a: ({ children }) => children,
-        pre: ({ children, ...rest }) => {
-          const code = extractCodeChild(children)
-          if (code && code.className.toLowerCase().includes('language-ui:')) {
-            const lang =
-              code.className
-                .split(/\s+/)
-                .find((token) => token.toLowerCase().startsWith('language-ui:')) ?? ''
-            const spec = parseWidgetBlock(lang, code.text)
-            if (spec) {
-              return (
-                <ChatWidgetBlock
-                  spec={spec}
-                  citations={citations}
-                  onFollowUp={onFollowUp}
-                  onSelectCitation={onSelectCitation}
-                />
-              )
-            }
-            return null
-          }
-          return <pre {...rest}>{children}</pre>
-        },
-      }}
-    >
-      {body.markdown}
-    </Markdown>
+    <WidgetContext.Provider value={{ ...actions, delivered: body.delivered }}>
+      <Markdown
+        skipHtml
+        disallowedElements={['img']}
+        remarkPlugins={[remarkGfm, remarkMath]}
+        rehypePlugins={[body.rehype, [rehypeKatex, { strict: false }]]}
+        components={{
+          a: ({ children }) => children,
+          pre: AnswerCodeBlock,
+        }}
+      >
+        {body.markdown}
+      </Markdown>
+    </WidgetContext.Provider>
   )
 }
 
@@ -437,10 +448,10 @@ function CitationStrip({
   )
 }
 
-const confidenceLevelLabels = {
-  high: '高',
-  medium: '中',
-  low: '低',
+const evidenceLabels = {
+  linked: '引用可追溯',
+  needs_review: '依据待核对',
+  insufficient: '依据不足',
 } as const
 
 function citationLocation(citation: ChatCitation) {
@@ -540,12 +551,14 @@ export const ChatAnswer = memo(function ChatAnswer({
   outcome,
   question,
   live = false,
+  completed,
   favorite,
   onFollowUp,
 }: {
   outcome: ChatAnswerContent
   question?: string
   live?: boolean
+  completed: boolean
   favorite?: {
     saved: boolean
     busy?: boolean
@@ -556,10 +569,19 @@ export const ChatAnswer = memo(function ChatAnswer({
   const sourcePanelId = useId()
   const layout = useRef<HTMLElement>(null)
   const [selected, setSelected] = useState<ChatCitation | null>(null)
-  const [showConfidence, setShowConfidence] = useState(false)
   const citations = new Map(outcome.citations.map((citation) => [citation.number, citation]))
-  const answer = answerMarkdown(outcome.answer, citations, selected?.number, sourcePanelId, live)
-  const confidence = !live ? outcome.confidence : null
+  const answer = answerMarkdown(
+    outcome.answer,
+    citations,
+    selected?.number,
+    sourcePanelId,
+    live,
+    completed,
+  )
+  const review =
+    !live && isChatEvidenceReview(outcome.evidence_review, outcome.citations)
+      ? outcome.evidence_review
+      : null
   const followUps = !live && onFollowUp ? buildFollowUpSuggestions(outcome.citations) : []
 
   return (
@@ -577,32 +599,24 @@ export const ChatAnswer = memo(function ChatAnswer({
               F
             </span>
             <h3>回答</h3>
-            {confidence && (
-              <button
-                type="button"
-                className={`confidence-pill confidence-${confidence.level}`}
-                aria-expanded={showConfidence}
-                onClick={() => setShowConfidence((value) => !value)}
-                title="点击查看可信度评估依据"
-              >
-                <ShieldCheck size={12} aria-hidden="true" />
-                <span>
-                  可信度 {confidence.score} · {confidenceLevelLabels[confidence.level]}
-                </span>
-              </button>
-            )}
           </div>
+          {review && (
+            <div className="chat-evidence-review">
+              {review.notes.length ? (
+                <details open={review.state !== 'linked'}>
+                  <summary>{evidenceLabels[review.state]}</summary>
+                  <ul>
+                    {review.notes.map((note) => (
+                      <li key={note}>{note}</li>
+                    ))}
+                  </ul>
+                </details>
+              ) : (
+                evidenceLabels[review.state]
+              )}
+            </div>
+          )}
         </div>
-        {confidence && showConfidence && confidence.reasons.length > 0 && (
-          <div className="confidence-details" role="note" aria-label="可信度评分说明">
-            <strong>可信度评估依据（{confidence.score} / 100）</strong>
-            <ul>
-              {confidence.reasons.map((reason) => (
-                <li key={reason}>{reason}</li>
-              ))}
-            </ul>
-          </div>
-        )}
         <div
           className="chat-answer-body"
           aria-live="polite"

@@ -34,7 +34,7 @@ export type CalculatorSpec = {
   title?: string
   unit: string
   buffer_pct: number
-  inputs: Record<string, number>
+  inputs: Record<string, number | string>
   risk_rating?: string | null
 }
 
@@ -319,9 +319,9 @@ export function parseWidgetBlock(language: string, raw: string): WidgetSpec | nu
           ? 'overdue_classification'
           : 'capital_adequacy'
     const rawInputs = data.inputs as Record<string, unknown>
-    const inputs: Record<string, number> = {}
+    const inputs: CalculatorSpec['inputs'] = {}
     for (const [k, v] of Object.entries(rawInputs)) {
-      inputs[k] = asNumber(v, 0)
+      inputs[k] = calcKind === 'solvency' ? solvencyAmount(v) : asNumber(v, 0)
     }
     return {
       type: 'calculator',
@@ -794,20 +794,63 @@ export function stripWidgetBlocksForCopy(markdown: string): string {
   )
 }
 
+// Preserve decimal text before Number() can turn a strict shortfall into equality.
+function solvencyAmount(value: unknown) {
+  if (typeof value !== 'string') return asNumber(value)
+  const text = value.trim()
+  if (!/^(?:\d+|\d*\.\d+)(?:e[+-]?\d+)?$/i.test(text) || !asNumber(text)) return 0
+  return text
+}
+
+function checkRatio(amount: number | string, base: number | string, min: number, buffer = 0) {
+  // 按十进制输入对齐小数位后交叉相乘，避免 0.0055 / 0.11 刚好达标却被浮点误差判成不足。
+  const parts = [amount, base, buffer].map((value) => {
+    const [mantissa, exponent = '0'] = String(value).split(/e/i)
+    const [whole, fraction = ''] = mantissa.split('.')
+    return { units: BigInt(whole + fraction), places: fraction.length - Number(exponent) }
+  })
+  const scale = Math.max(0, ...parts.map((part) => part.places))
+  const one = 10n ** BigInt(scale)
+  const [numerator, denominator, extra] = parts.map(
+    ({ units, places }) => units * 10n ** BigInt(scale - places),
+  )
+  const threshold = BigInt(min) * one + extra
+  const meetsMin = denominator > 0n && numerator * 100n >= denominator * BigInt(min)
+  const meetsBuffer = denominator > 0n && numerator * 100n * one >= denominator * threshold
+  const withBuffer = Number(`${threshold}e-${scale}`)
+  // Divide before converting to float so that 23.9998 / 20 displays 119.999%.
+  const scaled = denominator > 0n ? (numerator * 100n * 10n ** 24n) / denominator : 0n
+  let value = Number(`${scaled}e-24`)
+  const preserves = (n: number) => (n >= min) === meetsMin && (n >= withBuffer) === meetsBuffer
+  // At two places the only exact binary ties are odd eighths. Match Python's round-to-even.
+  const tie = (value * 8) % 2 === 1
+  let display = (tie ? Math.round(value * 50) / 50 : value).toFixed(2)
+  if (denominator > 0n && !preserves(Number(display))) {
+    if (!preserves(value)) {
+      // Positive ratios only. Mirror math.nextafter when even the raw float crosses a line.
+      const ratio = new Float64Array([value])
+      const bits = new BigUint64Array(ratio.buffer)
+      const roundedUp = (value >= min && !meetsMin) || (value >= withBuffer && !meetsBuffer)
+      bits[0] += roundedUp ? -1n : 1n
+      value = ratio[0]
+    }
+    display = String(value)
+  }
+  return { value, display, meetsMin, withBuffer, meetsBuffer }
+}
+
 export function computeCapitalAdequacy(
   inputs: { cet1: number; tier1: number; total: number; rwa: number },
   bufferPct: number,
 ) {
   const safeRwa = inputs.rwa > 0 ? inputs.rwa : 0
-  const calc = (val: number) => (safeRwa > 0 ? Number(((val / safeRwa) * 100).toFixed(2)) : 0)
   const rows = [
-    { key: 'cet1', label: '核心一级资本充足率', value: calc(inputs.cet1), min: 5, maxScale: 14 },
-    { key: 'tier1', label: '一级资本充足率', value: calc(inputs.tier1), min: 6, maxScale: 15 },
-    { key: 'total', label: '资本充足率', value: calc(inputs.total), min: 8, maxScale: 16 },
-  ].map((row) => {
-    const withBuffer = Number((row.min + bufferPct).toFixed(2))
-    const meetsMin = row.value >= row.min
-    const meetsBuffer = row.value >= withBuffer
+    { key: 'cet1', label: '核心一级资本充足率', amount: inputs.cet1, min: 5, maxScale: 14 },
+    { key: 'tier1', label: '一级资本充足率', amount: inputs.tier1, min: 6, maxScale: 15 },
+    { key: 'total', label: '资本充足率', amount: inputs.total, min: 8, maxScale: 16 },
+  ].map(({ amount, ...row }) => {
+    const ratio = checkRatio(amount, safeRwa, row.min, bufferPct)
+    const { meetsMin, meetsBuffer } = ratio
     const status = meetsBuffer
       ? '达标'
       : meetsMin
@@ -818,7 +861,7 @@ export function computeCapitalAdequacy(
       : meetsMin
         ? 'warn'
         : 'danger'
-    return { ...row, withBuffer, meetsMin, meetsBuffer, status, tone }
+    return { ...row, ...ratio, status, tone }
   })
   const allMin = rows.every((r) => r.meetsMin)
   const allBuf = rows.every((r) => r.meetsBuffer)
@@ -834,43 +877,60 @@ export function computeCapitalAdequacy(
 }
 
 export function computeSolvency(
-  inputs: { core: number; actual: number; minimum: number },
+  inputs: { core: number | string; actual: number | string; minimum: number | string },
   riskRating?: string | null,
 ) {
-  const safeMin = inputs.minimum > 0 ? inputs.minimum : 0
-  const calc = (val: number) => (safeMin > 0 ? Number(((val / safeMin) * 100).toFixed(2)) : 0)
+  const safeMin = solvencyAmount(inputs.minimum)
   const rows = [
-    { key: 'core', label: '核心偿付能力充足率', value: calc(inputs.core), min: 50, maxScale: 200 },
+    {
+      key: 'core',
+      label: '核心偿付能力充足率',
+      amount: inputs.core,
+      min: 50,
+      review: 60,
+      maxScale: 200,
+    },
     {
       key: 'actual',
       label: '综合偿付能力充足率',
-      value: calc(inputs.actual),
+      amount: inputs.actual,
       min: 100,
+      review: 120,
       maxScale: 250,
     },
-  ].map((row) => {
-    const meetsMin = row.value >= row.min
+  ].map(({ amount, review, ...row }) => {
+    const { value, display, meetsMin, meetsBuffer } = checkRatio(
+      solvencyAmount(amount),
+      safeMin,
+      row.min,
+      review - row.min,
+    )
     return {
       ...row,
+      value,
+      display,
       meetsMin,
+      belowReview: !meetsBuffer,
       status: meetsMin ? '达标' : '未达监管底线',
       tone: (meetsMin ? 'success' : 'danger') as 'success' | 'danger',
     }
   })
-  const rating = (riskRating ?? '').trim().toUpperCase()
-  const ratingOk = rating ? rating.startsWith('A') || rating.startsWith('B') : null
+  const rating = (riskRating ?? '').trim().toUpperCase().replace(/类$/, '').trim()
+  const ratingOk = ['AAA', 'AA', 'A', 'BBB', 'BB', 'B', 'C', 'D'].includes(rating)
+    ? rating !== 'C' && rating !== 'D'
+    : null
   const ratiosOk = rows.every((r) => r.meetsMin)
-  const conclusion =
-    safeMin <= 0
-      ? '请输入大于 0 的最低资本'
-      : ratiosOk && ratingOk === true
-        ? '三项偿付能力监管指标均达标'
-        : ratiosOk && ratingOk === false
-          ? `充足率达标，但风险综合评级（${rating}）未达 B 类及以上`
-          : ratiosOk
-            ? '充足率指标达标（还须满足风险综合评级 B 类及以上）'
-            : '偿付能力充足率未达监管底线'
-  return { rows, conclusion, rating, ratingOk }
+  const conclusion = !safeMin
+    ? '请输入大于 0 的最低资本'
+    : ratiosOk && ratingOk === true
+      ? '三项偿付能力监管指标均达标'
+      : ratiosOk && ratingOk === false
+        ? `充足率达标，但风险综合评级（${rating}）未达 B 类及以上`
+        : ratiosOk
+          ? '充足率指标达标（还须满足风险综合评级 B 类及以上）'
+          : '偿付能力充足率未达监管底线'
+  const keyReview = safeMin ? rows.some((row) => row.belowReview) : null
+  return { rows, conclusion, rating, ratingOk, keyReview }
 }
 
 export function computeOverdueClassification(days: number, technicalOverdue: boolean) {
@@ -1052,17 +1112,17 @@ function CalculatorWidget({
   spec: CalculatorSpec
   onFollowUp?: (question: string) => void
 }) {
-  const [values, setValues] = useState<Record<string, number>>(() => ({ ...spec.inputs }))
+  const [values, setValues] = useState(() => ({ ...spec.inputs }))
   const [rating, setRating] = useState(spec.risk_rating ?? '')
 
   function setField(key: string, raw: string) {
-    const num = Number(raw)
-    setValues((prev) => ({ ...prev, [key]: Number.isFinite(num) && num >= 0 ? num : 0 }))
+    const value = spec.kind === 'solvency' ? solvencyAmount(raw) : asNumber(raw)
+    setValues((prev) => ({ ...prev, [key]: value }))
   }
 
   if (spec.kind === 'overdue_classification') {
-    const days = values.days ?? 0
-    const technical = (values.technical ?? 0) > 0
+    const days = Number(values.days ?? 0)
+    const technical = Number(values.technical ?? 0) > 0
     const res = computeOverdueClassification(days, technical)
     const segments = ['正常', '关注', '次级', '可疑', '损失']
     return (
@@ -1208,7 +1268,7 @@ function CalculatorWidget({
               <div key={row.key} className="chat-calc-row">
                 <div className="chat-calc-row-top">
                   <span>{row.label}</span>
-                  <strong>{row.value.toFixed(2)}%</strong>
+                  <strong>{row.display}%</strong>
                 </div>
                 <div className="chat-calc-track">
                   <div className={`chat-calc-fill tone-${row.tone}`} style={{ width: `${pct}%` }} />
@@ -1222,15 +1282,20 @@ function CalculatorWidget({
             )
           })}
         </div>
+        {result.keyReview !== null && (
+          <div className="chat-calc-row-meta">
+            第二十三条 · {result.keyReview ? '属于重点核查对象' : '未触发重点核查条件'}
+          </div>
+        )}
         <div className="chat-calc-conclusion">
-          <span>测算结论：{result.conclusion}</span>
+          <span>第八条 · {result.conclusion}</span>
           {onFollowUp && (
             <button
               type="button"
               className="chat-widget-followup"
               onClick={() =>
                 onFollowUp(
-                  `当前保险公司核心偿付能力充足率 ${result.rows[0].value.toFixed(2)}%、综合偿付能力充足率 ${result.rows[1].value.toFixed(2)}%${result.rating ? `、风险综合评级 ${result.rating} 类` : ''}（${result.conclusion}），依据《保险公司偿付能力管理规定》会触发哪些监管措施？`,
+                  `当前保险公司核心偿付能力充足率 ${result.rows[0].display}%、综合偿付能力充足率 ${result.rows[1].display}%${result.rating ? `、风险综合评级 ${result.rating} 类` : ''}（${result.conclusion}），依据《保险公司偿付能力管理规定》会触发哪些监管措施？`,
                 )
               }
             >
@@ -1245,10 +1310,10 @@ function CalculatorWidget({
 
   const result = computeCapitalAdequacy(
     {
-      cet1: values.cet1 ?? 0,
-      tier1: values.tier1 ?? 0,
-      total: values.total ?? 0,
-      rwa: values.rwa ?? 0,
+      cet1: Number(values.cet1 ?? 0),
+      tier1: Number(values.tier1 ?? 0),
+      total: Number(values.total ?? 0),
+      rwa: Number(values.rwa ?? 0),
     },
     spec.buffer_pct,
   )
@@ -1287,7 +1352,7 @@ function CalculatorWidget({
             <div key={row.key} className="chat-calc-row">
               <div className="chat-calc-row-top">
                 <span>{row.label}</span>
-                <strong>{row.value.toFixed(2)}%</strong>
+                <strong>{row.display}%</strong>
               </div>
               <div className="chat-calc-track">
                 <div className={`chat-calc-fill tone-${row.tone}`} style={{ width: `${pct}%` }} />
@@ -1316,7 +1381,7 @@ function CalculatorWidget({
             className="chat-widget-followup"
             onClick={() =>
               onFollowUp(
-                `当前商业银行核心一级资本充足率 ${result.rows[0].value.toFixed(2)}%、一级资本充足率 ${result.rows[1].value.toFixed(2)}%、资本充足率 ${result.rows[2].value.toFixed(2)}%（${result.conclusion}），依据《商业银行资本管理办法》对应哪类商业银行及适用哪些监管措施？`,
+                `当前商业银行核心一级资本充足率 ${result.rows[0].display}%、一级资本充足率 ${result.rows[1].display}%、资本充足率 ${result.rows[2].display}%（${result.conclusion}），依据《商业银行资本管理办法》对应哪类商业银行及适用哪些监管措施？`,
               )
             }
           >
@@ -1353,15 +1418,41 @@ function TimelineWidget({ spec }: { spec: TimelineSpec }) {
 
 function ChecklistWidget({
   spec,
+  citations,
+  onSelectCitation,
   onFollowUp,
 }: {
   spec: ChecklistSpec
+  citations?: readonly ChatCitation[]
+  onSelectCitation?: (citation: ChatCitation) => void
   onFollowUp?: (question: string) => void
 }) {
   const [checked, setChecked] = useState<boolean[]>(() => spec.items.map(() => false))
   const [copied, setCopied] = useState(false)
   const doneCount = checked.filter(Boolean).length
   const uncheckedItems = spec.items.filter((_, i) => !checked[i])
+  const byNumber = new Map(citations?.map((citation) => [citation.number, citation]))
+
+  function renderBasis(basis: string) {
+    if (!onSelectCitation || !byNumber.size) return basis
+    return basis.split(/(\[[1-9]\d*\])(?!\()/g).map((part, index) => {
+      if (index % 2 === 0) return part
+      const citation = byNumber.get(Number(part.slice(1, -1)))
+      if (!citation) return part
+      return (
+        <button
+          key={index}
+          type="button"
+          className="chat-citation"
+          aria-label={`查看引用 ${citation.number}`}
+          data-citation-link={citation.number}
+          onClick={() => onSelectCitation(citation)}
+        >
+          {part}
+        </button>
+      )
+    })
+  }
 
   function toggle(index: number) {
     setChecked((prev) => prev.map((v, i) => (i === index ? !v : v)))
@@ -1426,8 +1517,10 @@ function ChecklistWidget({
                 onChange={() => toggle(index)}
               />
               <span className="chat-checklist-text">{item.text}</span>
-              {item.basis && <span className="chat-checklist-basis">依据：{item.basis}</span>}
             </label>
+            {item.basis && (
+              <span className="chat-checklist-basis">依据：{renderBasis(item.basis)}</span>
+            )}
           </li>
         ))}
       </ul>
@@ -1969,15 +2062,15 @@ export function matchWidgetCitations(
       citation.kind === 'chunk' &&
       Boolean(citation.article) &&
       articles.has(citation.article.replace(/\s+/g, ''))
-    const docHit =
-      docNames.size > 0 &&
-      [...docNames].some(
-        (name) =>
-          citation.document.title === name ||
-          citation.document.title.includes(name) ||
-          name.includes(citation.document.title),
+    const ambiguousArticle =
+      artHit &&
+      citations.some(
+        (other) =>
+          other.kind === 'chunk' &&
+          other.article.replace(/\s+/g, '') === citation.article.replace(/\s+/g, '') &&
+          other.version.id !== citation.version.id,
       )
-    if (artHit || docHit) {
+    if (docNames.size ? docNames.has(citation.document.title) : artHit && !ambiguousArticle) {
       seen.add(citation.number)
       matched.push(citation)
       if (matched.length >= 6) break
@@ -2420,7 +2513,14 @@ export function ChatWidgetBlock({
       content = <TimelineWidget spec={spec} />
       break
     case 'checklist':
-      content = <ChecklistWidget spec={spec} onFollowUp={onFollowUp} />
+      content = (
+        <ChecklistWidget
+          spec={spec}
+          citations={citations}
+          onSelectCitation={onSelectCitation}
+          onFollowUp={onFollowUp}
+        />
+      )
       break
     case 'doc-card':
       content = <DocCardsWidget spec={spec} onFollowUp={onFollowUp} />

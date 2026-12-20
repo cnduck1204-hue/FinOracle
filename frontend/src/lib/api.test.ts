@@ -736,63 +736,64 @@ describe('authentication client', () => {
     await client.search({ query: '资本', include_repealed: true })
   })
 
-  it('preserves confidence on streaming chat done events', async () => {
-    const confidence = {
-      score: 96,
-      level: 'high' as const,
-      reasons: ['已通过后端条文、文号与时效一致性核验'],
+  async function streamAnswer(fields: object) {
+    const result = {
+      status: 'answered',
+      answer: '依据规定[1]。',
+      citations: [{ kind: 'chunk', number: 1, chunk_id: 10 }],
+      turn_id: 't1',
+      ...fields,
     }
-    const stream = new ReadableStream<Uint8Array>({
-      start(controller) {
-        const enc = new TextEncoder()
-        controller.enqueue(
-          enc.encode(
-            `id: 1\nevent: turn\ndata: ${JSON.stringify({ session_id: 's1', turn_id: 't1' })}\n\n` +
-              `id: 2\nevent: done\ndata: ${JSON.stringify({
-                status: 'answered',
-                answer: '依据规定[1]。',
-                citations: [
-                  {
-                    kind: 'chunk',
-                    number: 1,
-                    chunk_id: 10,
-                    document: { id: 'd1', title: '办法', issuer: '央行' },
-                    version: {
-                      id: 'v1',
-                      document_number: null,
-                      version_note: null,
-                      published_date: null,
-                      effective_date: null,
-                      validity_status: 'effective',
-                      source_url: null,
-                    },
-                    chapter: '',
-                    section: '',
-                    article: '第一条',
-                    heading: '',
-                    page_start: 1,
-                    page_end: 1,
-                  },
-                ],
-                confidence,
-                turn_id: 't1',
-              })}\n\n`,
-          ),
-        )
-        controller.close()
-      },
+    const stream = `id: 1\nevent: turn\ndata: {"turn_id":"t1"}\n\nid: 2\nevent: done\ndata: ${JSON.stringify(result)}\n\n`
+    const client = new AuthClient({
+      storage: storage(),
+      fetcher: vi.fn(async (input: string | URL | Request) =>
+        String(input).endsWith('/auth/login')
+          ? json(pair())
+          : new Response(stream, { headers: { 'content-type': 'text/event-stream' } }),
+      ),
     })
-    const fetcher = vi.fn(async (input: string | URL | Request) => {
-      if (String(input).endsWith('/auth/login')) return json(pair())
-      return new Response(stream, {
-        status: 200,
-        headers: { 'content-type': 'text/event-stream' },
-      })
-    })
-    const client = new AuthClient({ fetcher, storage: storage() })
     await client.login('alice', 'Password123')
-    const result = await client.askStream('测试', () => undefined, undefined, 's1')
-    expect(result.confidence).toEqual(confidence)
+    return client.askStream('测试', () => undefined, undefined, 's1')
+  }
+
+  it.each([
+    {},
+    { evidence_review: null },
+    { confidence: { score: 96, level: 'high', reasons: [] } },
+  ])('keeps legacy answers without carrying forward a score: %j', async (fields) => {
+    const result = await streamAnswer(fields)
+    expect(result.answer).toBe('依据规定[1]。')
+    expect(result).not.toHaveProperty('confidence')
+    expect(result).not.toHaveProperty('evidence_review')
+  })
+
+  it.each([
+    { state: 'linked', notes: [] },
+    { state: 'needs_review', notes: ['请核对第六条的适用范围。'] },
+    { state: 'insufficient', notes: ['未找到相关条文。'] },
+  ])('preserves the evidence review on a done event: %j', async (review) => {
+    const result = await streamAnswer({
+      evidence_review: review,
+      ...(review.state === 'insufficient' && { status: 'insufficient_evidence', citations: [] }),
+    })
+    expect(result.evidence_review).toEqual(review)
+  })
+
+  it.each([
+    { state: 'high', notes: [] },
+    { state: 'linked' },
+    { state: 'needs_review', notes: [42] },
+  ])('rejects malformed evidence reviews: %j', async (review) => {
+    await expect(streamAnswer({ evidence_review: review })).rejects.toMatchObject({
+      code: 'CHAT_STREAM_INTERRUPTED',
+    })
+  })
+
+  it('rejects a linked review without a citation', async () => {
+    await expect(
+      streamAnswer({ citations: [], evidence_review: { state: 'linked', notes: [] } }),
+    ).rejects.toMatchObject({ code: 'CHAT_STREAM_INTERRUPTED' })
   })
 })
 

@@ -17,6 +17,10 @@ describe('normalizeMathDelimiters', () => {
     )
   })
 
+  it('leaves escaped citation numbers for Markdown instead of turning them into equations', () => {
+    expect(normalizeMathDelimiters('见\\[1\\]。')).toBe('见\\[1\\]。')
+  })
+
   it('does not touch fenced code blocks or inline code spans', () => {
     const input = [
       '行内示例 `$$a+b$$` 与 `\\[x\\]` 保持原样。',

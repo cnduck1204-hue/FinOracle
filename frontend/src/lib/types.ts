@@ -444,12 +444,9 @@ interface ChatVersionCitation extends ChatVersionReference {
 
 export type ChatCitation = ChatChunkCitation | ChatVersionCitation
 
-export type ChatConfidenceLevel = 'high' | 'medium' | 'low'
-
-export interface ChatConfidence {
-  score: number
-  level: ChatConfidenceLevel
-  reasons: string[]
+export interface ChatEvidenceReview {
+  state: 'linked' | 'needs_review' | 'insufficient'
+  notes: string[]
 }
 
 export interface ChatAttachment {
@@ -466,7 +463,7 @@ export interface ChatAttachment {
 export interface ChatAnswerContent {
   answer: string
   citations: ChatCitation[]
-  confidence?: ChatConfidence | null
+  evidence_review?: ChatEvidenceReview | null
 }
 
 export interface ChatOutcome extends ChatAnswerContent {

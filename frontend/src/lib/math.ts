@@ -31,6 +31,7 @@ function normalizePlainSegment(segment: string): string {
   const normalized = normalizeCjkBold(segment)
     .replace(/\\\[([\s\S]+?)\\\]/g, (match, expr: string) => {
       const trimmed = expr.trim()
+      if (/^\d+$/.test(trimmed)) return match
       return trimmed ? `\n\n$$\n${trimmed}\n$$\n\n` : match
     })
     .replace(/(?<!\\)\$\$([\s\S]+?)(?<!\\)\$\$/g, (match, expr: string) => {

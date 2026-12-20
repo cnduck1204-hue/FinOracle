@@ -1062,7 +1062,7 @@ function Workspace({
       </form>
       <div className="composer-caption">
         <span id="question-help">
-          <kbd>Enter</kbd> 发送 · <kbd>Shift</kbd> + <kbd>Enter</kbd> 换行 · 回答均可溯源到制度原文
+          <kbd>Enter</kbd> 发送 · <kbd>Shift</kbd> + <kbd>Enter</kbd> 换行 · 点击引用可查看制度原文
         </span>
         <span
           className={`composer-count${question.length >= 1200 ? ' is-visible' : ''}${
@@ -1328,6 +1328,7 @@ function Workspace({
                                 outcome={outcome}
                                 question={parsedQuestion.text}
                                 live={turn === latestTurn && asking && turn.state === 'running'}
+                                completed={turn.state === 'completed' && !turn.preview}
                                 onFollowUp={
                                   turn === latestTurn && !asking && !archived
                                     ? chooseStarter
