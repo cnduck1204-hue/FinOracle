@@ -1,5 +1,5 @@
 """FinOracle v2 综合评测脚本：覆盖全文检索（三方案对比 + 时效过滤 + 检索可信度评估）
-与 LLM 智能问答（SSE 端到端 + 内容/引用/拒答/可信度校准评估）。
+与 LLM 智能问答（SSE 端到端 + 内容/引用/拒答/证据核对状态评估）。
 
 用法：
   cd backend
@@ -16,7 +16,7 @@ import os
 import re
 import statistics
 import time
-from collections import defaultdict
+from collections import Counter, defaultdict
 from pathlib import Path
 from typing import Any
 
@@ -507,7 +507,7 @@ async def run_qa_eval(
             status = payload.get("status") or ("protocol_error" if parsed["protocol_failed"] else "")
             citations = payload.get("citations") or []
             paragraphs = payload.get("paragraphs") or []
-            confidence = payload.get("confidence") or {}
+            review = payload.get("evidence_review") or {}
 
             exp_docs = set(item.get("expected_documents") or [])
             exp_arts = set(item.get("expected_articles") or [])
@@ -529,14 +529,6 @@ async def run_qa_eval(
 
             textual_refusal = any(m in answer for m in _REFUSAL_MARKERS)
             structured_refusal = status in ("insufficient_evidence", "refused")
-
-            conf_score = confidence.get("score")
-            conf_range = item.get("expected_confidence_range")
-            conf_in_range = (
-                (conf_range[0] <= conf_score <= conf_range[1])
-                if (conf_range and conf_score is not None)
-                else None
-            )
 
             row = {
                 "id": item["id"],
@@ -575,29 +567,25 @@ async def run_qa_eval(
                 ],
                 "paragraph_count": len(paragraphs),
                 "cited_paragraph_count": sum(1 for p in paragraphs if p.get("citations")),
-                "confidence": confidence,
-                "expected_confidence_range": conf_range,
-                "confidence_in_expected_range": conf_in_range,
+                "review_state": review.get("state"),
+                "review_notes": review.get("notes", []),
                 "answer": answer,
             }
             details.append(row)
             print(
                 f"[{idx}/{len(items)}] {item['id']} ({item['category']}) "
                 f"status={status} facts={len(matched_facts)}/{len(key_facts)} "
-                f"cit={len(citations)} conf={conf_score}({confidence.get('level')}) "
-                f"in_rng={conf_in_range} tools={parsed['tool_calls']} "
+                f"cit={len(citations)} review={review.get('state')} tools={parsed['tool_calls']} "
                 f"ttft={parsed['ttft_ms']}ms total={total_ms}ms"
             )
 
     by_cat: dict[str, Any] = {}
     for cat in sorted({r["category"] for r in details}):
         rows = [r for r in details if r["category"] == cat]
-        confs = [float(r["confidence"]["score"]) for r in rows if r["confidence"].get("score") is not None]
         by_cat[cat] = {
             "count": len(rows),
             "avg_fact_ratio": round(statistics.mean(r["fact_ratio"] for r in rows), 3),
-            "confidence_dist": distribution(confs),
-            "conf_in_range_count": sum(1 for r in rows if r["confidence_in_expected_range"] is True),
+            "review_states": dict(Counter(r["review_state"] or "none" for r in rows)),
             "avg_ttft_ms": round(statistics.mean(r["ttft_ms"] for r in rows if r["ttft_ms"] is not None), 1)
             if any(r["ttft_ms"] is not None for r in rows)
             else None,
@@ -609,24 +597,7 @@ async def run_qa_eval(
         "suite": str(suite_path),
         "total_questions": len(details),
         "protocol_failures": sum(1 for r in details if r["protocol_failed"]),
-        "confidence_calibration": {
-            "in_expected_range": sum(1 for r in details if r["confidence_in_expected_range"] is True),
-            "out_of_expected_range": sum(1 for r in details if r["confidence_in_expected_range"] is False),
-            "by_group": {
-                "normal_answerable": distribution([
-                    float(r["confidence"]["score"]) for r in details
-                    if not r["should_refuse"] and not r["partial_gap"] and r["confidence"].get("score") is not None
-                ]),
-                "partial_gap": distribution([
-                    float(r["confidence"]["score"]) for r in details
-                    if r["partial_gap"] and r["confidence"].get("score") is not None
-                ]),
-                "unanswerable_refusal": distribution([
-                    float(r["confidence"]["score"]) for r in details
-                    if r["should_refuse"] and r["confidence"].get("score") is not None
-                ]),
-            },
-        },
+        "review_states": dict(Counter(r["review_state"] or "none" for r in details)),
         "latency_ms": {
             "ttft_p50": round(percentile(ttfts, 0.50), 1) if ttfts else None,
             "ttft_p95": round(percentile(ttfts, 0.95), 1) if ttfts else None,

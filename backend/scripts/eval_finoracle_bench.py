@@ -1,5 +1,5 @@
 """FinOracle-Bench 统一评测脚本：支持检索层四组消融（structured-hybrid / graph-hybrid × rerank=False/True）
-与端到端问答评测（自动估算准确率、拒答拆分、证据支持率、可信度分布、真实 TTFT / 工具调用计数）。
+与端到端问答评测（自动估算准确率、拒答拆分、引用覆盖率、证据核对状态、真实 TTFT / 工具调用计数）。
 
 用法：
   cd backend
@@ -14,7 +14,7 @@ import re
 import statistics
 import sys
 import time
-from collections import defaultdict
+from collections import Counter, defaultdict
 from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
@@ -51,18 +51,6 @@ def percentile(values: list[float], p: float) -> float:
     hi = min(lo + 1, len(ordered) - 1)
     frac = idx - lo
     return ordered[lo] * (1 - frac) + ordered[hi] * frac
-
-
-def _distribution(values: list[float]) -> dict[str, Any]:
-    if not values:
-        return {"count": 0, "mean": None, "p50": None, "min": None, "max": None}
-    return {
-        "count": len(values),
-        "mean": round(statistics.mean(values), 2),
-        "p50": round(percentile(values, 0.50), 2),
-        "min": round(min(values), 2),
-        "max": round(max(values), 2),
-    }
 
 
 def load_bench(path: Path) -> list[dict[str, Any]]:
@@ -435,7 +423,7 @@ def _score_e2e_answer(
     answer = payload.get("answer") or ""
     status = payload.get("status") or ("protocol_error" if protocol_failed else "")
     citations = payload.get("citations") or []
-    confidence = payload.get("confidence") or {}
+    review = payload.get("evidence_review") or {}
     should_refuse = bool(item.get("should_refuse", False))
 
     if protocol_failed:
@@ -447,8 +435,7 @@ def _score_e2e_answer(
             "has_citations": False,
             "citation_count": 0,
             "citation_doc_match": False,
-            "confidence_score": None,
-            "confidence_level": None,
+            "review_state": None,
         }
 
     if should_refuse:
@@ -483,8 +470,7 @@ def _score_e2e_answer(
             "has_citations": has_citations,
             "citation_count": len(citations),
             "citation_doc_match": True,
-            "confidence_score": confidence.get("score"),
-            "confidence_level": confidence.get("level"),
+            "review_state": review.get("state"),
         }
 
     key_facts = item.get("key_facts") or []
@@ -511,8 +497,7 @@ def _score_e2e_answer(
         "has_citations": bool(citations),
         "citation_count": len(citations),
         "citation_doc_match": citation_doc_match,
-        "confidence_score": confidence.get("score"),
-        "confidence_level": confidence.get("level"),
+        "review_state": review.get("state"),
     }
 
 
@@ -671,7 +656,7 @@ async def run_e2e_eval(
                 1 for r in refusals if r.get("contradictory_refusal_phrase")
             ),
         },
-        "evidence_support_rate": round(
+        "citation_coverage_rate": round(
             sum(1 for r in answerable if r["has_citations"]) / max(1, len(answerable)),
             4,
         ),
@@ -680,38 +665,7 @@ async def run_e2e_eval(
             / max(1, sum(1 for r in answerable if r["has_citations"])),
             4,
         ),
-        "confidence_by_type": {
-            "answerable_accurate": _distribution(
-                [
-                    float(r["confidence_score"])
-                    for r in answerable
-                    if r["accurate"] and r["confidence_score"] is not None
-                ]
-            ),
-            "answerable_inaccurate": _distribution(
-                [
-                    float(r["confidence_score"])
-                    for r in answerable
-                    if not r["accurate"] and r["confidence_score"] is not None
-                ]
-            ),
-            "refusal_structured": _distribution(
-                [
-                    float(r["confidence_score"])
-                    for r in refusals
-                    if r.get("structured_refusal") and r["confidence_score"] is not None
-                ]
-            ),
-            "refusal_textual_only": _distribution(
-                [
-                    float(r["confidence_score"])
-                    for r in refusals
-                    if not r.get("structured_refusal")
-                    and r.get("textual_refusal")
-                    and r["confidence_score"] is not None
-                ]
-            ),
-        },
+        "review_states": dict(Counter(r["review_state"] or "none" for r in results)),
         "tool_stats": {
             "observed_questions": len(tool_counts),
             "mean": round(statistics.mean(tool_counts), 2) if tool_counts else None,

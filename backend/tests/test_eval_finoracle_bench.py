@@ -77,9 +77,10 @@ def test_refusal_scoring_separates_structured_textual_and_contradictory():
             "status": "answered",
             "answer": "现有制度中未收录该项比例规定[1]。",
             "citations": [{"document": {"title": "某办法"}}],
-            "confidence": {"score": 83, "level": "high"},
+            "evidence_review": {"state": "needs_review", "notes": ["需复核"]},
         },
     )
+    assert r1["review_state"] == "needs_review"
     assert r1["scoring_method"] == "auto_estimated"
     assert r1["structured_refusal"] is False
     assert r1["textual_refusal"] is True
@@ -98,6 +99,7 @@ def test_refusal_scoring_separates_structured_textual_and_contradictory():
             "confidence": {"score": 85, "level": "high"},
         },
     )
+    assert r2["review_state"] is None
     assert r2["contradictory_refusal_phrase"] is True
     assert r2["accurate"] is False
     assert r2["legacy_accurate"] is True
