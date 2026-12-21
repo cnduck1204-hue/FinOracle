@@ -80,7 +80,7 @@ def _matches_version(version: ChatVersionMetadata, hint: str | None) -> bool:
     requested = _normalize(hint)
     number = _normalize(version.document_number or "")
     note = _normalize(version.version_note or "")
-    if requested == number or requested == note:
+    if requested in (number, note):
         return True
     if number and _DECREE_NUMBER_HINT.search(requested) and requested in number:
         return True
@@ -120,9 +120,7 @@ def _in_effective_period(
         if predecessor.expiry_date
         else replaced_on_year
     )
-    if end_year is not None and year >= end_year:
-        return False
-    return True
+    return not (end_year is not None and year >= end_year)
 
 
 async def get_document_status(

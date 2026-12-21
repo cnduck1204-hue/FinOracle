@@ -19,11 +19,10 @@ from uuid import UUID
 from weakref import WeakKeyDictionary
 
 from redis.asyncio import Redis
-from redis.asyncio.retry import Retry
-from redis.backoff import NoBackoff
 from redis.exceptions import RedisError
 
-from app.core.config import SearchCacheSettings, get_search_cache_settings, get_settings
+from app.cache.redis import create_redis_client
+from app.core.config import SearchCacheSettings, get_search_cache_settings
 from app.schemas.search import SearchResponse
 
 logger = logging.getLogger(__name__)
@@ -40,17 +39,7 @@ def _loop_redis() -> Redis:
     loop = asyncio.get_running_loop()
     client = _LOOP_CLIENTS.get(loop)
     if client is None:
-        settings = get_settings()
-        client = Redis(
-            host=settings.redis_host,
-            port=settings.redis_port,
-            db=settings.redis_db,
-            decode_responses=True,
-            socket_connect_timeout=2,
-            socket_timeout=2,
-            health_check_interval=30,
-            retry=Retry(NoBackoff(), 0),
-        )
+        client = create_redis_client()
         _LOOP_CLIENTS[loop] = client
     return client
 

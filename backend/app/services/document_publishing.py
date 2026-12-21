@@ -25,6 +25,27 @@ from app.services.document_imports import delete_vectors_quietly, lock_idle_vers
 from app.services.document_library import version_response
 
 
+async def _promote_version(
+    session: AsyncSession, version: DocumentVersion, user: User
+) -> UUID | None:
+    """锁定制度、归档原发布版本并将目标版本置为 published；返回被替换的版本 ID。"""
+    # 锁定制度，串行化同一制度的并发发布
+    await DocumentRepository(session).get(version.document_id, for_update=True)
+    current = await DocumentVersionRepository(session).get_published(
+        version.document_id, for_update=True
+    )
+    replaced = current.id if current is not None else None
+    if current is not None:
+        current.status = "archived"
+        # 先归档原版本，释放唯一约束占用的位置
+        await session.flush()
+    version.status = "published"
+    version.published_at = utc_now()
+    version.published_by = user.id
+    await session.flush()
+    return replaced
+
+
 async def publish_version(
     version_id: UUID, user: User, session: AsyncSession, store: VectorStore
 ) -> VersionResponse:
@@ -33,19 +54,7 @@ async def publish_version(
         version = await lock_idle_version(session, version_id)
         if version.status != "ready":
             raise version_state_conflict("只能发布已完成向量化的版本")
-        # 锁定制度，串行化同一制度的并发发布
-        await DocumentRepository(session).get(version.document_id, for_update=True)
-        versions = DocumentVersionRepository(session)
-        current = await versions.get_published(version.document_id, for_update=True)
-        replaced = current.id if current is not None else None
-        if current is not None:
-            current.status = "archived"
-            # 先归档原版本，释放唯一约束占用的位置
-            await session.flush()
-        version.status = "published"
-        version.published_at = utc_now()
-        version.published_by = user.id
-        await session.flush()
+        replaced = await _promote_version(session, version, user)
         latest = await ImportJobRepository(session).latest_for_version(version_id)
         response = version_response(version, latest)
     if replaced is not None:
@@ -116,21 +125,7 @@ async def publish_all_ready(
                 if version.status != "ready":
                     skipped_count += 1
                     continue
-                await DocumentRepository(session).get(
-                    version.document_id, for_update=True
-                )
-                versions = DocumentVersionRepository(session)
-                current = await versions.get_published(
-                    version.document_id, for_update=True
-                )
-                replaced = current.id if current is not None else None
-                if current is not None:
-                    current.status = "archived"
-                    await session.flush()
-                version.status = "published"
-                version.published_at = utc_now()
-                version.published_by = user.id
-                await session.flush()
+                replaced = await _promote_version(session, version, user)
             published_ids.append(version_id)
             if replaced is not None:
                 archived_ids.append(replaced)

@@ -179,15 +179,18 @@ async def _relink(sessions, judge, limit, result, on_progress) -> None:
         )
         if verdict is None:
             result.no_answer += 1
-        elif verdict.certainty == "high" and verdict.choice is not None:
-            if await _update(
+        elif (
+            verdict.certainty == "high"
+            and verdict.choice is not None
+            and await _update(
                 sessions,
                 rid,
                 expect_unresolved=True,
                 target_document_id=near[verdict.choice],
                 confidence_at_most=RELINK_CONFIDENCE,
-            ):
-                result.relinked += 1
+            )
+        ):
+            result.relinked += 1
 
 
 async def _update(

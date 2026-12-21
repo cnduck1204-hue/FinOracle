@@ -179,9 +179,15 @@ async def get_article(
             for loc, lbl in zip(all_locations, row_labels, strict=True):
                 if not lbl or lbl in seen_articles or loc.part != 1:
                     continue
-                if target_section and loc.chapter == target_chapter and loc.section == target_section:
-                    same_sec_candidates.append((loc, lbl))
-                elif not target_section and loc.chapter == target_chapter and abs(loc.ordinal - target_ord) <= 4:
+                if (
+                    target_section
+                    and loc.chapter == target_chapter
+                    and loc.section == target_section
+                ) or (
+                    not target_section
+                    and loc.chapter == target_chapter
+                    and abs(loc.ordinal - target_ord) <= 4
+                ):
                     same_sec_candidates.append((loc, lbl))
             same_sec_candidates.sort(key=lambda item: (abs(item[0].ordinal - target_ord), item[0].ordinal))
             for loc, lbl in same_sec_candidates[:_MAX_SAME_SECTION_RELATED]:

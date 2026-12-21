@@ -197,6 +197,27 @@ async def list_comparable_versions(
     )
 
 
+async def _load_pair_chunks(
+    session: AsyncSession, base_id: UUID, target_id: UUID
+) -> tuple[list[DocumentChunk], list[DocumentChunk]]:
+    rows = list(
+        (
+            await session.scalars(
+                select(DocumentChunk)
+                .where(
+                    DocumentChunk.version_id.in_((base_id, target_id)),
+                    DocumentChunk.ingest == DEFAULT_INGEST,
+                )
+                .order_by(DocumentChunk.ordinal, DocumentChunk.part)
+            )
+        ).all()
+    )
+    return (
+        [c for c in rows if c.version_id == base_id],
+        [c for c in rows if c.version_id == target_id],
+    )
+
+
 async def compare_document_versions(
     document_id: UUID,
     session: AsyncSession,
@@ -231,21 +252,10 @@ async def compare_document_versions(
         if base.id == target.id:
             raise version_diff_unavailable("请选择两个不同的版本进行对比")
 
-        chunks_rows = list(
-            (
-                await session.scalars(
-                    select(DocumentChunk)
-                    .where(
-                        DocumentChunk.version_id.in_((base.id, target.id)),
-                        DocumentChunk.ingest == DEFAULT_INGEST,
-                    )
-                    .order_by(DocumentChunk.ordinal, DocumentChunk.part)
-                )
-            ).all()
+        base_chunks, target_chunks = await _load_pair_chunks(
+            session, base.id, target.id
         )
 
-    base_chunks = [c for c in chunks_rows if c.version_id == base.id]
-    target_chunks = [c for c in chunks_rows if c.version_id == target.id]
     return _build_diff_response(
         document_id=document.id,
         document_title=document.title,
@@ -274,20 +284,9 @@ async def compare_document_pair(
         target = next((v for v in target_versions if v.status == "published"), None)
         if base is None or target is None:
             raise version_diff_unavailable()
-        chunks_rows = list(
-            (
-                await session.scalars(
-                    select(DocumentChunk)
-                    .where(
-                        DocumentChunk.version_id.in_((base.id, target.id)),
-                        DocumentChunk.ingest == DEFAULT_INGEST,
-                    )
-                    .order_by(DocumentChunk.ordinal, DocumentChunk.part)
-                )
-            ).all()
+        base_chunks, target_chunks = await _load_pair_chunks(
+            session, base.id, target.id
         )
-    base_chunks = [c for c in chunks_rows if c.version_id == base.id]
-    target_chunks = [c for c in chunks_rows if c.version_id == target.id]
     return _build_diff_response(
         document_id=target_doc.id,
         document_title=target_doc.title,

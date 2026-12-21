@@ -159,10 +159,13 @@ class RelationJudge:
             },
         )
         verdict = self._parse(TargetVerdict, reply)
-        if verdict is not None and verdict.choice is not None:
-            if not 0 <= verdict.choice < len(candidates):
-                # 序号超出我们给出的候选，不是有效的回答
-                return None
+        if (
+            verdict is not None
+            and verdict.choice is not None
+            and not 0 <= verdict.choice < len(candidates)
+        ):
+            # 序号超出我们给出的候选，不是有效的回答
+            return None
         return verdict
 
     async def extract_references(

@@ -84,9 +84,7 @@ def _title_matches(
     cleaned = _clean_title(title) or ""
     if include_re is not None and (not cleaned or not include_re.search(cleaned)):
         return False
-    if exclude_re is not None and cleaned and exclude_re.search(cleaned):
-        return False
-    return True
+    return not (exclude_re is not None and cleaned and exclude_re.search(cleaned))
 
 
 _NFRA_RULES_SEARCH_PATH = "/cbircweb/solr/solrRulesSearch"

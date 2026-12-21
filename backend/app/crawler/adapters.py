@@ -110,12 +110,7 @@ def extract_nfra_rules_payload(
         raw_title = str(entry.get("docTitle") or entry.get("docSubtitle") or "")
         title = html.unescape(_HTML_TAG_RE.sub("", raw_title)).strip()
         pdf_url = f"{base}/cbircweb/download/downloadguizPdf?docId={quote(doc_id, safe='')}"
-        item_id = str(entry.get("itemId") or "").strip()
-        detail_url = (
-            f"{base}/nfra/#/cn/rulesDetail/{quote(doc_id, safe='')}"
-            if item_id
-            else f"{base}/nfra/#/cn/rulesDetail/{quote(doc_id, safe='')}"
-        )
+        detail_url = f"{base}/nfra/#/cn/rulesDetail/{quote(doc_id, safe='')}"
         items.append((pdf_url, title, detail_url))
     return items, total
 
@@ -263,36 +258,41 @@ def extract_csrc_search_payload(
 class _GovCnArticleParser(HTMLParser):
     """提取中国政府网政策详情页正文（#UCAP-CONTENT / .trs_editor_view）并转为纯 Markdown 文本。"""
 
+class _SectionArticleParser(HTMLParser):
+    """提取指定 HTML 正文容器并转为纯文本段落的共用解析基类。"""
+
+    _SKIP_TAGS = frozenset({"script", "style", "noscript"})
     _BLOCK_TAGS = frozenset(
         {"p", "div", "section", "article", "h1", "h2", "h3", "h4", "h5", "h6", "li", "tr", "blockquote"}
     )
-    _SKIP_TAGS = frozenset({"script", "style", "noscript"})
+    _SPACE_RE = re.compile(r"[ \t\u3000]+")
 
-    def __init__(self) -> None:
-        super().__init__()
+    def __init__(self, *, convert_charrefs: bool = True) -> None:
+        super().__init__(convert_charrefs=convert_charrefs)
         self._capture_depth = 0
         self._skip_depth = 0
         self._chunks: list[str] = []
+
+    def _matches_container(self, attr_map: dict[str, str]) -> bool:
+        raise NotImplementedError
+
+    def _on_content_tag(self, tag_lower: str, attr_map: dict[str, str]) -> None:
+        if tag_lower == "br":
+            self._chunks.append("\n")
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         tag_lower = tag.lower()
         attr_map = {k.lower(): (v or "") for k, v in attrs}
         if self._capture_depth == 0:
-            elem_id = attr_map.get("id", "")
-            classes = set(attr_map.get("class", "").split())
-            if elem_id == "UCAP-CONTENT" or "trs_editor_view" in classes:
+            if self._matches_container(attr_map):
                 self._capture_depth = 1
-                return
             return
 
         self._capture_depth += 1
         if tag_lower in self._SKIP_TAGS:
             self._skip_depth += 1
         elif self._skip_depth == 0:
-            if tag_lower == "br":
-                self._chunks.append("\n")
-            elif tag_lower in self._BLOCK_TAGS:
-                self._chunks.append("\n\n")
+            self._on_content_tag(tag_lower, attr_map)
 
     def handle_endtag(self, tag: str) -> None:
         if self._capture_depth == 0:
@@ -310,12 +310,22 @@ class _GovCnArticleParser(HTMLParser):
 
     def render(self) -> str:
         raw = html.unescape("".join(self._chunks))
-        lines = [re.sub(r"[ \t\u3000]+", " ", line).strip() for line in raw.splitlines()]
-        paragraphs: list[str] = []
-        for line in lines:
-            if line:
-                paragraphs.append(line)
-        return "\n\n".join(paragraphs).strip()
+        lines = [self._SPACE_RE.sub(" ", line).strip() for line in raw.splitlines()]
+        return "\n\n".join(line for line in lines if line).strip()
+
+
+class _GovCnArticleParser(_SectionArticleParser):
+    """提取中国政府网政策详情页正文容器 `#UCAP-CONTENT` / `.trs_editor_view`。"""
+
+    def _matches_container(self, attr_map: dict[str, str]) -> bool:
+        classes = set(attr_map.get("class", "").split())
+        return attr_map.get("id", "") == "UCAP-CONTENT" or "trs_editor_view" in classes
+
+    def _on_content_tag(self, tag_lower: str, attr_map: dict[str, str]) -> None:
+        if tag_lower == "br":
+            self._chunks.append("\n")
+        elif tag_lower in self._BLOCK_TAGS:
+            self._chunks.append("\n\n")
 
 
 def extract_gov_cn_article_markdown(
@@ -357,41 +367,29 @@ def extract_gov_cn_search_payload(
     max_bucket_total = 0
 
     cat_map = search_vo.get("catMap")
-    if isinstance(cat_map, dict) and cat_map:
-        for bucket in cat_map.values():
-            if not isinstance(bucket, dict):
-                continue
-            try:
-                max_bucket_total = max(max_bucket_total, int(bucket.get("totalCount") or 0))
-            except (TypeError, ValueError):
-                pass
-            list_vo = bucket.get("listVO")
-            if isinstance(list_vo, list):
-                for entry in list_vo:
-                    if isinstance(entry, dict):
-                        raw_url = str(entry.get("url") or "").strip()
-                        if not raw_url:
-                            continue
-                        raw_title = str(entry.get("title") or "")
-                        clean_title = html.unescape(_HTML_TAG_RE.sub("", raw_title)).strip()
-                        pubtime = str(entry.get("pubtimeStr") or "")
-                        raw_entries.append((pubtime, urljoin(base, raw_url), clean_title))
-    else:
+    buckets = (
+        [b for b in cat_map.values() if isinstance(b, dict)]
+        if isinstance(cat_map, dict) and cat_map
+        else [search_vo]
+    )
+    for bucket in buckets:
         try:
-            max_bucket_total = max(0, int(search_vo.get("totalCount") or 0))
+            max_bucket_total = max(max_bucket_total, int(bucket.get("totalCount") or 0))
         except (TypeError, ValueError):
-            max_bucket_total = 0
-        list_vo = search_vo.get("listVO")
-        if isinstance(list_vo, list):
-            for entry in list_vo:
-                if isinstance(entry, dict):
-                    raw_url = str(entry.get("url") or "").strip()
-                    if not raw_url:
-                        continue
-                    raw_title = str(entry.get("title") or "")
-                    clean_title = html.unescape(_HTML_TAG_RE.sub("", raw_title)).strip()
-                    pubtime = str(entry.get("pubtimeStr") or "")
-                    raw_entries.append((pubtime, urljoin(base, raw_url), clean_title))
+            pass
+        list_vo = bucket.get("listVO")
+        if not isinstance(list_vo, list):
+            continue
+        for entry in list_vo:
+            if not isinstance(entry, dict):
+                continue
+            raw_url = str(entry.get("url") or "").strip()
+            if not raw_url:
+                continue
+            raw_title = str(entry.get("title") or "")
+            clean_title = html.unescape(_HTML_TAG_RE.sub("", raw_title)).strip()
+            pubtime = str(entry.get("pubtimeStr") or "")
+            raw_entries.append((pubtime, urljoin(base, raw_url), clean_title))
 
     raw_entries.sort(key=lambda item: item[0], reverse=True)
     items: list[StructuredRuleItem] = [
@@ -409,59 +407,26 @@ _PBC_H2_RE = re.compile(r"<h2\b[^>]*>(.*?)</h2>", re.IGNORECASE | re.DOTALL)
 _PBC_TITLE_TAG_RE = re.compile(r"<title\b[^>]*>(.*?)</title>", re.IGNORECASE | re.DOTALL)
 
 
-class _PbcArticleParser(HTMLParser):
+class _PbcArticleParser(_SectionArticleParser):
     """提取中国人民银行条法司详情页 `#zoom` 正文容器并转为纯文本段落。"""
 
-    _SKIP_TAGS = {"script", "style", "noscript"}
-    _BLOCK_TAGS = {"p", "div", "br", "tr", "li", "h1", "h2", "h3", "h4", "h5", "h6"}
+    _BLOCK_TAGS = frozenset({"p", "div", "br", "tr", "li", "h1", "h2", "h3", "h4", "h5", "h6"})
+    _SPACE_RE = re.compile(r"[ \t\u00a0\u3000]+")
 
     def __init__(self) -> None:
         super().__init__(convert_charrefs=False)
-        self._capture_depth = 0
-        self._skip_depth = 0
-        self._chunks: list[str] = []
         self.pdf_links: list[str] = []
 
-    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
-        tag_lower = tag.lower()
-        attr_map = {k.lower(): (v or "") for k, v in attrs}
-        if self._capture_depth == 0:
-            if attr_map.get("id", "").strip().lower() == "zoom":
-                self._capture_depth = 1
-            return
-        self._capture_depth += 1
-        if tag_lower in self._SKIP_TAGS:
-            self._skip_depth += 1
-        elif self._skip_depth == 0:
-            if tag_lower == "br":
-                self._chunks.append("\n")
-            elif tag_lower == "a":
-                href = attr_map.get("href", "").strip()
-                if href and href.lower().split("?", 1)[0].endswith(".pdf"):
-                    self.pdf_links.append(href)
+    def _matches_container(self, attr_map: dict[str, str]) -> bool:
+        return attr_map.get("id", "").strip().lower() == "zoom"
 
-    def handle_endtag(self, tag: str) -> None:
-        if self._capture_depth == 0:
-            return
-        tag_lower = tag.lower()
-        if tag_lower in self._SKIP_TAGS and self._skip_depth > 0:
-            self._skip_depth -= 1
-        elif self._skip_depth == 0 and tag_lower in self._BLOCK_TAGS:
-            self._chunks.append("\n\n")
-        self._capture_depth -= 1
-
-    def handle_data(self, data: str) -> None:
-        if self._capture_depth > 0 and self._skip_depth == 0:
-            self._chunks.append(data)
-
-    def render(self) -> str:
-        raw = html.unescape("".join(self._chunks))
-        lines = [
-            re.sub(r"[ \t\u00a0\u3000]+", " ", line).strip()
-            for line in raw.splitlines()
-        ]
-        paragraphs = [line for line in lines if line]
-        return "\n\n".join(paragraphs).strip()
+    def _on_content_tag(self, tag_lower: str, attr_map: dict[str, str]) -> None:
+        if tag_lower == "br":
+            self._chunks.append("\n")
+        elif tag_lower == "a":
+            href = attr_map.get("href", "").strip()
+            if href and href.lower().split("?", 1)[0].endswith(".pdf"):
+                self.pdf_links.append(href)
 
 
 def extract_pbc_list_page(
@@ -545,53 +510,17 @@ _SAFE_NEXT_PAGE_RE = re.compile(
 _SAFE_TITLE_TAG_RE = re.compile(r"<title\b[^>]*>(.*?)</title>", re.IGNORECASE | re.DOTALL)
 
 
-class _SafeArticleParser(HTMLParser):
+class _SafeArticleParser(_SectionArticleParser):
     """提取国家外汇管理局详情页 `#content` 正文容器并转为纯文本段落。"""
 
-    _SKIP_TAGS = {"script", "style", "noscript"}
-    _BLOCK_TAGS = {"p", "div", "br", "tr", "li", "h1", "h2", "h3", "h4", "h5", "h6"}
+    _BLOCK_TAGS = frozenset({"p", "div", "br", "tr", "li", "h1", "h2", "h3", "h4", "h5", "h6"})
+    _SPACE_RE = re.compile(r"[ \t\u00a0\u200b\u3000]+")
 
     def __init__(self) -> None:
         super().__init__(convert_charrefs=False)
-        self._capture_depth = 0
-        self._skip_depth = 0
-        self._chunks: list[str] = []
 
-    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
-        tag_lower = tag.lower()
-        attr_map = {k.lower(): (v or "") for k, v in attrs}
-        if self._capture_depth == 0:
-            if attr_map.get("id", "").strip().lower() == "content":
-                self._capture_depth = 1
-            return
-        self._capture_depth += 1
-        if tag_lower in self._SKIP_TAGS:
-            self._skip_depth += 1
-        elif self._skip_depth == 0 and tag_lower == "br":
-            self._chunks.append("\n")
-
-    def handle_endtag(self, tag: str) -> None:
-        if self._capture_depth == 0:
-            return
-        tag_lower = tag.lower()
-        if tag_lower in self._SKIP_TAGS and self._skip_depth > 0:
-            self._skip_depth -= 1
-        elif self._skip_depth == 0 and tag_lower in self._BLOCK_TAGS:
-            self._chunks.append("\n\n")
-        self._capture_depth -= 1
-
-    def handle_data(self, data: str) -> None:
-        if self._capture_depth > 0 and self._skip_depth == 0:
-            self._chunks.append(data)
-
-    def render(self) -> str:
-        raw = html.unescape("".join(self._chunks))
-        lines = [
-            re.sub(r"[ \t\u00a0\u200b\u3000]+", " ", line).strip()
-            for line in raw.splitlines()
-        ]
-        paragraphs = [line for line in lines if line]
-        return "\n\n".join(paragraphs).strip()
+    def _matches_container(self, attr_map: dict[str, str]) -> bool:
+        return attr_map.get("id", "").strip().lower() == "content"
 
 
 def extract_safe_list_page(

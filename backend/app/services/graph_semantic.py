@@ -76,10 +76,11 @@ def _sample(items: list[int], limit: int) -> list[int]:
 async def build_semantic_relations(
     sessions: async_sessionmaker[AsyncSession],
     store: VectorStore,
-    options: SemanticOptions = SemanticOptions(),
+    options: SemanticOptions | None = None,
     *,
     on_progress: Callable[[int, int], None] | None = None,
 ) -> SemanticResult:
+    options = options or SemanticOptions()
     async with sessions() as session, session.begin():
         graph = GraphRepository(session)
         layout = await graph.published_chunk_layout()

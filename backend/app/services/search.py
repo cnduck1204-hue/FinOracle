@@ -330,6 +330,62 @@ async def search(
                 logger.warning("search_rerank_failed: %s", type(error).__name__)
             rerank_ms = trace.finish("rerank", rerank_started)
 
+        def _build_result(
+            hit,
+            chunk,
+            version,
+            document,
+            *,
+            score: float,
+            rerank_rank: int | None = None,
+            rerank_score: float | None = None,
+            rerank_score_domain: str = "unknown",
+        ) -> SearchResult:
+            return SearchResult(
+                chunk_id=chunk.id,
+                score=score,
+                dense_rank=hit.dense_rank,
+                dense_score=hit.dense_score,
+                keyword_rank=hit.keyword_rank,
+                keyword_score=hit.keyword_score,
+                visual_rank=hit.visual_rank,
+                visual_score=hit.visual_score,
+                graph_rank=hit.graph_rank,
+                graph_score=hit.graph_score,
+                rerank_rank=rerank_rank,
+                rerank_score=rerank_score,
+                rerank_score_domain=rerank_score_domain,
+                retrieval_source=hit.retrieval_source,
+                relation_type=hit.relation_type,
+                seed_chunk_id=hit.seed_chunk_id,
+                document=SearchDocument(
+                    id=document.id,
+                    title=document.title,
+                    issuer=document.issuer,
+                ),
+                version=SearchVersion(
+                    id=version.id,
+                    document_number=version.document_number,
+                    version_note=version.version_note,
+                    published_date=version.published_date,
+                    effective_date=version.effective_date,
+                    expiry_date=version.expiry_date,
+                    validity_status=version.validity_status,
+                    source_url=version.source_url,
+                ),
+                ordinal=chunk.ordinal,
+                chapter=chunk.chapter,
+                section=chunk.section,
+                article=chunk.article,
+                heading=chunk.heading,
+                content=chunk.content,
+                page_start=chunk.page_start,
+                page_end=chunk.page_end,
+                bbox=chunk.bbox,
+                modality=chunk.modality,
+                has_image=chunk.modality == PAGE_MODALITY,
+            )
+
         preserved_direct: list[tuple[int, object, object, object, object]] = []
         for idx, (hit, chunk, version, document) in enumerate(candidates):
             if rerank_map and idx not in rerank_map:
@@ -343,49 +399,15 @@ async def search(
             r_rank, r_score = rerank_map.get(idx, (None, None))
             base_score = r_score if r_score is not None else hit.score
             results.append(
-                SearchResult(
-                    chunk_id=chunk.id,
+                _build_result(
+                    hit,
+                    chunk,
+                    version,
+                    document,
                     score=base_score * weight,
-                    dense_rank=hit.dense_rank,
-                    dense_score=hit.dense_score,
-                    keyword_rank=hit.keyword_rank,
-                    keyword_score=hit.keyword_score,
-                    visual_rank=hit.visual_rank,
-                    visual_score=hit.visual_score,
-                    graph_rank=hit.graph_rank,
-                    graph_score=hit.graph_score,
                     rerank_rank=r_rank,
                     rerank_score=r_score,
                     rerank_score_domain=domain if r_score is not None else "unknown",
-                    retrieval_source=hit.retrieval_source,
-                    relation_type=hit.relation_type,
-                    seed_chunk_id=hit.seed_chunk_id,
-                    document=SearchDocument(
-                        id=document.id,
-                        title=document.title,
-                        issuer=document.issuer,
-                    ),
-                    version=SearchVersion(
-                        id=version.id,
-                        document_number=version.document_number,
-                        version_note=version.version_note,
-                        published_date=version.published_date,
-                        effective_date=version.effective_date,
-                        expiry_date=version.expiry_date,
-                        validity_status=version.validity_status,
-                        source_url=version.source_url,
-                    ),
-                    ordinal=chunk.ordinal,
-                    chapter=chunk.chapter,
-                    section=chunk.section,
-                    article=chunk.article,
-                    heading=chunk.heading,
-                    content=chunk.content,
-                    page_start=chunk.page_start,
-                    page_end=chunk.page_end,
-                    bbox=chunk.bbox,
-                    modality=chunk.modality,
-                    has_image=chunk.modality == PAGE_MODALITY,
                 )
             )
         if not rerank_map and results:
@@ -429,49 +451,7 @@ async def search(
             results = results[: payload.top_k - 1]
             floor_score = results[-1].score * 0.99 if results else hit.score
             results.append(
-                SearchResult(
-                    chunk_id=chunk.id,
-                    score=floor_score,
-                    dense_rank=hit.dense_rank,
-                    dense_score=hit.dense_score,
-                    keyword_rank=hit.keyword_rank,
-                    keyword_score=hit.keyword_score,
-                    visual_rank=hit.visual_rank,
-                    visual_score=hit.visual_score,
-                    graph_rank=hit.graph_rank,
-                    graph_score=hit.graph_score,
-                    rerank_rank=None,
-                    rerank_score=None,
-                    retrieval_source=hit.retrieval_source,
-                    relation_type=hit.relation_type,
-                    seed_chunk_id=hit.seed_chunk_id,
-                    document=SearchDocument(
-                        id=document.id,
-                        title=document.title,
-                        issuer=document.issuer,
-                    ),
-                    version=SearchVersion(
-                        id=version.id,
-                        document_number=version.document_number,
-                        version_note=version.version_note,
-                        published_date=version.published_date,
-                        effective_date=version.effective_date,
-                        expiry_date=version.expiry_date,
-                        validity_status=version.validity_status,
-                        source_url=version.source_url,
-                    ),
-                    ordinal=chunk.ordinal,
-                    chapter=chunk.chapter,
-                    section=chunk.section,
-                    article=chunk.article,
-                    heading=chunk.heading,
-                    content=chunk.content,
-                    page_start=chunk.page_start,
-                    page_end=chunk.page_end,
-                    bbox=chunk.bbox,
-                    modality=chunk.modality,
-                    has_image=chunk.modality == PAGE_MODALITY,
-                )
+                _build_result(hit, chunk, version, document, score=floor_score)
             )
         else:
             results = results[: payload.top_k]
