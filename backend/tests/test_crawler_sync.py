@@ -502,7 +502,7 @@ def test_nfra_incremental_skips_known_urls_and_advances_to_new_items():
                 '{"docId": "1001", "itemId": "4214", "docTitle": "规章一办法"},'
                 '{"docId": "1002", "itemId": "4214", "docTitle": "规章二办法"}'
                 "]}}"
-            ).encode("utf-8")
+            ).encode()
             return FetchResult(
                 body=body,
                 final_url=url,
@@ -584,7 +584,7 @@ def test_incremental_skips_already_ingested_library_titles_unless_newer_revision
                 f'<a href="{pdf_aml_new}">中华人民共和国反洗钱法（2024年修订）</a>'
                 f'<a href="{pdf_brand_new}">证券经纪业务管理办法</a>'
                 "</body></html>"
-            ).encode("utf-8")
+            ).encode()
 
             cap_id = uuid4()
             aml_id = uuid4()

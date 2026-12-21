@@ -15,6 +15,7 @@ function articleQuote(id: string, article: string): ChatOutcome {
   const file = readdirSync(root).find((name) => name.startsWith(`${id}_`))!
   const [, title, edition] = file.slice(0, -3).split('_')
   const lines = readFileSync(resolve(root, file), 'utf8')
+    .replace(/\r\n/g, '\n')
     .split(/(?=^第[一二三四五六七八九十百千零]+条 )/m)
     .find((a) => a.startsWith(article + ' '))!
     .trim()
