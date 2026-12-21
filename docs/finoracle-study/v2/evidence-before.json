@@ -1,0 +1,42 @@
+{
+  "as_of": "2026-12-20",
+  "paired_inputs_sha256": "8a74e304bfb591cc7de20cbabab1e6b22029e5496b25e4b7d4c990ed4def994f",
+  "old_probes": 16,
+  "pairs": 20,
+  "results": {
+    "baseline": {
+      "old_false_kept": [
+        "MIN-swap",
+        "MIN-alias",
+        "MIN-boundary",
+        "MIN-sign",
+        "MIN-scope",
+        "LEV-exception",
+        "SOL-or"
+      ],
+      "new_pairs_missed": [
+        "ratio_foreign_bank",
+        "reordered",
+        "ceiling",
+        "fullwidth",
+        "same_numbers",
+        "different_actor",
+        "quote",
+        "hypothesis",
+        "and_or",
+        "or_and",
+        "complement",
+        "scope",
+        "extra",
+        "exclusion",
+        "period",
+        "edition",
+        "missing_extra",
+        "missing_amount"
+      ],
+      "controls_withdrawn": [],
+      "reference_errors": [],
+      "unexpected_verified": []
+    }
+  }
+}

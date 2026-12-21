@@ -260,7 +260,10 @@ function asNumber(value: unknown, fallback = 0): number {
 }
 
 export function parseWidgetBlock(language: string, raw: string): WidgetSpec | null {
-  const normalized = language.replace(/^language-/, '').trim().toLowerCase()
+  const normalized = language
+    .replace(/^language-/, '')
+    .trim()
+    .toLowerCase()
   if (!normalized.startsWith('ui:')) return null
   const kind = normalized.slice(3)
   let parsed: unknown
@@ -312,17 +315,37 @@ export function parseWidgetBlock(language: string, raw: string): WidgetSpec | nu
   }
 
   if (kind === 'calculator' && data.inputs && typeof data.inputs === 'object') {
-    const calcKind =
-      data.kind === 'solvency'
-        ? 'solvency'
-        : data.kind === 'overdue_classification'
-          ? 'overdue_classification'
-          : 'capital_adequacy'
+    const calcKind = data.kind
+    if (
+      calcKind !== 'solvency' &&
+      calcKind !== 'overdue_classification' &&
+      calcKind !== 'capital_adequacy'
+    )
+      return null
     const rawInputs = data.inputs as Record<string, unknown>
+    const required = {
+      solvency: ['core', 'actual', 'minimum'],
+      capital_adequacy: ['cet1', 'tier1', 'total', 'rwa'],
+      overdue_classification: ['days', 'technical'],
+    }[calcKind]
     const inputs: CalculatorSpec['inputs'] = {}
-    for (const [k, v] of Object.entries(rawInputs)) {
-      inputs[k] = calcKind === 'solvency' ? solvencyAmount(v) : asNumber(v, 0)
+    for (const k of required) {
+      const v = rawInputs[k]
+      if (
+        typeof v !== 'number' &&
+        !(typeof v === 'string' && /^(?:\d+|\d*\.\d+)(?:e[+-]?\d+)?$/i.test(v))
+      )
+        return null
+      if (asNumber(v, -1) < 0) return null
+      inputs[k] = calcKind === 'solvency' ? solvencyAmount(v) : asNumber(v)
     }
+    if (calcKind === 'solvency' && !inputs.minimum) return null
+    if (calcKind === 'capital_adequacy' && !inputs.rwa) return null
+    if (
+      calcKind === 'overdue_classification' &&
+      (!Number.isSafeInteger(inputs.days) || ![0, 1].includes(Number(inputs.technical)))
+    )
+      return null
     return {
       type: 'calculator',
       kind: calcKind,
@@ -343,9 +366,7 @@ export function parseWidgetBlock(language: string, raw: string): WidgetSpec | nu
       const title = asString(row.title)
       if (!date || !title) continue
       const status =
-        row.status === 'current' ||
-        row.status === 'repealed' ||
-        row.status === 'upcoming'
+        row.status === 'current' || row.status === 'repealed' || row.status === 'upcoming'
           ? row.status
           : 'past'
       events.push({ date, title, desc: asString(row.desc), status })
@@ -577,9 +598,7 @@ export function parseWidgetBlock(language: string, raw: string): WidgetSpec | nu
   }
 
   if (kind === 'evidence-matrix' && Array.isArray(data.columns) && Array.isArray(data.rows)) {
-    const columns = data.columns
-      .map((c) => asString(c))
-      .filter((c): c is string => Boolean(c))
+    const columns = data.columns.map((c) => asString(c)).filter((c): c is string => Boolean(c))
     if (!columns.length) return null
     const rows: EvidenceMatrixRow[] = []
     for (const entry of data.rows) {
@@ -601,8 +620,7 @@ export function parseWidgetBlock(language: string, raw: string): WidgetSpec | nu
         }
         if (rawCell && typeof rawCell === 'object') {
           const c = rawCell as Record<string, unknown>
-          const status =
-            c.status === 'supported' || c.status === 'partial' ? c.status : 'missing'
+          const status = c.status === 'supported' || c.status === 'partial' ? c.status : 'missing'
           return { status, note: asString(c.note) }
         }
         return { status: 'missing' }
@@ -688,110 +706,217 @@ export function parseWidgetBlock(language: string, raw: string): WidgetSpec | nu
   return null
 }
 
-export function stripWidgetBlocksForCopy(markdown: string): string {
-  return markdown.replace(
-    /```ui:[a-z0-9_-]+\s*\n([\s\S]*?)\n```/gi,
-    (full, body: string) => {
-      const langMatch = /^```(ui:[a-z0-9_-]+)/i.exec(full)
-      const spec = langMatch ? parseWidgetBlock(langMatch[1], body) : null
-      if (!spec) return ''
-      if (spec.type === 'metric-cards') {
-        return spec.items.map((i) => `- ${i.label}：${i.value}${i.sub ? `（${i.sub}）` : ''}`).join('\n')
-      }
-      if (spec.type === 'tier-list') {
-        return spec.items
-          .map((i) => `- ${i.label}${i.tag ? ` [${i.tag}]` : ''}：${i.desc}`)
-          .join('\n')
-      }
-      if (spec.type === 'timeline') {
-        return spec.events.map((e) => `- ${e.date} ${e.title}${e.desc ? `：${e.desc}` : ''}`).join('\n')
-      }
-      if (spec.type === 'checklist') {
-        return spec.items
-          .map((i) => `- [ ] ${i.text}${i.basis ? `（依据：${i.basis}）` : ''}`)
-          .join('\n')
-      }
-      if (spec.type === 'doc-card') {
-        return spec.items
-          .map(
-            (i) =>
-              `- 《${i.title}》${i.number ? `（${i.number}）` : ''}${i.summary ? `：${i.summary}` : ''}`,
-          )
-          .join('\n')
-      }
-      if (spec.type === 'comparison') {
-        return spec.rows
-          .map((r) => `- ${r.label}｜${spec.left_title}：${r.left}；${spec.right_title}：${r.right}`)
-          .join('\n')
-      }
-      if (spec.type === 'relation-cards') {
-        return spec.items
-          .map((i) => `- ${spec.source} —[${i.relation}]→ ${i.target}${i.note ? `（${i.note}）` : ''}`)
-          .join('\n')
-      }
-      if (spec.type === 'deadline') {
-        if (spec.mode === 'span') {
-          return `${spec.title}：${spec.start_date} 至 ${spec.end_date}`
-        }
-        return spec.items.map((i) => `- ${i.month}${i.day}日 ${i.title}`).join('\n')
-      }
-      if (spec.type === 'layers') {
-        return spec.items
-          .map((i) => `- ${i.title}${i.desc ? `（${i.desc}）` : ''}`)
-          .join('\n')
-      }
-      if (spec.type === 'quiz') {
-        return spec.questions.map((q, idx) => `${idx + 1}. ${q.question}`).join('\n')
-      }
-      if (spec.type === 'version-diff') {
-        const changeLabels = { modified: '修订', added: '新增', removed: '删除' } as const
-        return spec.items
-          .map((item) => {
-            const head = `- ${item.article} [${changeLabels[item.change_type]}]`
-            if (item.change_type === 'added') return `${head} 新版：${item.new_text ?? ''}`
-            if (item.change_type === 'removed') return `${head} 旧版：${item.old_text ?? ''}`
-            return `${head}\n  旧版：${item.old_text ?? ''}\n  新版：${item.new_text ?? ''}`
-          })
-          .join('\n')
-      }
-      if (spec.type === 'evidence-matrix') {
-        const statusLabels = {
-          supported: '有依据',
-          partial: '部分依据',
-          missing: '缺少依据',
-        } as const
-        return spec.rows
-          .map(
-            (row) =>
-              `- ${row.dimension}：` +
-              row.cells
-                .map(
-                  (cell, idx) =>
-                    `${spec.columns[idx] ?? ''}=${statusLabels[cell.status]}${cell.note ? `（${cell.note}）` : ''}`,
-                )
-                .join('；'),
-          )
-          .join('\n')
-      }
-      if (spec.type === 'chart') {
-        const unit = spec.unit ?? ''
-        const lines = spec.series.map(
-          (s) =>
-            `- ${s.name}：` +
-            spec.labels
-              .map((label, idx) => `${label} ${s.values[idx] !== null ? `${s.values[idx]}${unit}` : '—'}`)
-              .join('，'),
+export function stripWidgetBlocksForCopy(markdown: string, completed = true): string {
+  return markdown.replace(/^```ui:[a-z0-9_-]+[ \t]*\n([\s\S]*?)\n```$/gim, (full, body: string) => {
+    const langMatch = /^```(ui:[a-z0-9_-]+)/i.exec(full)
+    const spec = langMatch ? parseWidgetBlock(langMatch[1], body) : null
+    if (!spec) return ''
+    if (spec.type === 'calculator' || spec.type === 'deadline') {
+      if (!completed || full !== `\`\`\`ui:${spec.type}\n${body}\n\`\`\``) return ''
+      if (spec.type === 'calculator') return originalCalculation(spec, markdown)
+    }
+    if (spec.type === 'metric-cards') {
+      return [
+        spec.title,
+        ...spec.items.map((i) => `- ${i.label}：${i.value}${i.sub ? `（${i.sub}）` : ''}`),
+      ]
+        .filter(Boolean)
+        .join('\n')
+    }
+    if (spec.type === 'tier-list') {
+      return spec.items
+        .map((i) => `- ${i.label}${i.tag ? ` [${i.tag}]` : ''}：${i.desc}`)
+        .join('\n')
+    }
+    if (spec.type === 'timeline') {
+      return [
+        spec.title,
+        ...spec.events.map((e) => `- ${e.date} ${e.title}${e.desc ? `：${e.desc}` : ''}`),
+      ]
+        .filter(Boolean)
+        .join('\n')
+    }
+    if (spec.type === 'checklist') {
+      return [
+        spec.title,
+        ...spec.items.map((i) => `- [ ] ${i.text}${i.basis ? `（依据：${i.basis}）` : ''}`),
+      ].join('\n')
+    }
+    if (spec.type === 'doc-card') {
+      return spec.items
+        .map(
+          (i) =>
+            `- 《${i.title}》${i.number ? `（${i.number}）` : ''}${i.summary ? `：${i.summary}` : ''}`,
         )
-        if (spec.thresholds?.length) {
-          lines.push(
-            `- 监管阈值：${spec.thresholds.map((t) => `${t.label}（${t.value}${unit}）`).join('；')}`,
-          )
-        }
-        return lines.join('\n')
+        .join('\n')
+    }
+    if (spec.type === 'comparison') {
+      return [
+        spec.title,
+        ...spec.rows.map(
+          (r) => `- ${r.label}｜${spec.left_title}：${r.left}；${spec.right_title}：${r.right}`,
+        ),
+        spec.takeaway,
+      ]
+        .filter(Boolean)
+        .join('\n')
+    }
+    if (spec.type === 'relation-cards') {
+      return spec.items
+        .map(
+          (i) => `- ${spec.source} —[${i.relation}]→ ${i.target}${i.note ? `（${i.note}）` : ''}`,
+        )
+        .join('\n')
+    }
+    if (spec.type === 'deadline') {
+      if (spec.mode === 'span') {
+        return [
+          spec.title,
+          `${spec.start_label ?? '起始日'}：${spec.start_date}`,
+          `${spec.end_label ?? '结束日'}：${spec.end_date}`,
+          spec.note,
+        ]
+          .filter(Boolean)
+          .join('\n')
       }
-      return spec.title ?? '指标测算'
+      return [
+        spec.title,
+        ...spec.items.map((i) => `- ${i.month}${i.day}日 ${i.title}${i.desc ? `：${i.desc}` : ''}`),
+        spec.note,
+      ]
+        .filter(Boolean)
+        .join('\n')
+    }
+    if (spec.type === 'layers') {
+      return spec.items.map((i) => `- ${i.title}${i.desc ? `（${i.desc}）` : ''}`).join('\n')
+    }
+    if (spec.type === 'quiz') {
+      return spec.questions.map((q, idx) => `${idx + 1}. ${q.question}`).join('\n')
+    }
+    if (spec.type === 'version-diff') {
+      const changeLabels = { modified: '修订', added: '新增', removed: '删除' } as const
+      return spec.items
+        .map((item) => {
+          const head = `- ${item.article} [${changeLabels[item.change_type]}]`
+          if (item.change_type === 'added') return `${head} 新版：${item.new_text ?? ''}`
+          if (item.change_type === 'removed') return `${head} 旧版：${item.old_text ?? ''}`
+          return `${head}\n  旧版：${item.old_text ?? ''}\n  新版：${item.new_text ?? ''}`
+        })
+        .join('\n')
+    }
+    if (spec.type === 'evidence-matrix') {
+      const statusLabels = {
+        supported: '有依据',
+        partial: '部分依据',
+        missing: '缺少依据',
+      } as const
+      return spec.rows
+        .map(
+          (row) =>
+            `- ${row.dimension}：` +
+            row.cells
+              .map(
+                (cell, idx) =>
+                  `${spec.columns[idx] ?? ''}=${statusLabels[cell.status]}${cell.note ? `（${cell.note}）` : ''}`,
+              )
+              .join('；'),
+        )
+        .join('\n')
+    }
+    if (spec.type === 'chart') {
+      const unit = spec.unit ?? ''
+      const lines = spec.series.map(
+        (s) =>
+          `- ${s.name}：` +
+          spec.labels
+            .map(
+              (label, idx) =>
+                `${label} ${s.values[idx] !== null ? `${s.values[idx]}${unit}` : '—'}`,
+            )
+            .join('，'),
+      )
+      if (spec.thresholds?.length) {
+        lines.push(
+          `- 监管阈值：${spec.thresholds.map((t) => `${t.label}（${t.value}${unit}）`).join('；')}`,
+        )
+      }
+      return lines.join('\n')
+    }
+    return ''
+  })
+}
+
+// Replay the delivered inputs through the same functions as the live widget.
+// Local edits are a simulation and must not overwrite the source-bound answer.
+function originalCalculation(spec: CalculatorSpec, markdown: string) {
+  const { inputs, unit } = spec
+  if (spec.kind === 'overdue_classification') {
+    const technical = Number(inputs.technical) === 1
+    const result = computeOverdueClassification(Number(inputs.days), technical)
+    return [
+      spec.title ?? '贷款逾期风险分类测算',
+      `原始输入：逾期 ${inputs.days} 天；操作性/技术性原因：${technical ? '是' : '否'}`,
+      `仅按逾期天数：${result.conclusion}（${result.rule}）`,
+    ].join('\n')
+  }
+  if (spec.kind === 'solvency') {
+    const { core, actual, minimum } = inputs
+    const result = computeSolvency({ core, actual, minimum }, spec.risk_rating)
+    return [
+      spec.title ?? '偿付能力充足率测算',
+      `原始输入（${unit}）：核心资本 ${core}；实际资本 ${actual}；最低资本 ${minimum}；风险综合评级 ${spec.risk_rating || '未提供'}`,
+      ...result.rows.map((r) => `- ${r.label} ${r.display}%（监管底线 ${r.min}%）：${r.status}`),
+      `第二十三条 · ${result.keyReview ? '属于重点核查对象' : '未触发重点核查条件'}`,
+      `第八条 · ${result.conclusion}`,
+    ].join('\n')
+  }
+  const original = `原始输入（${unit}）：核心一级资本净额 ${inputs.cet1}；一级资本净额 ${inputs.tier1}；资本净额 ${inputs.total}；风险加权资产 ${inputs.rwa}`
+  if (hasMatchingCapitalTable(markdown, spec)) return original
+  const result = capitalResult(spec)
+  return [
+    spec.title ?? '资本充足率测算',
+    original,
+    ...result.rows.map(
+      (r) =>
+        `- ${r.label} ${r.display}%（最低 ${r.min}% · 含储备/附加资本 ${r.withBuffer}%）：${r.status}`,
+    ),
+    result.conclusion,
+  ].join('\n')
+}
+
+function capitalResult({ inputs, buffer_pct }: CalculatorSpec) {
+  return computeCapitalAdequacy(
+    {
+      cet1: Number(inputs.cet1),
+      tier1: Number(inputs.tier1),
+      total: Number(inputs.total),
+      rwa: Number(inputs.rwa),
     },
+    buffer_pct,
   )
+}
+
+// Only collapse a duplicate simulation behind the actual table it repeats.
+// Other units, partial inputs, approximate values or a differing comparison keep
+// the ordinary independent widget. The table and all scope caveats stay visible.
+export function hasMatchingCapitalTable(markdown: string, spec: CalculatorSpec) {
+  if (spec.kind !== 'capital_adequacy' || spec.unit !== '亿元') return false
+  const prefix = markdown.split('```ui:calculator\n')
+  if (prefix.length !== 2 || !prefix[0].includes(`风险加权资产（${spec.inputs.rwa}亿元）`))
+    return false
+  const table = prefix[0]
+    .split('\n\n')
+    .find((part) =>
+      part.startsWith('| 资本层级 | 试算充足率 | 最低线 | 含储备线 | 缺口（亿元） |\n'),
+    )
+  const rows = table?.split('\n')
+  if (!rows || rows.length !== 5 || rows[1] !== '| --- | --- | --- | --- | --- |') return false
+  return capitalResult(spec).rows.every((r, i) => {
+    const label = ['核心一级', '一级', '总资本'][i]
+    const min = `${r.meetsMin ? '达到' : '低于'}${r.min}%`
+    const combined = `${r.meetsBuffer ? '达到' : '低于'}${r.withBuffer}%`
+    return rows[i + 2].startsWith(`| ${label} | ${Number(r.display)}% | ${min} | ${combined} | `)
+  })
 }
 
 // Preserve decimal text before Number() can turn a strict shortfall into equality.
@@ -821,7 +946,7 @@ function checkRatio(amount: number | string, base: number | string, min: number,
   // Divide before converting to float so that 23.9998 / 20 displays 119.999%.
   const scaled = denominator > 0n ? (numerator * 100n * 10n ** 24n) / denominator : 0n
   let value = Number(`${scaled}e-24`)
-  const preserves = (n: number) => (n >= min) === meetsMin && (n >= withBuffer) === meetsBuffer
+  const preserves = (n: number) => n >= min === meetsMin && n >= withBuffer === meetsBuffer
   // At two places the only exact binary ties are odd eighths. Match Python's round-to-even.
   const tie = (value * 8) % 2 === 1
   let display = (tie ? Math.round(value * 50) / 50 : value).toFixed(2)
@@ -851,11 +976,7 @@ export function computeCapitalAdequacy(
   ].map(({ amount, ...row }) => {
     const ratio = checkRatio(amount, safeRwa, row.min, bufferPct)
     const { meetsMin, meetsBuffer } = ratio
-    const status = meetsBuffer
-      ? '达标'
-      : meetsMin
-        ? '储备资本不足'
-        : '未达最低要求'
+    const status = meetsBuffer ? '达标' : meetsMin ? '储备资本不足' : '未达最低要求'
     const tone: 'success' | 'warn' | 'danger' = meetsBuffer
       ? 'success'
       : meetsMin
@@ -969,7 +1090,7 @@ export function computeOverdueClassification(days: number, technicalOverdue: boo
         tierIndex: 0,
         tone: 'success' as const,
         rule: '第十条第一项但书（技术性/操作性原因7天内短期逾期例外）',
-        conclusion: '可不因逾期划为关注类（正常类）',
+        conclusion: '可不因本项划为关注类，不能据此确定最终分类',
       }
     }
     return {
@@ -985,13 +1106,17 @@ export function computeOverdueClassification(days: number, technicalOverdue: boo
     tierIndex: 0,
     tone: 'success' as const,
     rule: '未逾期',
-    conclusion: '正常类',
+    conclusion: '仅凭此项未触发下调，不能据此确定最终分类',
   }
 }
 
 function MetricCardsWidget({ spec }: { spec: MetricCardsSpec }) {
   return (
-    <div className="chat-widget chat-widget-metrics" role="region" aria-label={spec.title ?? '核心指标'}>
+    <div
+      className="chat-widget chat-widget-metrics"
+      role="region"
+      aria-label={spec.title ?? '核心指标'}
+    >
       {spec.title && <div className="chat-widget-title">{spec.title}</div>}
       <div className="chat-widget-metrics-grid">
         {spec.items.map((item) => (
@@ -1008,7 +1133,11 @@ function MetricCardsWidget({ spec }: { spec: MetricCardsSpec }) {
 
 function TierListWidget({ spec }: { spec: TierListSpec }) {
   return (
-    <div className="chat-widget chat-widget-tiers" role="region" aria-label={spec.title ?? '分级标准'}>
+    <div
+      className="chat-widget chat-widget-tiers"
+      role="region"
+      aria-label={spec.title ?? '分级标准'}
+    >
       {spec.title && <div className="chat-widget-title">{spec.title}</div>}
       <ul className="chat-tier-list">
         {spec.items.map((item) => (
@@ -1042,10 +1171,7 @@ export function computeTextDiff(oldText: string, newText: string): DiffSegment[]
   while (prefix < minLen && a[prefix] === b[prefix]) prefix++
 
   let suffix = 0
-  while (
-    suffix < minLen - prefix &&
-    a[a.length - 1 - suffix] === b[b.length - 1 - suffix]
-  ) {
+  while (suffix < minLen - prefix && a[a.length - 1 - suffix] === b[b.length - 1 - suffix]) {
     suffix++
   }
 
@@ -1124,7 +1250,7 @@ function CalculatorWidget({
     const days = Number(values.days ?? 0)
     const technical = Number(values.technical ?? 0) > 0
     const res = computeOverdueClassification(days, technical)
-    const segments = ['正常', '关注', '次级', '可疑', '损失']
+    const segments = ['未触发', '关注', '次级', '可疑', '损失']
     return (
       <div
         className="chat-widget chat-widget-calc"
@@ -1157,7 +1283,7 @@ function CalculatorWidget({
               270
             </span>
             <span className="chat-overdue-tick is-end" style={{ left: '90%' }}>
-              360+
+              360
             </span>
           </div>
           <div className="chat-overdue-segments">
@@ -1195,7 +1321,7 @@ function CalculatorWidget({
               className="chat-widget-followup"
               onClick={() =>
                 onFollowUp(
-                  `当贷款逾期 ${days} 天${technical ? '（属于操作性/技术性短期逾期）' : ''}、风险分类为${res.tier}时，商业银行还需重点关注哪些监管要求和拨备/处置规定？`,
+                  `当贷款逾期 ${days} 天${technical ? '（属于操作性/技术性短期逾期）' : ''}，仅按逾期天数判断为「${res.conclusion}」时，商业银行还需重点关注哪些监管要求和拨备/处置规定？`,
                 )
               }
             >
@@ -1218,7 +1344,11 @@ function CalculatorWidget({
       rating,
     )
     return (
-      <div className="chat-widget chat-widget-calc" role="region" aria-label={spec.title ?? '偿付能力测算'}>
+      <div
+        className="chat-widget chat-widget-calc"
+        role="region"
+        aria-label={spec.title ?? '偿付能力测算'}
+      >
         <div className="chat-widget-head">
           <div className="chat-widget-title">{spec.title ?? '偿付能力充足率测算'}</div>
           <span className="chat-widget-hint">可修改数据实时重算（单位：{spec.unit}）</span>
@@ -1319,7 +1449,11 @@ function CalculatorWidget({
   )
 
   return (
-    <div className="chat-widget chat-widget-calc" role="region" aria-label={spec.title ?? '资本充足率测算'}>
+    <div
+      className="chat-widget chat-widget-calc"
+      role="region"
+      aria-label={spec.title ?? '资本充足率测算'}
+    >
       <div className="chat-widget-head">
         <div className="chat-widget-title">{spec.title ?? '资本充足率测算'}</div>
         <span className="chat-widget-hint">可修改数据实时重算（单位：{spec.unit}）</span>
@@ -1356,7 +1490,11 @@ function CalculatorWidget({
               </div>
               <div className="chat-calc-track">
                 <div className={`chat-calc-fill tone-${row.tone}`} style={{ width: `${pct}%` }} />
-                <span className="chat-calc-marker min" style={{ left: `${minPos}%` }} title={`最低 ${row.min}%`} />
+                <span
+                  className="chat-calc-marker min"
+                  style={{ left: `${minPos}%` }}
+                  title={`最低 ${row.min}%`}
+                />
                 <span
                   className="chat-calc-marker buffer"
                   style={{ left: `${bufPos}%` }}
@@ -1396,11 +1534,18 @@ function CalculatorWidget({
 
 function TimelineWidget({ spec }: { spec: TimelineSpec }) {
   return (
-    <div className="chat-widget chat-widget-timeline" role="region" aria-label={spec.title ?? '制度沿革时间轴'}>
+    <div
+      className="chat-widget chat-widget-timeline"
+      role="region"
+      aria-label={spec.title ?? '制度沿革时间轴'}
+    >
       {spec.title && <div className="chat-widget-title">{spec.title}</div>}
       <ol className="chat-timeline-list">
         {spec.events.map((event) => (
-          <li key={`${event.date}-${event.title}`} className={`chat-timeline-item status-${event.status ?? 'past'}`}>
+          <li
+            key={`${event.date}-${event.title}`}
+            className={`chat-timeline-item status-${event.status ?? 'past'}`}
+          >
             <span className="chat-timeline-dot" aria-hidden="true" />
             <div className="chat-timeline-item-body">
               <div className="chat-timeline-head">
@@ -1416,13 +1561,17 @@ function TimelineWidget({ spec }: { spec: TimelineSpec }) {
   )
 }
 
+type SourceQuote = { label: string; live: boolean }
+
 function ChecklistWidget({
   spec,
+  sourceQuote,
   citations,
   onSelectCitation,
   onFollowUp,
 }: {
   spec: ChecklistSpec
+  sourceQuote?: SourceQuote
   citations?: readonly ChatCitation[]
   onSelectCitation?: (citation: ChatCitation) => void
   onFollowUp?: (question: string) => void
@@ -1460,10 +1609,16 @@ function ChecklistWidget({
 
   async function copyList() {
     const text = spec.items
-      .map((item, i) => `- [${checked[i] ? 'x' : ' '}] ${item.text}${item.basis ? `（依据：${item.basis}）` : ''}`)
+      .map(
+        (item, i) =>
+          `- [${checked[i] ? 'x' : ' '}] ${item.text}${item.basis ? `（依据：${item.basis}）` : ''}`,
+      )
       .join('\n')
     try {
-      await navigator.clipboard.writeText(`${spec.title}\n${text}`)
+      const scope = sourceQuote
+        ? `${sourceQuote.label}\n勾选仅记录阅读进度，不代表符合条件。\n`
+        : ''
+      await navigator.clipboard.writeText(`${scope}${spec.title}\n${text}`)
       setCopied(true)
       window.setTimeout(() => setCopied(false), 1800)
     } catch {
@@ -1494,8 +1649,20 @@ function ChecklistWidget({
           <span className="chat-checklist-progress">
             {doneCount} / {spec.items.length}
           </span>
-          <button type="button" className="chat-checklist-copy" onClick={copyList}>
-            {copied ? <Check size={12} aria-hidden="true" /> : <Copy size={12} aria-hidden="true" />}
+          {sourceQuote && (
+            <span className="chat-widget-hint">勾选仅记录阅读进度，不代表符合条件</span>
+          )}
+          <button
+            type="button"
+            className="chat-checklist-copy"
+            disabled={sourceQuote?.live}
+            onClick={copyList}
+          >
+            {copied ? (
+              <Check size={12} aria-hidden="true" />
+            ) : (
+              <Copy size={12} aria-hidden="true" />
+            )}
             <span>{copied ? '已复制' : '复制清单'}</span>
           </button>
           {onFollowUp && (
@@ -1508,7 +1675,10 @@ function ChecklistWidget({
       </div>
       <ul className="chat-checklist-list">
         {spec.items.map((item, index) => (
-          <li key={`${index}-${item.text}`} className={`chat-checklist-item${checked[index] ? ' is-done' : ''}`}>
+          <li
+            key={`${index}-${item.text}`}
+            className={`chat-checklist-item${checked[index] ? ' is-done' : ''}`}
+          >
             <label>
               <input
                 type="checkbox"
@@ -1536,7 +1706,11 @@ function DocCardsWidget({
   onFollowUp?: (question: string) => void
 }) {
   return (
-    <div className="chat-widget chat-widget-docs" role="region" aria-label={spec.title ?? '相关制度'}>
+    <div
+      className="chat-widget chat-widget-docs"
+      role="region"
+      aria-label={spec.title ?? '相关制度'}
+    >
       {spec.title && <div className="chat-widget-title">{spec.title}</div>}
       <div className="chat-doc-card-list">
         {spec.items.map((item) => {
@@ -1561,7 +1735,9 @@ function DocCardsWidget({
                     <button
                       type="button"
                       className="chat-widget-followup"
-                      onClick={() => onFollowUp(`请总结《${item.title}》的核心监管要求与适用要点。`)}
+                      onClick={() =>
+                        onFollowUp(`请总结《${item.title}》的核心监管要求与适用要点。`)
+                      }
                     >
                       <MessageSquarePlus size={12} aria-hidden="true" />
                       <span>解读</span>
@@ -1596,7 +1772,11 @@ function DocCardsWidget({
 
 function ComparisonWidget({ spec }: { spec: ComparisonSpec }) {
   return (
-    <div className="chat-widget chat-widget-compare" role="region" aria-label={spec.title ?? '维度对比'}>
+    <div
+      className="chat-widget chat-widget-compare"
+      role="region"
+      aria-label={spec.title ?? '维度对比'}
+    >
       {spec.title && <div className="chat-widget-title">{spec.title}</div>}
       <div className="chat-compare-grid">
         <div className="chat-compare-header">
@@ -2138,7 +2318,10 @@ function EvidenceMatrixWidget({
                 {row.cells.map((cell, idx) => {
                   const meta = statusMeta[cell.status]
                   return (
-                    <td key={`${row.dimension}-${idx}`} className={`chat-matrix-cell is-${cell.status}`}>
+                    <td
+                      key={`${row.dimension}-${idx}`}
+                      className={`chat-matrix-cell is-${cell.status}`}
+                    >
                       <span className="chat-matrix-pill">
                         <span aria-hidden="true">{meta.symbol}</span>
                         <span>{meta.label}</span>
@@ -2182,9 +2365,7 @@ function ChartWidget({
   const unit = spec.unit ?? ''
 
   const visibleSeries =
-    activeSeries === '__all__'
-      ? spec.series
-      : spec.series.filter((s) => s.name === activeSeries)
+    activeSeries === '__all__' ? spec.series : spec.series.filter((s) => s.name === activeSeries)
 
   const allValues: number[] = []
   for (const s of visibleSeries) {
@@ -2364,7 +2545,8 @@ function ChartWidget({
             ? spec.labels.map((label, idx) => {
                 const groupW = Math.min(54, (plotW / spec.labels.length) * 0.72)
                 const barW = Math.max(8, groupW / visibleSeries.length - 3)
-                const groupLeft = xFor(idx) - (barW * visibleSeries.length + 3 * (visibleSeries.length - 1)) / 2
+                const groupLeft =
+                  xFor(idx) - (barW * visibleSeries.length + 3 * (visibleSeries.length - 1)) / 2
                 return (
                   <g key={label} onMouseEnter={() => setHoverIdx(idx)}>
                     {visibleSeries.map((s, sIdx) => {
@@ -2392,7 +2574,9 @@ function ChartWidget({
                 const color = seriesColor(s.tone)
                 const points = s.values
                   .map((v, idx) => (v !== null ? { idx, x: xFor(idx), y: yFor(v), val: v } : null))
-                  .filter((p): p is { idx: number; x: number; y: number; val: number } => p !== null)
+                  .filter(
+                    (p): p is { idx: number; x: number; y: number; val: number } => p !== null,
+                  )
                 const path = points
                   .map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x.toFixed(1)} ${p.y.toFixed(1)}`)
                   .join(' ')
@@ -2455,9 +2639,7 @@ function ChartWidget({
           {latestSummary.map((item) => (
             <span key={item.name} className="chat-chart-latest-pill">
               <span>{item.name}</span>
-              <strong>
-                {item.latestVal !== null ? `${item.latestVal}${unit}` : '—'}
-              </strong>
+              <strong>{item.latestVal !== null ? `${item.latestVal}${unit}` : '—'}</strong>
               {item.latestLabel && <small>（{item.latestLabel}）</small>}
             </span>
           ))}
@@ -2488,11 +2670,13 @@ function ChartWidget({
 
 export function ChatWidgetBlock({
   spec,
+  sourceQuote,
   citations,
   onFollowUp,
   onSelectCitation,
 }: {
   spec: WidgetSpec
+  sourceQuote?: SourceQuote
   citations?: readonly ChatCitation[]
   onFollowUp?: (question: string) => void
   onSelectCitation?: (citation: ChatCitation) => void
@@ -2507,7 +2691,12 @@ export function ChatWidgetBlock({
       content = <TierListWidget spec={spec} />
       break
     case 'calculator':
-      content = <CalculatorWidget spec={spec} onFollowUp={onFollowUp} />
+      content = (
+        <>
+          <CalculatorWidget spec={spec} onFollowUp={onFollowUp} />
+          <div className="chat-widget-hint">调整仅供试算，复制与导出保留原始数据。</div>
+        </>
+      )
       break
     case 'timeline':
       content = <TimelineWidget spec={spec} />
@@ -2516,6 +2705,7 @@ export function ChatWidgetBlock({
       content = (
         <ChecklistWidget
           spec={spec}
+          sourceQuote={sourceQuote}
           citations={citations}
           onSelectCitation={onSelectCitation}
           onFollowUp={onFollowUp}

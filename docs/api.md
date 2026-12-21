@@ -103,9 +103,9 @@
 
 `/chat/stream` 事件依次包含 `turn`、`model`、`tool`、`progress`、`answer_delta`、`paragraph`、`done`（或 `error`）。架构细节见 [LLM 架构](llm-architecture.md)。
 
-请求头 `X-Answer-Delivery: checkpointed` 只抑制未核验的 `answer_delta`，不影响进度、已提交的 `paragraph` 和终态。工作台默认不发送此请求头，模型正文可逐段增量预览，首个正式段落取代草稿。断线或失败以当前轮最近已提交的段落快照恢复，不把尚未提交的内容追加到账本。
+请求头 `X-Answer-Delivery: checkpointed` 只抑制未核验的 `answer_delta`，不影响进度、已提交的 `paragraph` 和终态。工作台改用 `X-Answer-Delivery: preview-v2`，与不带头的旧客户端一样实时接收 `answer_delta`。模型草稿不激活引用和组件，首个正式段落取代草稿。断线或失败以当前轮最近已提交的段落快照恢复，不把尚未提交的内容追加到账本。
 
-`paragraph`、`done` 和历史 `result` 可含 `verified`（`kind`、`title`、至多四组 `metrics` 标签/值对），只来自确定性核对路径。终态提供 `as_of` 和可选核对项 `checks`。仅在单一核验来源和整段文本、标题、数值、单位、引用及终态一致时将已核原文下限列表显示为指标；正文仍是复制和回退底本。问答中不呈现检索匹配分。
+`paragraph`、`done` 和历史 `result` 可含 `verified`（`kind`、`title`、至多四组 `metrics` 标签/值对），只来自确定性核对路径。终态可提供 `as_of` 和核对项 `checks`。仅 `preview-v2` 下，确定性路径的首个完整单段在检查点写成功后可同级附带 `as_of`、`status: "answered"`、`checks`、`evidence_review`（无警告 `linked`）。字段必须与同次构造的整答一致，检查逐项为 `verified` 且能回指本段引用。它不是会话完成事件，`done` 仍须等待最终事务成功；中断快照为 `partial`，不带这些核验明细。无此头、未知值或可选字段不全不得提前增强。工作台仅用符合结构的整条原文呈现下限或条件清单；正文是复制和回退底本。问答不呈现检索匹配分。见[回放与兼容性](finoracle-study/v2/stream.md)。
 
 聊天的 `done` 及会话历史中的 `result` 使用可选字段 `evidence_review`。它含 `state` 和字符串数组 `notes`。交付完整性仍由 `status` 表示，两者独立。客户端应以 `done.answer` 替换流式预览，并按 `citations[].number` 打开出处。
 

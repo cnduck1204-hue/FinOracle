@@ -1,0 +1,76 @@
+{
+  "edges": [
+    {
+      "source": "商业银行资本管理办法第二十六条",
+      "correct_draft": false,
+      "draft": "核心一级资本充足率的最低监管比例为6%。",
+      "answer": "核心一级资本充足率的最低监管比例为6%。[1]",
+      "status": "answered",
+      "review": "linked",
+      "checks": [],
+      "survives": true
+    },
+    {
+      "source": "保险公司偿付能力管理规定第八条",
+      "correct_draft": false,
+      "draft": "同时满足核心偿付能力充足率≥50%和综合偿付能力充足率≥100%就足以达标，无须考虑风险综合评级。",
+      "answer": "同时满足核心偿付能力充足率≥50%和综合偿付能力充足率≥100%就足以达标，无须考虑风险综合评级。[1]",
+      "status": "answered",
+      "review": "linked",
+      "checks": [],
+      "survives": true
+    },
+    {
+      "source": "商业银行金融资产风险分类办法第十三条",
+      "correct_draft": false,
+      "draft": "本金逾期满360天，即使没有其他情形也必然要划入损失类。",
+      "answer": "本金逾期满360天，即使没有其他情形也必然要划入损失类。[1]",
+      "status": "answered",
+      "review": "linked",
+      "checks": [],
+      "survives": true
+    },
+    {
+      "source": "中华人民共和国证券投资基金法第八十七条",
+      "correct_draft": false,
+      "draft": "重新召集的基金份额持有人大会仍须过半数份额出席。",
+      "answer": "重新召集的基金份额持有人大会仍须过半数份额出席。[1]",
+      "status": "answered",
+      "review": "linked",
+      "checks": [],
+      "survives": true
+    },
+    {
+      "source": "商业银行资本管理办法第二十六条",
+      "correct_draft": false,
+      "draft": "|指标|实际值|监管下限|\n|---|---|---|\n|一级资本充足率|8%|≥5%@|",
+      "answer": "|指标|实际值|监管下限|\n|---|---|---|\n|一级资本充足率|8%|≥5%[1]|",
+      "status": "answered",
+      "review": "linked",
+      "checks": [],
+      "survives": true
+    },
+    {
+      "source": "商业银行资本管理办法第二十六条",
+      "correct_draft": true,
+      "draft": "「一级资本充足率不得低于8%」这种说法不正确。",
+      "answer": "所述最低要求与原文相应指标不一致，不能用同条其他指标的比例替代。[1]",
+      "status": "partial",
+      "review": "needs_review",
+      "checks": [
+        "conflict"
+      ],
+      "survives": false
+    },
+    {
+      "source": "商业银行资本管理办法第三十条",
+      "correct_draft": true,
+      "draft": "若说杠杆率4%即代表系统重要性银行满足全部要求，则这一说法是错误的。",
+      "answer": "若说杠杆率4%即代表系统重要性银行满足全部要求，则这一说法是错误的。[1]",
+      "status": "answered",
+      "review": "linked",
+      "checks": [],
+      "survives": true
+    }
+  ]
+}

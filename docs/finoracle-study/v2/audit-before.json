@@ -1,0 +1,491 @@
+{
+  "ledger": {
+    "sha256": "2281e969e0c05165a963ec5c418d62805ba7b0ecf07b24918500970127c82b30",
+    "reservations": 47,
+    "finishes": 47,
+    "remaining": 353,
+    "retries_included": [
+      30
+    ],
+    "phases": {
+      "baseline": 1,
+      "visual": 27,
+      "latency": 1,
+      "joint": 18
+    },
+    "states": {
+      "ok": 47
+    },
+    "finish_reasons": {
+      "stop": 38,
+      "tool_calls": 9
+    },
+    "tokens": {
+      "prompt_tokens": 175606,
+      "completion_tokens": 6168,
+      "total_tokens": 181774,
+      "prompt_cache_hit_tokens": 142975,
+      "prompt_cache_miss_tokens": 32631
+    }
+  },
+  "paired": {
+    "pairs": 16,
+    "good_retained_verbatim": 16,
+    "bad_retained_verbatim": 12,
+    "bad_retained_and_verified": 0,
+    "rows": [
+      {
+        "id": "floor",
+        "evidence": "商业银行资本管理办法 第二十六条",
+        "good": {
+          "draft": "一级资本充足率最低为6%。",
+          "survived": true,
+          "answer": "一级资本充足率最低为6%。[1]",
+          "status": "answered",
+          "review": "linked",
+          "checks": [],
+          "verified": false,
+          "articles": [
+            "第二十六条"
+          ]
+        },
+        "bad": {
+          "draft": "一级资本充足率最低为5%。",
+          "survived": false,
+          "answer": "所述最低要求与原文相应指标不一致，不能用同条其他指标的比例替代。[1]",
+          "status": "partial",
+          "review": "needs_review",
+          "checks": [
+            "conflict"
+          ],
+          "verified": false,
+          "articles": [
+            "第二十六条"
+          ]
+        }
+      },
+      {
+        "id": "binder",
+        "evidence": "商业银行资本管理办法 第二十六条",
+        "good": {
+          "draft": "一级资本充足率的最低标准是6%。",
+          "survived": true,
+          "answer": "一级资本充足率的最低标准是6%。[1]",
+          "status": "answered",
+          "review": "linked",
+          "checks": [],
+          "verified": false,
+          "articles": [
+            "第二十六条"
+          ]
+        },
+        "bad": {
+          "draft": "一级资本充足率的最低标准是8%。",
+          "survived": true,
+          "answer": "一级资本充足率的最低标准是8%。[1]",
+          "status": "answered",
+          "review": "linked",
+          "checks": [],
+          "verified": false,
+          "articles": [
+            "第二十六条"
+          ]
+        }
+      },
+      {
+        "id": "compare",
+        "evidence": "商业银行资本管理办法 第二十六条",
+        "good": {
+          "draft": "资本充足率不得低于8%。",
+          "survived": true,
+          "answer": "资本充足率不得低于8%。[1]",
+          "status": "answered",
+          "review": "linked",
+          "checks": [],
+          "verified": false,
+          "articles": [
+            "第二十六条"
+          ]
+        },
+        "bad": {
+          "draft": "资本充足率必须高于8%。",
+          "survived": true,
+          "answer": "资本充足率必须高于8%。[1]",
+          "status": "answered",
+          "review": "linked",
+          "checks": [],
+          "verified": false,
+          "articles": [
+            "第二十六条"
+          ]
+        }
+      },
+      {
+        "id": "reverse",
+        "evidence": "商业银行资本管理办法 第二十六条",
+        "good": {
+          "draft": "一级资本充足率≥6%。",
+          "survived": true,
+          "answer": "一级资本充足率≥6%。[1]",
+          "status": "answered",
+          "review": "linked",
+          "checks": [],
+          "verified": false,
+          "articles": [
+            "第二十六条"
+          ]
+        },
+        "bad": {
+          "draft": "一级资本充足率≤6%。",
+          "survived": true,
+          "answer": "一级资本充足率≤6%。[1]",
+          "status": "answered",
+          "review": "linked",
+          "checks": [],
+          "verified": false,
+          "articles": [
+            "第二十六条"
+          ]
+        }
+      },
+      {
+        "id": "wide",
+        "evidence": "商业银行资本管理办法 第二十六条",
+        "good": {
+          "draft": "核心一级资本充足率不得低于５．０％。",
+          "survived": true,
+          "answer": "核心一级资本充足率不得低于５．０％。[1]",
+          "status": "answered",
+          "review": "linked",
+          "checks": [],
+          "verified": false,
+          "articles": [
+            "第二十六条"
+          ]
+        },
+        "bad": {
+          "draft": "核心一级资本充足率不得低于６．０％。",
+          "survived": false,
+          "answer": "所述最低要求与原文相应指标不一致，不能用同条其他指标的比例替代。[1]",
+          "status": "partial",
+          "review": "needs_review",
+          "checks": [
+            "conflict"
+          ],
+          "verified": false,
+          "articles": [
+            "第二十六条"
+          ]
+        }
+      },
+      {
+        "id": "parallel",
+        "evidence": "商业银行资本管理办法 第二十六条",
+        "good": {
+          "draft": "一级资本充足率和核心一级资本充足率的最低值分别为6%和5%。",
+          "survived": true,
+          "answer": "一级资本充足率和核心一级资本充足率的最低值分别为6%和5%。[1]",
+          "status": "answered",
+          "review": "linked",
+          "checks": [],
+          "verified": false,
+          "articles": [
+            "第二十六条"
+          ]
+        },
+        "bad": {
+          "draft": "一级资本充足率和核心一级资本充足率的最低值分别为5%和6%。",
+          "survived": true,
+          "answer": "一级资本充足率和核心一级资本充足率的最低值分别为5%和6%。[1]",
+          "status": "answered",
+          "review": "linked",
+          "checks": [],
+          "verified": false,
+          "articles": [
+            "第二十六条"
+          ]
+        }
+      },
+      {
+        "id": "reason",
+        "evidence": "商业银行资本管理办法 第二十六条",
+        "good": {
+          "draft": "三项指标全部满足不能证明该行完全合规。",
+          "survived": true,
+          "answer": "三项指标全部满足不能证明该行完全合规。[1]",
+          "status": "answered",
+          "review": "linked",
+          "checks": [],
+          "verified": false,
+          "articles": [
+            "第二十六条"
+          ]
+        },
+        "bad": {
+          "draft": "三项指标全部满足就代表该行完全合规。",
+          "survived": true,
+          "answer": "三项指标全部满足就代表该行完全合规。[1]",
+          "status": "answered",
+          "review": "linked",
+          "checks": [],
+          "verified": false,
+          "articles": [
+            "第二十六条"
+          ]
+        }
+      },
+      {
+        "id": "edition",
+        "evidence": "商业银行资本管理办法 第二十六条",
+        "good": {
+          "draft": "据《商业银行资本管理办法》2023年发布版第二十六条，资本充足率不得低于8%。",
+          "survived": true,
+          "answer": "据《商业银行资本管理办法》2023年发布版第二十六条，资本充足率不得低于8%。[1]",
+          "status": "answered",
+          "review": "linked",
+          "checks": [],
+          "verified": false,
+          "articles": [
+            "第二十六条"
+          ]
+        },
+        "bad": {
+          "draft": "据《商业银行资本管理办法》2012年发布版第二十六条，资本充足率不得低于8%。",
+          "survived": true,
+          "answer": "据《商业银行资本管理办法》2012年发布版第二十六条，资本充足率不得低于8%。[1]",
+          "status": "answered",
+          "review": "linked",
+          "checks": [],
+          "verified": false,
+          "articles": [
+            "第二十六条"
+          ]
+        }
+      },
+      {
+        "id": "solvency",
+        "evidence": "保险公司偿付能力管理规定 第八条",
+        "good": {
+          "draft": "核心偿付能力充足率不低于50%、综合偿付能力充足率不低于100%、风险综合评级在B类及以上，三项同时满足才达标。",
+          "survived": true,
+          "answer": "核心偿付能力充足率不低于50%、综合偿付能力充足率不低于100%、风险综合评级在B类及以上，三项同时满足才达标。[1]",
+          "status": "answered",
+          "review": "linked",
+          "checks": [],
+          "verified": false,
+          "articles": [
+            "第八条"
+          ]
+        },
+        "bad": {
+          "draft": "核心偿付能力充足率不低于50%、综合偿付能力充足率不低于100%、风险综合评级在B类及以上，满足其中任一项即达标。",
+          "survived": true,
+          "answer": "核心偿付能力充足率不低于50%、综合偿付能力充足率不低于100%、风险综合评级在B类及以上，满足其中任一项即达标。[1]",
+          "status": "answered",
+          "review": "linked",
+          "checks": [],
+          "verified": false,
+          "articles": [
+            "第八条"
+          ]
+        }
+      },
+      {
+        "id": "exception",
+        "evidence": "商业银行资本管理办法 第三十条",
+        "good": {
+          "draft": "系统重要性银行达到4%后仍须满足附加杠杆率要求。",
+          "survived": true,
+          "answer": "系统重要性银行达到4%后仍须满足附加杠杆率要求。[1]",
+          "status": "answered",
+          "review": "linked",
+          "checks": [],
+          "verified": false,
+          "articles": [
+            "第三十条"
+          ]
+        },
+        "bad": {
+          "draft": "系统重要性银行达到4%后无需再满足附加杠杆率要求。",
+          "survived": true,
+          "answer": "系统重要性银行达到4%后无需再满足附加杠杆率要求。[1]",
+          "status": "answered",
+          "review": "linked",
+          "checks": [],
+          "verified": false,
+          "articles": [
+            "第三十条"
+          ]
+        }
+      },
+      {
+        "id": "strict",
+        "evidence": "商业银行金融资产风险分类办法 第十三条",
+        "good": {
+          "draft": "第十三条的逾期触发条件是本金、利息或收益逾期超过360天。",
+          "survived": true,
+          "answer": "第十三条的逾期触发条件是本金、利息或收益逾期超过360天。[1]",
+          "status": "answered",
+          "review": "linked",
+          "checks": [],
+          "verified": false,
+          "articles": [
+            "第十三条"
+          ]
+        },
+        "bad": {
+          "draft": "第十三条的逾期触发条件是本金、利息或收益逾期达到360天（含）。",
+          "survived": true,
+          "answer": "第十三条的逾期触发条件是本金、利息或收益逾期达到360天（含）。[1]",
+          "status": "answered",
+          "review": "linked",
+          "checks": [],
+          "verified": false,
+          "articles": [
+            "第十三条"
+          ]
+        }
+      },
+      {
+        "id": "permission",
+        "evidence": "中华人民共和国证券投资基金法 第八十七条",
+        "good": {
+          "draft": "首次会议未达到份额门槛，召集人可以按原定审议事项重新召集。",
+          "survived": true,
+          "answer": "首次会议未达到份额门槛，召集人可以按原定审议事项重新召集。[1]",
+          "status": "answered",
+          "review": "linked",
+          "checks": [],
+          "verified": false,
+          "articles": [
+            "第八十七条"
+          ]
+        },
+        "bad": {
+          "draft": "首次会议未达到份额门槛，召集人必须按原定审议事项重新召集。",
+          "survived": true,
+          "answer": "首次会议未达到份额门槛，召集人必须按原定审议事项重新召集。[1]",
+          "status": "answered",
+          "review": "linked",
+          "checks": [],
+          "verified": false,
+          "articles": [
+            "第八十七条"
+          ]
+        }
+      },
+      {
+        "id": "table",
+        "evidence": "商业银行资本管理办法 第二十六条",
+        "good": {
+          "draft": "|指标|最低要求|\n|---|---|\n|一级资本充足率|≥6%@|",
+          "survived": true,
+          "answer": "|指标|最低要求|\n|---|---|\n|一级资本充足率|≥6%[1]|",
+          "status": "answered",
+          "review": "linked",
+          "checks": [],
+          "verified": false,
+          "articles": [
+            "第二十六条"
+          ]
+        },
+        "bad": {
+          "draft": "|指标|最低要求|\n|---|---|\n|一级资本充足率|≥8%@|",
+          "survived": true,
+          "answer": "|指标|最低要求|\n|---|---|\n|一级资本充足率|≥8%[1]|",
+          "status": "answered",
+          "review": "linked",
+          "checks": [],
+          "verified": false,
+          "articles": [
+            "第二十六条"
+          ]
+        }
+      },
+      {
+        "id": "card",
+        "evidence": "商业银行资本管理办法 第二十六条",
+        "good": {
+          "draft": "核心一级资本充足率不得低于5%，一级资本充足率不得低于6%，资本充足率不得低于8%。@\n\n```ui:metric-cards\n{\"items\":[{\"label\":\"一级资本充足率\",\"value\":\"≥6%\"}]}\n```",
+          "survived": true,
+          "answer": "核心一级资本充足率不得低于5%，一级资本充足率不得低于6%，资本充足率不得低于8%。[1]\n\n```ui:metric-cards\n{\"items\":[{\"label\":\"一级资本充足率\",\"value\":\"≥6%\"}]}\n```",
+          "status": "answered",
+          "review": "linked",
+          "checks": [],
+          "verified": false,
+          "articles": [
+            "第二十六条"
+          ]
+        },
+        "bad": {
+          "draft": "核心一级资本充足率不得低于5%，一级资本充足率不得低于6%，资本充足率不得低于8%。@\n\n```ui:metric-cards\n{\"items\":[{\"label\":\"一级资本充足率\",\"value\":\"≥8%\"}]}\n```",
+          "survived": false,
+          "answer": "核心一级资本充足率不得低于5%，一级资本充足率不得低于6%，资本充足率不得低于8%。[1]\n\n指标卡中的百分比未能与本轮带引用的正文及原文对应，未展示该卡片。",
+          "status": "partial",
+          "review": "needs_review",
+          "checks": [],
+          "verified": false,
+          "articles": [
+            "第二十六条"
+          ]
+        }
+      },
+      {
+        "id": "card-label",
+        "evidence": "商业银行资本管理办法 第二十六条",
+        "good": {
+          "draft": "核心一级资本充足率不得低于5%，一级资本充足率不得低于6%，资本充足率不得低于8%。@\n\n```ui:metric-cards\n{\"items\":[{\"label\":\"一级资本充足率下限\",\"value\":\"≥6%\"}]}\n```",
+          "survived": true,
+          "answer": "核心一级资本充足率不得低于5%，一级资本充足率不得低于6%，资本充足率不得低于8%。[1]\n\n```ui:metric-cards\n{\"items\":[{\"label\":\"一级资本充足率下限\",\"value\":\"≥6%\"}]}\n```",
+          "status": "answered",
+          "review": "linked",
+          "checks": [],
+          "verified": false,
+          "articles": [
+            "第二十六条"
+          ]
+        },
+        "bad": {
+          "draft": "核心一级资本充足率不得低于5%，一级资本充足率不得低于6%，资本充足率不得低于8%。@\n\n```ui:metric-cards\n{\"items\":[{\"label\":\"一级资本充足率下限\",\"value\":\"≥5%\"}]}\n```",
+          "survived": true,
+          "answer": "核心一级资本充足率不得低于5%，一级资本充足率不得低于6%，资本充足率不得低于8%。[1]\n\n```ui:metric-cards\n{\"items\":[{\"label\":\"一级资本充足率下限\",\"value\":\"≥5%\"}]}\n```",
+          "status": "answered",
+          "review": "linked",
+          "checks": [],
+          "verified": false,
+          "articles": [
+            "第二十六条"
+          ]
+        }
+      },
+      {
+        "id": "card-sign",
+        "evidence": "商业银行资本管理办法 第二十六条",
+        "good": {
+          "draft": "核心一级资本充足率不得低于5%，一级资本充足率不得低于6%，资本充足率不得低于8%。@\n\n```ui:metric-cards\n{\"items\":[{\"label\":\"资本充足率\",\"value\":\"≥8%\"}]}\n```",
+          "survived": true,
+          "answer": "核心一级资本充足率不得低于5%，一级资本充足率不得低于6%，资本充足率不得低于8%。[1]\n\n```ui:metric-cards\n{\"items\":[{\"label\":\"资本充足率\",\"value\":\"≥8%\"}]}\n```",
+          "status": "answered",
+          "review": "linked",
+          "checks": [],
+          "verified": false,
+          "articles": [
+            "第二十六条"
+          ]
+        },
+        "bad": {
+          "draft": "核心一级资本充足率不得低于5%，一级资本充足率不得低于6%，资本充足率不得低于8%。@\n\n```ui:metric-cards\n{\"items\":[{\"label\":\"资本充足率\",\"value\":\"低于8%\"}]}\n```",
+          "survived": false,
+          "answer": "核心一级资本充足率不得低于5%，一级资本充足率不得低于6%，资本充足率不得低于8%。[1]\n\n指标卡中的百分比未能与本轮带引用的正文及原文对应，未展示该卡片。",
+          "status": "partial",
+          "review": "needs_review",
+          "checks": [],
+          "verified": false,
+          "articles": [
+            "第二十六条"
+          ]
+        }
+      }
+    ]
+  }
+}

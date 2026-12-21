@@ -85,7 +85,7 @@ describe('authentication client', () => {
         if (String(input).endsWith('/auth/login')) return json(pair())
         expect(String(input)).toBe('/api/v1/chat/stream')
         expect(new Headers(init?.headers).get('Accept')).toBe('text/event-stream')
-        expect(new Headers(init?.headers).has('X-Answer-Delivery')).toBe(false)
+        expect(new Headers(init?.headers).get('X-Answer-Delivery')).toBe('preview-v2')
         expect(new Headers(init?.headers).get('Authorization')).toBe('Bearer access-1')
         expect(JSON.parse(String(init?.body))).toEqual({ question: '条文怎么规定？' })
         return new Response(stream, { headers: { 'Content-Type': 'text/event-stream' } })
@@ -149,6 +149,36 @@ describe('authentication client', () => {
       code: 'CHAT_STREAM_INTERRUPTED',
     })
     expect(onEvent.mock.calls).toEqual([[{ type: 'turn', turn_id: 'current' }]])
+  })
+
+  it('stops a still-open stream after a preview without waiting for more content', async () => {
+    const controller = new AbortController()
+    const cancel = vi.fn()
+    const body = new ReadableStream<Uint8Array>({
+      start(push) {
+        push.enqueue(new TextEncoder().encode('event: answer_delta\ndata: {"text":"正在核对"}\n\n'))
+      },
+      cancel,
+    })
+    const client = new AuthClient({
+      storage: storage(),
+      fetcher: vi.fn(async (input: string | URL | Request) =>
+        String(input).endsWith('/auth/login')
+          ? json(pair())
+          : new Response(body, { headers: { 'Content-Type': 'text/event-stream' } }),
+      ),
+    })
+    await client.login('alice', 'Password123')
+    const updates = vi.fn()
+    const response = client.askStream('请核对', updates, controller.signal)
+    await vi.waitFor(() =>
+      expect(updates).toHaveBeenCalledWith({ type: 'answer_delta', text: '正在核对' }),
+    )
+    controller.abort()
+    await expect(response).rejects.toMatchObject({ code: 'REQUEST_CANCELLED' })
+    expect(updates).toHaveBeenCalledOnce()
+    expect(cancel).toHaveBeenCalledOnce()
+    expect(body.locked).toBe(false)
   })
 
   it('opens a citation as the signed-in user', async () => {
@@ -799,7 +829,7 @@ describe('authentication client', () => {
       await client.askStream(question, vi.fn())
     }
     await client.askStream('你好', vi.fn(), undefined, 's', 'r', ['a'])
-    expect(headers).toEqual([null, null, null, null, null])
+    expect(headers).toEqual(Array(5).fill('preview-v2'))
   })
 
   async function streamAnswer(fields: object) {

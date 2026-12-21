@@ -1,0 +1,140 @@
+{
+  "commit": "6991ff59a3abe39515eae1f49b87e8e0428dbb64",
+  "files": [
+    {
+      "file": "backend/app/agent/context.py",
+      "before": "e2b93695451b49ad9f23bbc439a6a4abee3b5cb5c97dbb396410f7d78ac200cf",
+      "after": "9b014ae2a0d987ae43409ed29f8ead4d8c10655d028a7da27c3284511f963253"
+    },
+    {
+      "file": "backend/app/agent/delivery.py",
+      "before": "b95874b7b90549e38ec4bf96d19671de4dad9a182dc40e1ad0cb5e4d5c308968",
+      "after": "d40fd8b9d78f730ade591b12182e2db22da04ff28fdd973eb8dd22a3f12ae6c5"
+    },
+    {
+      "file": "backend/app/agent/explicit_conflicts.py",
+      "before": "64217b367ee6ea411d415adda4d35b67d6214de32759bf7dbe9442616280eae9",
+      "after": "8d4ce206450de4f7da990a3a12a5ed79bd0c5a6af5d779cfd18772386b286996"
+    },
+    {
+      "file": "backend/app/agent/rate_bindings.py",
+      "before": null,
+      "after": "49ab6fc8fd193a41d658913f4b2535d9e5c05a0d878a64b5e284d382f00b38a1"
+    },
+    {
+      "file": "backend/app/agent/regulatory_evidence.py",
+      "before": "8caac6a84b23f47864249bd85a97eac47f4808a806a9190bdd0686167561dc58",
+      "after": "23978814f43df8e5a05238970bec4493cd583be530d2483ef0ccfa3736c3b722"
+    },
+    {
+      "file": "backend/app/agent/report_calendar.py",
+      "before": null,
+      "after": "30a7bb068bf2086c2cad54b0596088f928e5fb36996dc45be8bfae391723b643"
+    },
+    {
+      "file": "backend/app/agent/tools.py",
+      "before": "66722006284be6ee77f3eca123cf16869495512a329d6ee3dc65ac7861488670",
+      "after": "61fb9494c63c1eb339696589e7b1ccc6a81f2ac79299f0529551498bc174f4ff"
+    },
+    {
+      "file": "backend/app/agent/verified_lookup.py",
+      "before": "c70adadc93026db6d7adb9ce4f9cbf85ba407931a0e99a2316ec8e7b8546ec14",
+      "after": "0da52a9a351cc4bb0cbfd7de4f12185545f22a7bec5a0dc2fc6a3a43ab11daac"
+    },
+    {
+      "file": "backend/app/api/v1/endpoints/chat.py",
+      "before": "4922e9f0e4fc5f4e59a6826a77028f21eb6b81dcbc7d60a252571286e5a355cc",
+      "after": "55079e58a766a999df796b31480f92c77394d175ffdfd64cd3aacadd0432a908"
+    },
+    {
+      "file": "backend/app/schemas/chat.py",
+      "before": "6871c462b142078e48be5d6c8f650c0b2075d84041c1d15f6b92ea3691a7994c",
+      "after": "e3cfbe5cdac61149d20260dfa134c67ee95bba8a5cde1ffb3d5feb08b68ccf9f"
+    },
+    {
+      "file": "frontend/src/components/ChatAnswer.projection.test.tsx",
+      "before": null,
+      "after": "6f754537af37e8f04e38010ab082fdad9326cb6d0a4c74e85e03cb6376407b09"
+    },
+    {
+      "file": "frontend/src/components/ChatAnswer.tsx",
+      "before": "582d94da666be485a448ed27d634d1ed51c2b87452d2cfaa9c84edf68c78a957",
+      "after": "6354163ec637f4d3160a500ffccc624815ab772b9f99e0e7ceb42bf5e311a1d5"
+    },
+    {
+      "file": "frontend/src/components/ChatPreview.css",
+      "before": null,
+      "after": "65dbbf35db4491fa472ac564c8c36116d3b722f6d2d9ad1e2e0d440e9852d881"
+    },
+    {
+      "file": "frontend/src/components/ChatPreview.perf.test.tsx",
+      "before": null,
+      "after": "bcd6fac37ddf0fb51f696036d05ba8bd43af698d252b33561cfaab70e8e32646"
+    },
+    {
+      "file": "frontend/src/components/ChatPreview.test.tsx",
+      "before": null,
+      "after": "126cce55e00807c865cf7acbb7bc84a046a47e8accfa468cccef683fa3d09ddd"
+    },
+    {
+      "file": "frontend/src/components/ChatPreview.tsx",
+      "before": null,
+      "after": "6b0b2da1ae83fe5bb7148c42df7de6f49851142cad1aac9d85eb5d6561d16452"
+    },
+    {
+      "file": "frontend/src/components/ChatWidgets.tsx",
+      "before": "a1bfb3f8e8ef63ef2fdcca41cba6a50d1218318ba04cfcdf9b190c0247db8f1b",
+      "after": "23da19a44d7fa5180f52067962b71ad416085e34013e8ca051373b81ef7bb963"
+    },
+    {
+      "file": "frontend/src/lib/api.test.ts",
+      "before": "09754d7e7d520a1d6daf46ff6e46eeab94a19de40030843eeb73875ea15ba779",
+      "after": "cedd706c7bf1b2eb343b9ff057821c0ac6925d1b10521a15dc9026110fae7104"
+    },
+    {
+      "file": "frontend/src/lib/api.ts",
+      "before": "16ff7b24b1e10688ba0a6679406b5f7a1df6dfb6ca04ab7ec0a5d0e6f598d006",
+      "after": "2df651e963d9aea6863e089bc6f46356ebe3f5ed3f8b3ee89e47a3369e5b3925"
+    },
+    {
+      "file": "frontend/src/lib/chat-presentation.ts",
+      "before": "cdc03c2fcb5d14ce536c29a1a8d6eec87b23e3e33f223ccd3f6e0f112a64f1d9",
+      "after": "f8d8844fb991600c0fd1d6dec55b339b7f11b71bafd6cfcff0a008ae536e12ec"
+    },
+    {
+      "file": "frontend/src/lib/chat-stream.test.ts",
+      "before": null,
+      "after": "cdbd608373fd2d8013cc9bc25be32e9bebd736d15457d991bfec1f6464c4c0fe"
+    },
+    {
+      "file": "frontend/src/lib/chat-stream.ts",
+      "before": "2825a1a2944c435c5d38c80a4c6b5e75d16ebdd17d29136a9cc258fd0565dae1",
+      "after": "a39aedc03eabacee18f04cb683ee193cd2088c30f80e84ef850263cf7bda1a02"
+    },
+    {
+      "file": "frontend/src/lib/types.ts",
+      "before": "819e9be29cbb22aa86f7a89015d7f418c8e6b58a5ef348d8f35c03e45d448130",
+      "after": "a4caf3744f6a484d6177070c2adf04afdc8124730286f4cadfa077dda8b878bf"
+    },
+    {
+      "file": "frontend/src/pages/WorkspacePage.tsx",
+      "before": "4635e5c2cf00bead38315566875aff2222f58448cfb778dac28df8535b54983a",
+      "after": "c7db5caf4eb938cccd52b38c1369604bbfad7b5e2cab4e498d39dbed90d0eab7"
+    },
+    {
+      "file": "frontend/src/styles/pages.css",
+      "before": "381517077aca1ded1ed35be517f8a6140f4994db52898ccc83818c9e3160d671",
+      "after": "01ad9958b2f93bd399ed081ef1d5a103fe75836567cae4e7b237cdda08170899"
+    },
+    {
+      "file": "backend/dsh/bridge.mjs",
+      "before": "d9638c25ec64fca1ba0d04381acbf60e3655658b70b4f01bd9343b6b0a3c2c28",
+      "after": "22a53b11395f15bf5b7cd6fe9086aa09ef2a3ee58f0f1d90c5ee38642269d55d"
+    },
+    {
+      "file": "backend/dsh/bridge.test.mjs",
+      "before": "ab9dc62fa6d0336f690bc5a7b9b16fdcb6d9cfafa6afa9e7d107a20be5351b36",
+      "after": "f3647cf3e6b837a38e4935e350da62acce963bb8450025f53db20abf0d32a1a2"
+    }
+  ]
+}

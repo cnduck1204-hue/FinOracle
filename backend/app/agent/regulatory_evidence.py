@@ -22,9 +22,17 @@ FUND = "中华人民共和国证券投资基金法"
 BANK_LAW = "中华人民共和国商业银行法"
 INSURANCE_LAW = "中华人民共和国保险法"
 WORKING_LOAN = "流动资金贷款管理办法"
+DISCLOSURE = "上市公司信息披露管理办法"
 
 # Edition label, effective date, full-text digests (verified by corpus test).
 _EDITIONS = {
+    DISCLOSURE: (
+        "2025年发布",
+        "2025-07-01",
+        {
+            "第十三条": "b812c2ed2c255cd9b529c7cdba789affc4c1be76e5bc1d2e0895d49febf0aeee"
+        },
+    ),
     BANK_LAW: (
         "2015年修正",
         "2015-10-01",

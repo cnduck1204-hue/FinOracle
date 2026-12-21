@@ -662,7 +662,7 @@ export class AuthClient {
         '/chat/stream',
         {
           method: 'POST',
-          headers: { Accept: 'text/event-stream' },
+          headers: { Accept: 'text/event-stream', 'X-Answer-Delivery': 'preview-v2' },
           body: JSON.stringify({
             question,
             session_id: sessionId,
@@ -681,7 +681,7 @@ export class AuthClient {
       ) {
         throw incomplete()
       }
-      for await (const message of readChatStream(response.body, streamSignal)) {
+      for await (const message of readChatStream(response.body, streamSignal, sessionId)) {
         this.assertCurrent(generation)
         if (message.type === 'done') return message.result
         if (message.type === 'error') {

@@ -3,6 +3,7 @@ import type {
   ChatCitation,
   ChatEvidenceReview,
   ChatOutcome,
+  ChatParagraph,
   ChatStepState,
   ChatStreamUpdate,
   ChatVerifiedSummary,
@@ -66,9 +67,7 @@ export function isIsoDate(value: unknown): value is string {
   const [y, m, d] = value.split('-').map(Number)
   const parsed = new Date(Date.UTC(y, m - 1, d))
   return (
-    parsed.getUTCFullYear() === y &&
-    parsed.getUTCMonth() === m - 1 &&
-    parsed.getUTCDate() === d
+    parsed.getUTCFullYear() === y && parsed.getUTCMonth() === m - 1 && parsed.getUTCDate() === d
   )
 }
 
@@ -115,7 +114,11 @@ export function isChatVerifiedSummary(value: unknown): value is ChatVerifiedSumm
   )
 }
 
-function parseMessage(event: string, data: string): ChatStreamMessage | undefined {
+function parseMessage(
+  event: string,
+  data: string,
+  sessionId?: string,
+): ChatStreamMessage | undefined {
   if (
     !['turn', 'progress', 'model', 'tool', 'answer_delta', 'paragraph', 'done', 'error'].includes(
       event,
@@ -127,6 +130,9 @@ function parseMessage(event: string, data: string): ChatStreamMessage | undefine
 
   switch (event) {
     case 'turn':
+      if (sessionId && payload.session_id !== undefined && payload.session_id !== sessionId) {
+        throw new TypeError('Unexpected SSE session')
+      }
       if (typeof payload.turn_id === 'string' && payload.turn_id) {
         return { type: 'turn', turn_id: payload.turn_id }
       }
@@ -174,16 +180,32 @@ function parseMessage(event: string, data: string): ChatStreamMessage | undefine
         return { type: 'answer_delta', text: payload.text }
       }
       break
-    case 'paragraph':
-      if (typeof payload.text === 'string' && hasCitationTargets(payload.citations)) {
-        return {
-          type: 'paragraph',
-          text: payload.text,
-          citations: payload.citations,
-          ...(isChatVerifiedSummary(payload.verified) && { verified: payload.verified }),
-        }
-      }
-      break
+    case 'paragraph': {
+      const { text, citations, verified, status, as_of, checks, evidence_review } = payload
+      if (typeof text !== 'string' || !hasCitationTargets(citations)) break
+      const paragraph: ChatParagraph = { type: 'paragraph', text, citations }
+      if (!isChatVerifiedSummary(verified)) return paragraph
+      paragraph.verified = verified
+      // Legacy frames have no review. A malformed or incomplete optional review
+      // cannot promote them or prevent the ordinary text checkpoint arriving.
+      if (
+        status === 'answered' &&
+        isIsoDate(as_of) &&
+        isChatEvidenceReview(evidence_review, citations) &&
+        evidence_review.state === 'linked' &&
+        !evidence_review.notes.length &&
+        isChatAnswerChecks(checks) &&
+        checks.length &&
+        checks.every(
+          (check) =>
+            check.state === 'verified' &&
+            check.citations.length &&
+            check.citations.every((n) => citations.some((c) => c.number === n)),
+        )
+      )
+        return { ...paragraph, status, as_of, checks, evidence_review }
+      return paragraph
+    }
     case 'done': {
       const { status, answer, citations, turn_id, as_of, checks, evidence_review } = payload
       if (
@@ -224,9 +246,27 @@ function parseMessage(event: string, data: string): ChatStreamMessage | undefine
   throw new TypeError(`Invalid ${event} event`)
 }
 
+// Keep the pending view separate from the durable partial answer. Only done can
+// complete a turn; a later paragraph invalidates a single-block projection.
+export function appendChatParagraph(previous: ChatOutcome | null, paragraph: ChatParagraph) {
+  const { text, citations, verified, status, as_of, checks, evidence_review } = paragraph
+  const result: ChatOutcome = {
+    status: 'partial',
+    answer: previous ? `${previous.answer}\n\n${text}` : text,
+    citations: [...(previous?.citations ?? []), ...citations],
+    ...(!previous && verified && { verified }),
+  }
+  const reviewed: ChatOutcome | undefined =
+    !previous && status === 'answered'
+      ? { ...result, status, as_of, checks, evidence_review }
+      : undefined
+  return { result, reviewed }
+}
+
 export async function* readChatStream(
   body: ReadableStream<Uint8Array>,
   signal: AbortSignal,
+  sessionId?: string,
 ): AsyncGenerator<ChatStreamMessage> {
   const reader = body.getReader()
   const decoder = new TextDecoder('utf-8', { fatal: true })
@@ -235,8 +275,11 @@ export async function* readChatStream(
   let numbered: boolean | undefined
   let revision = 0
   let turnId: string | undefined
-  let paragraph: Extract<ChatStreamUpdate, { type: 'paragraph' }> | null | undefined
-
+  let paragraph: ChatParagraph | null | undefined
+  // An idle body may not propagate the fetch abort (e.g. a wrapped stream).
+  // Cancel the pending read as well as checking the signal between frames.
+  const cancel = () => void reader.cancel().catch(() => undefined)
+  signal.addEventListener('abort', cancel, { once: true })
   try {
     while (true) {
       signal.throwIfAborted()
@@ -270,7 +313,7 @@ export async function* readChatStream(
         if (numbered ? id !== String(revision) : id !== undefined) {
           throw new TypeError('Unexpected SSE revision')
         }
-        const message = parseMessage(event, data.join('\n'))
+        const message = parseMessage(event, data.join('\n'), sessionId)
         if (!message) continue
         if (message.type === 'turn') {
           if (revision !== 1) throw new TypeError('Unexpected SSE turn')
@@ -290,7 +333,13 @@ export async function* readChatStream(
             !paragraph ||
             paragraph.text !== message.result.answer ||
             JSON.stringify(paragraph.citations) !== JSON.stringify(message.result.citations) ||
-            JSON.stringify(paragraph.verified) !== JSON.stringify(message.result.verified)
+            JSON.stringify(paragraph.verified) !== JSON.stringify(message.result.verified) ||
+            (paragraph.status === 'answered' &&
+              (paragraph.status !== message.result.status ||
+                paragraph.as_of !== message.result.as_of ||
+                JSON.stringify(paragraph.checks) !== JSON.stringify(message.result.checks) ||
+                JSON.stringify(paragraph.evidence_review) !==
+                  JSON.stringify(message.result.evidence_review)))
           ) {
             delete message.result.verified
           }
@@ -300,7 +349,8 @@ export async function* readChatStream(
       }
     }
   } finally {
-    void reader.cancel().catch(() => undefined)
+    signal.removeEventListener('abort', cancel)
+    cancel()
     reader.releaseLock()
   }
 }

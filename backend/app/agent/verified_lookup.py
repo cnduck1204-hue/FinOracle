@@ -2,6 +2,7 @@
 
 import re
 from collections.abc import AsyncIterator
+from dataclasses import dataclass
 from time import perf_counter
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -29,21 +30,59 @@ from app.schemas.chat import (
     VerifiedSummary,
 )
 
-_TITLE = r"(?:请)?(?:查询|查阅|列出|显示|给出|提供|问|查)?《([\u3400-\u9fffA-Za-z0-9（）()·、]{2,150})》"
+_PREFIX = r"(?:请)?(?:查询|查阅|列出|显示|给出|提供|问|查)?"
+# A notice can name an enclosed regulation. A greedy 《.+》 would also consume
+# two different documents and the question between them. Preserve title spaces.
+_CHAR = r"\u3400-\u9fffA-Za-z0-9（）()·、—〔〕"
+_TITLE = rf"《([{_CHAR}](?:[{_CHAR} ]|《[{_CHAR} ]{{2,146}}》){{0,148}}[{_CHAR}])》"
+_SPACE = r"[ 　]{0,4}"
+# The general lookup normalizer is intentionally permissive for retrieval;
+# never turn malformed labels (e.g. 第十十条) into verified quotations.
+_DIGIT = r"[一二三四五六七八九]"
+_TENS = rf"{_DIGIT}?十{_DIGIT}?"
+_HUNDREDS = rf"{_DIGIT}百(?:{_DIGIT}十{_DIGIT}?|[零〇]{_DIGIT})?"
+_THOUSANDS = rf"{_DIGIT}千(?:{_HUNDREDS}|[零〇](?:{_TENS}|{_DIGIT}))?"
+_NUMBER = rf"(?:[0-9０-９]{{1,8}}|{_DIGIT}|{_TENS}|{_HUNDREDS}|{_THOUSANDS})"
+_LABEL = rf"第{_SPACE}{_NUMBER}{_SPACE}条(?:之(?:[0-9０-９]{{1,3}}|{_DIGIT}|{_TENS}))?"
 _ARTICLE = re.compile(
-    _TITLE
-    + r"(第[一二三四五六七八九十百千万零〇0-9]{1,8}条(?:之[一二三四五六七八九十0-9]{1,3})?)(?:的)?(?:原文|全文|内容|规定了什么|是怎么规定的|怎么规定的|具体内容是什么|原文是什么)?[。？?]?"
+    _PREFIX
+    + _TITLE
+    + _SPACE
+    + rf"({_LABEL}(?:{_SPACE}[、及和与]{_SPACE}{_LABEL}){{0,3}}){_SPACE}"
+    + r"(?:的)?(原文|全文|内容|规定了什么|是怎么规定的|怎么规定的|具体内容是什么|原文是什么)?[。？?]?"
 )
 _STATUS = re.compile(
-    _TITLE
+    _PREFIX
+    + r"《([\u3400-\u9fffA-Za-z0-9（）()·、]{2,150})》"
     + r"(?:[（(]?(\d{4}年?版)[）)]?)?(?:的)?(?:目前|现在|当前)?(?:时效|有效性|时效状态|是否仍然有效|是否仍有效|是否有效|还有效吗|是否现行有效|是否已废止)[。？?]?"
 )
 
 
-def exact_request(question: str) -> ArticleArguments | StatusArguments | None:
+@dataclass(frozen=True)
+class _LiteralList:
+    document: str
+    labels: tuple[str, ...]
+
+
+_Exact = ArticleArguments | _LiteralList | StatusArguments
+
+
+def exact_request(question: str) -> _Exact | None:
     if match := _ARTICLE.fullmatch(question):
-        if label := article_label(match[2]):
-            return ArticleArguments(document=match[1], article=label)
+        if len(match[1]) > 150:
+            return None
+        labels = []
+        for part in re.split(r"[、及和与]", match[2]):
+            label = article_label(part)
+            if not label or label in labels:
+                return None
+            labels.append(label)
+        if len(labels) == 1:
+            return ArticleArguments(document=match[1], article=labels[0])
+        # A bare list may imply comparison. Require a literal quotation request.
+        if match[3] in ("原文", "全文"):
+            return _LiteralList(match[1], tuple(labels))
+        return None
     if match := _STATUS.fullmatch(question):
         return StatusArguments(document=match[1], version_hint=match[2])
     return None
@@ -102,6 +141,11 @@ async def verified_lookup(
     articles = []
     if isinstance(exact, ArticleArguments):
         articles = [exact]
+    elif isinstance(exact, _LiteralList):
+        articles = [
+            ArticleArguments(document=exact.document, article=label)
+            for label in exact.labels
+        ]
     elif case:
         articles = [
             ArticleArguments(document=name, article=label) for name, label in case.basis
@@ -164,8 +208,7 @@ async def verified_lookup(
                         "summary": f"已核对 {len(paragraph.citations)} 条依据",
                     }
                 )
-                yield paragraph
-                yield ChatResponse(
+                response = ChatResponse(
                     as_of=context.as_of,
                     status="partial"
                     if any(c.state in ("conflict", "insufficient") for c in checks)
@@ -176,6 +219,8 @@ async def verified_lookup(
                     evidence_review=review,
                     checks=checks,
                 )
+                yield paragraph.with_review(response)
+                yield response
                 return
     yield step.model_copy(
         update={"state": "failed", "summary": "未能完整核对所需版本和条文"}
@@ -183,8 +228,31 @@ async def verified_lookup(
     yield insufficient()
 
 
+def _literal_text(source: ChatReference, label: str) -> str | None:
+    content = source.content.strip()
+    if (
+        not re.fullmatch(_LABEL, source.article)
+        or article_label(source.article) != label
+    ):
+        return None
+    # Some parsers retain the heading and others omit it. A heading which
+    # contradicts the indexed article cannot support a verified quotation.
+    heading = re.match(rf"({_LABEL})(?=\s|$)", content)
+    if heading and (
+        article_label(heading[1]) != label or heading.end() == len(content)
+    ):
+        return None
+    if re.search(
+        r"公式(?:如下|为)?[：:]\Z|```|~~~|\[|[<>]|!\(|\$|^\s*#{1,6}\s",
+        content,
+        re.MULTILINE,
+    ):
+        return None
+    return "\n".join("> " + line for line in content.splitlines())
+
+
 def _compose(
-    exact: ArticleArguments | StatusArguments | None,
+    exact: _Exact | None,
     case: RegulatoryCase | None,
     builder: CitationBuilder,
     loaded: dict[EvidenceId, ChatReference | ChatVersionReference],
@@ -265,24 +333,33 @@ def _compose(
             kind="decision", title=decision.title, metrics=decision.metrics
         )
     else:
-        if len(refs) != 1 or not isinstance(exact, ArticleArguments):
+        if not isinstance(exact, (ArticleArguments, _LiteralList)):
             return None
-        alias = next(iter(refs))
-        source = loaded[refs[alias]]
-        content = source.content.strip()
-        if article_label(source.article) != exact.article or re.search(
-            r"公式(?:如下|为)?[：:]\Z|```|~~~|\[|[<>]|!\(|\$|^\s*#{1,6}\s",
-            content,
-            re.MULTILINE,
-        ):
+        labels = exact.labels if isinstance(exact, _LiteralList) else (exact.article,)
+        # One complete, distinct chunk per requested article, in request order.
+        # Do not publish a verified prefix if even the last article is missing.
+        identities = {(s.document.id, s.version.id) for s in loaded.values()}
+        if len(refs) != len(labels) or len(identities) != 1:
             return None
-        text = f"《{exact.document}》{source.article}原文[[{alias}]]\n\n" + "\n".join(
-            "> " + line for line in content.splitlines()
-        )
+        quotes = []
+        titles = {}
+        metrics = []
+        for (alias, key), label in zip(refs.items(), labels, strict=True):
+            source = loaded[key]
+            quoted = _literal_text(source, label)
+            if not quoted:
+                return None
+            if len(labels) == 1:
+                metrics = _quoted_floors(source, evidence, context)
+            titles[alias] = source.article
+            quotes.append(
+                f"《{exact.document}》{source.article}原文[[{alias}]]\n\n{quoted}"
+            )
+        text = "\n\n".join(quotes)
         summary = VerifiedSummary(
             kind="article",
-            title=source.article,
-            metrics=_quoted_floors(source, evidence, context),
+            title="、".join(titles.values()),
+            metrics=metrics,
         )
 
     def render(numbers, _versions):
@@ -299,9 +376,10 @@ def _compose(
         return (paragraph, checks) if checks else None
     return paragraph, [
         AnswerCheck(
-            subject=summary.title + "原文",
+            subject=title + "原文",
             state="verified",
             detail="已核对库内原文和条号，未判断具体业务的适用性。",
             citations=[builder.last_numbers[alias]],
         )
+        for alias, title in titles.items()
     ]

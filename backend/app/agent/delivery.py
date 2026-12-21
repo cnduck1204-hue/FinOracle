@@ -44,7 +44,12 @@ from app.agent.claim_review import (
     version_review,
 )
 from app.agent.context import ChatContext
-from app.agent.explicit_conflicts import card_floor_conflict, explicit_conflict
+from app.agent.explicit_conflicts import (
+    card_floor_conflict,
+    coverage_gap,
+    explicit_conflict,
+)
+from app.agent.report_calendar import calendar_review
 from app.rag.parsing.text_utils import compact
 from app.schemas.chat import (
     AnswerCheck,
@@ -1228,9 +1233,75 @@ def _literal_conflict(
         if source.get("truncated") or not source.get("content"):
             continue
         plain = _LIST_ITEM.sub("", claim.strip(), count=1)
-        if issue := explicit_conflict(plain, source["content"]):
+        if issue := explicit_conflict(
+            plain,
+            source["content"],
+            version=source.get("version"),
+            document=source.get("document"),
+        ):
             return issue
     return None
+
+
+def _check_floor_table(
+    block: CandidateBlock,
+    paragraph: ChatParagraph,
+    numbers: dict[str, int],
+    fresh: dict[str, dict],
+    checks: list[AnswerCheck],
+) -> None:
+    """A cell by itself has no metric. Only join a named minimum to its row.
+
+    Never infer a common citation from another row, reinterpret an actual
+    value as a legal floor, or replace an earlier conflict/edition warning.
+    """
+
+    def cells(line: str) -> list[str]:
+        return _CELL_SEPARATOR.split(line.strip().removeprefix("|").removesuffix("|"))
+
+    raw = block.markdown.splitlines()
+    rendered = paragraph.text.splitlines()
+    header = [cell.strip().strip("*") for cell in cells(raw[0])]
+    if (
+        len(raw) != len(rendered)
+        or len(header) != 2
+        or header[0] not in {"指标", "指标名称", "项目"}
+        or header[1] not in {"最低要求", "最低比例", "下限", "最低线", "监管下限"}
+    ):
+        return
+    for i in range(2, len(raw)):
+        row = cells(raw[i])
+        aliases = _MARKER.findall(raw[i])
+        if len(row) != 2 or len(aliases) != 1:
+            continue
+        alias = aliases[0]
+        source = fresh.get(alias)
+        if (
+            not source
+            or not source.get("content")
+            or source.get("truncated")
+            or source.get("date_status_conflict")
+            or alias not in numbers
+        ):
+            continue
+        label, value = (_MARKER.sub("", cell).strip() for cell in row)
+        if not card_floor_conflict(label, value, source["content"]):
+            continue
+        number = numbers[alias]
+        if rendered[i] != _MARKER.sub(f"[{number}]", raw[i]):
+            continue
+        visible = cells(rendered[i])
+        visible[1] = "请核对原文" + (f"[{number}]" if _MARKER.search(row[1]) else "")
+        rendered[i] = "|" + "|".join(visible) + "|"
+        checks.append(
+            AnswerCheck(
+                subject=label,
+                state="conflict",
+                citations=[number],
+                detail=f"{label}的下限或比较方向与所引条文不一致，已撤下该值。",
+            )
+        )
+    paragraph.text = "\n".join(rendered)
 
 
 def _withhold_conflicts(
@@ -1331,7 +1402,9 @@ def _withhold_conflicts(
         subject=subject,
         detail=detail,
         citations=refs,
-        state="insufficient" if subject == "数值与适用条款" else "conflict",
+        state="insufficient"
+        if subject in {"数值与适用条款", "适用范围", "附加条件"}
+        else "conflict",
     )
     if check not in checks:
         checks.append(check)
@@ -1348,7 +1421,7 @@ def _deliver_review(
     """Commit only the reconstructed answer; never patch a conflicting draft."""
     text = review.markdown
     warnings = evidence.tool_notes.copy()
-    if _CARD_OPEN.search(text):
+    if "```ui:calculator\n" in text:
         # The optional trial card also needs the matching tool receipt. A
         # divergent tool input must not rewrite the question-bound table.
         text, sep, body = text.partition("```ui:calculator\n")
@@ -1387,6 +1460,10 @@ def _deliver_review(
                 )
             )
     incomplete = any(c.state in ("insufficient", "conflict") for c in checks)
+    if incomplete:
+        warnings.extend(
+            c.detail for c in checks if c.state in ("insufficient", "conflict")
+        )
     return paragraphs, ChatResponse(
         as_of=context.as_of,
         checks=checks or None,
@@ -1494,7 +1571,13 @@ async def deliver(
 
     review = None
     if not request.attachment_ids:
-        review = review_question(request.question, fresh, context.as_of)
+        review = calendar_review(
+            request.question,
+            fresh,
+            context.as_of,
+            evidence.calculations,
+            evidence.calculation_cards,
+        ) or review_question(request.question, fresh, context.as_of)
         if review is None:
             review = version_review(
                 request.question,
@@ -1584,6 +1667,10 @@ async def deliver(
                 opposed,
                 evidence,
             )
+            if block.is_table:
+                _check_floor_table(
+                    block, paragraph, citations.last_numbers, fresh, checks
+                )
             paragraphs.append(paragraph)
         else:
             _pop_dangling_lead_in(paragraphs)
@@ -1612,6 +1699,46 @@ async def deliver(
             paragraph.text = _CARD_OPEN.sub("```json", paragraph.text)
             rejected_card = True
             soft_warnings.append("测算卡片格式异常，未核验内容仅按普通代码展示。")
+    # A single current article can reveal a specific missing condition, but
+    # cannot prove that an open-ended question is fully covered.
+    if (
+        not request.attachment_ids
+        and not (checks or missing or rejected_card or citations.partial)
+        and len(citations.citations) == 1
+    ):
+        ref, citation = next(iter(citations.citations.items()))
+        source = (
+            fresh.get(evidence.by_original.get(ref)) if isinstance(ref, int) else None
+        )
+        if (
+            source
+            and not source.get("truncated")
+            and not source.get("date_status_conflict")
+            and source.get("validity_status") == "effective"
+            and (
+                gap := coverage_gap(
+                    request.question,
+                    "\n".join(
+                        p.text
+                        for p in paragraphs
+                        if not p.text.lstrip().startswith("```")
+                    ),
+                    source["content"],
+                )
+            )
+        ):
+            subject, detail = gap
+            checks.append(
+                AnswerCheck(
+                    subject=subject,
+                    detail=detail,
+                    citations=[citation.number],
+                    state="insufficient",
+                )
+            )
+            paragraphs.append(
+                ChatParagraph(text=f"{detail}[{citation.number}]", citations=[])
+            )
     # An intercepted claim cannot be reported as a fully answered request.
     status = (
         "partial"
@@ -1624,7 +1751,9 @@ async def deliver(
         soft_warnings.append("部分引用未通过核对，或未找到所问版本。")
     delivered_citations = list(citations.citations.values())
     # Clients predating per-claim checks still need the actionable limitation.
-    soft_warnings.extend(check.detail for check in checks if check.state == "conflict")
+    soft_warnings.extend(
+        check.detail for check in checks if check.state in ("conflict", "insufficient")
+    )
     review = (
         review_evidence(delivered_citations, soft_warnings, as_of=context.as_of)
         if evidence.queried or status == "partial" or delivered_citations

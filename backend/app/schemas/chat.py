@@ -7,6 +7,7 @@ from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
+    PrivateAttr,
     StringConstraints,
     computed_field,
     model_validator,
@@ -132,12 +133,6 @@ class VerifiedSummary(BaseModel):
     metrics: list[tuple[str, str]] = Field(default_factory=list, max_length=4)
 
 
-class ChatParagraph(BaseModel):
-    verified: VerifiedSummary | None = Field(default=None, exclude_if=lambda v: v is None)
-    text: str
-    citations: list[ChatCitation]
-
-
 class ChatReference(ChatSource):
     content: str
 
@@ -146,21 +141,72 @@ class AnswerCheck(BaseModel):
     """One bounded claim in this completed answer, not an answer-wide verdict."""
 
     subject: str
-    state: Literal["verified", "conflict", "insufficient", "unchecked", "not_applicable"]
+    state: Literal[
+        "verified", "conflict", "insufficient", "unchecked", "not_applicable"
+    ]
     detail: str
     citations: list[int] = Field(default_factory=list)
 
 
 class ChatResponse(BaseModel):
     as_of: date | None = Field(default=None, exclude_if=lambda v: v is None)
-    checks: list[AnswerCheck] | None = Field(default=None, exclude_if=lambda v: v is None)
-    verified: VerifiedSummary | None = Field(default=None, exclude_if=lambda v: v is None)
+    checks: list[AnswerCheck] | None = Field(
+        default=None, exclude_if=lambda v: v is None
+    )
+    verified: VerifiedSummary | None = Field(
+        default=None, exclude_if=lambda v: v is None
+    )
     status: ChatStatus
     answer: str
     citations: list[ChatCitation] = Field(default_factory=list)
     evidence_review: EvidenceReview | None = Field(
         default=None, exclude_if=lambda v: v is None
     )
+
+
+class ChatParagraph(BaseModel):
+    verified: VerifiedSummary | None = Field(
+        default=None, exclude_if=lambda v: v is None
+    )
+    text: str
+    citations: list[ChatCitation]
+    # Not a new event, history field or client assertion. Only the deterministic
+    # producer can attach the same review it will hand to finish_turn.
+    _review: ChatResponse | None = PrivateAttr(default=None)
+
+    def with_review(self, response: ChatResponse) -> "ChatParagraph":
+        refs = {c.number for c in self.citations}
+        if (
+            self.verified is not None
+            and self.verified == response.verified
+            and self.text == response.answer
+            and self.citations == response.citations
+            and response.status == "answered"
+            and response.as_of
+            and response.evidence_review
+            and response.evidence_review.state == "linked"
+            and not response.evidence_review.notes
+            and response.checks
+            and all(
+                check.state == "verified"
+                and check.citations
+                and refs.issuperset(check.citations)
+                for check in response.checks
+            )
+        ):
+            self._review = response
+        return self
+
+    def reviewed_frame(self) -> dict:
+        data = self.model_dump(mode="json")
+        if self._review:
+            data.update(
+                self._review.model_dump(
+                    mode="json",
+                    include={"as_of", "checks", "status", "evidence_review"},
+                )
+            )
+        return data
 
 
 ChatTurnEnd = Literal["completed", "interrupted", "failed"]

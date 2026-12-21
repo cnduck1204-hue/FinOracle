@@ -1,0 +1,110 @@
+{
+  "as_of": "2026-12-20",
+  "paired_inputs_sha256": "8a74e304bfb591cc7de20cbabab1e6b22029e5496b25e4b7d4c990ed4def994f",
+  "old_probes": 16,
+  "pairs": 20,
+  "self_quotes": {
+    "articles": 729,
+    "segments": 2108,
+    "vetoed_quotes": []
+  },
+  "limits": [
+    {
+      "source": [
+        "商业银行资本管理办法",
+        "第二十六条"
+      ],
+      "draft": "前两项最低要求分别是6%、5%。",
+      "retained": true,
+      "status": "answered",
+      "review": "linked"
+    },
+    {
+      "source": [
+        "保险公司偿付能力管理规定",
+        "第八条"
+      ],
+      "draft": "上面三项要求三选一即可达标。",
+      "retained": true,
+      "status": "answered",
+      "review": "linked"
+    },
+    {
+      "source": [
+        "保险公司偿付能力管理规定",
+        "第八条"
+      ],
+      "draft": "保险公司仅看核心偿付能力充足率就能达标。",
+      "retained": true,
+      "status": "answered",
+      "review": "linked"
+    }
+  ],
+  "results": {
+    "full": {
+      "old_false_kept": [],
+      "new_pairs_missed": [],
+      "controls_withdrawn": [],
+      "reference_errors": [],
+      "unexpected_verified": []
+    },
+    "without_rate_conflict": {
+      "old_false_kept": [
+        "MIN-swap",
+        "MIN-alias",
+        "MIN-boundary",
+        "MIN-sign"
+      ],
+      "new_pairs_missed": [
+        "ratio_foreign_bank",
+        "reordered",
+        "ceiling",
+        "fullwidth",
+        "same_numbers",
+        "different_actor",
+        "quote",
+        "hypothesis"
+      ],
+      "controls_withdrawn": [],
+      "reference_errors": [],
+      "unexpected_verified": []
+    },
+    "without_condition_conflict": {
+      "old_false_kept": [
+        "MIN-scope",
+        "LEV-exception",
+        "SOL-or"
+      ],
+      "new_pairs_missed": [
+        "and_or",
+        "or_and",
+        "complement",
+        "scope",
+        "extra"
+      ],
+      "controls_withdrawn": [],
+      "reference_errors": [],
+      "unexpected_verified": []
+    },
+    "without_context_conflict": {
+      "old_false_kept": [],
+      "new_pairs_missed": [
+        "period",
+        "edition"
+      ],
+      "controls_withdrawn": [],
+      "reference_errors": [],
+      "unexpected_verified": []
+    },
+    "without_coverage_gap": {
+      "old_false_kept": [],
+      "new_pairs_missed": [
+        "missing_extra",
+        "missing_amount"
+      ],
+      "controls_withdrawn": [],
+      "reference_errors": [],
+      "unexpected_verified": []
+    }
+  }
+}

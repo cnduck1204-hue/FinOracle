@@ -10,6 +10,7 @@ import { createInterface } from 'node:readline'
 import { test } from 'node:test'
 import { Readable } from 'node:stream'
 import { fileURLToPath } from 'node:url'
+import { modelToolResult } from './bridge.mjs'
 
 const root = dirname(fileURLToPath(import.meta.url))
 const session = '4ea54f11-b976-48a5-be51-c29857d88a04'
@@ -82,7 +83,15 @@ test('dsh streams reply deltas, executes tools, and uses the saved conversation 
   const first = await startHost(t, env)
   const unauthorized = await fetch(`${first.url}/turns`, { method: 'POST', body: '{}' })
   assert.equal(unauthorized.status, 401)
-  const events = await turn(first.url, firstTurn, '第一条是什么？')
+  const evidence = ['第一条', '第二条'].map((article, i) => ({
+    id: `e${123 + i}`, article, document_id: session, version_id: firstTurn,
+    content: `${article} 须履行义务，但另有规定的除外。`,
+  }))
+  const events = await collectTurn(await openTurn(first.url, firstTurn, '第一条是什么？'),
+    first.url, firstTurn, { evidence })
+  const toolMessage = requests[1].messages.find(m => m.role === 'tool')
+  assert.deepEqual(JSON.parse(toolMessage.content), modelToolResult(toolName, { evidence }))
+  assert.equal(toolMessage.content.split(firstTurn).length - 1, 1)
   assert.deepEqual(
     events.map(({ type, attempt, state }) => [type, attempt ?? null, state ?? null]),
     [
@@ -295,3 +304,43 @@ async function collectTurn(response, base, turnId, toolResult = { evidence: [{ i
   }
   return events
 }
+
+
+test('projection is reversible for evidence and never merges versions or hidden prior rows', () => {
+  const source = { document_id: session, version_id: firstTurn }
+  const rows = [
+    { ...source, id: 'e1', article: '第一条', content: '仅限甲，乙除外。', truncated: false },
+    { ...source, id: 'e2', article: '第二条', content: '须经批准。', truncated: true },
+  ]
+  const original = { evidence: rows, evidence_ids: ['e2', 'e1'], remaining_tool_calls: 0 }
+  const projected = modelToolResult('get_article', structuredClone(original))
+  assert.deepEqual(projected.source_for_all_evidence, source)
+  assert.deepEqual(projected.evidence.map(row => ({ ...source, ...row })), rows)
+  assert.deepEqual(projected.evidence_ids, original.evidence_ids)
+  assert.equal(projected.remaining_tool_calls, 0)
+  for (const other of [{ document_id: secondTurn }, { version_id: secondTurn }, { version_id: null }]) {
+    const mixed = { evidence: [rows[0], { ...rows[1], ...other }] }
+    assert.deepEqual(modelToolResult('search_knowledge', structuredClone(mixed)), mixed)
+  }
+  for (const partial of [{ evidence_ids: ['e1', 'e3'] }, { version_evidence: rows[0] }]) {
+    const mixed = { ...original, ...partial }
+    assert.deepEqual(modelToolResult('search_knowledge', structuredClone(mixed)), mixed)
+  }
+})
+
+test('model does not receive redundant UI; calculator facts and missing-basis warnings remain', () => {
+  for (const widget_type of ['ui:calculator', 'ui:deadline']) {
+    const facts = {
+      inputs: { core: '0.49999999999999999', minimum: 1 }, risk_rating: 'B',
+      missing_basis: ['第二条'], summary: '尚缺依据', remaining_tool_calls: 1,
+    }
+    const widget = { note: '仅为日期测算，适用条件另核。' }
+    const raw = { ...facts, widget_type, widget }
+    const projected = modelToolResult('calculate_regulatory_ratio', raw)
+    assert.deepEqual(projected, { ...facts, calculation_note: widget.note })
+    assert.deepEqual(raw, { ...facts, widget_type, widget })
+    assert.deepEqual(modelToolResult('other', raw), raw)
+    const failure = { ...raw, error: 'NO_ACCESS' }
+    assert.deepEqual(modelToolResult('calculate_regulatory_ratio', failure), failure)
+  }
+})

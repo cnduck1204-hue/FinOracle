@@ -49,7 +49,12 @@ import type {
   FavoriteSourceMatch,
 } from '../lib/types'
 import { useResource } from '../lib/useResource'
-import { ChatWidgetBlock, parseWidgetBlock, stripWidgetBlocksForCopy } from './ChatWidgets'
+import {
+  ChatWidgetBlock,
+  hasMatchingCapitalTable,
+  parseWidgetBlock,
+  stripWidgetBlocksForCopy,
+} from './ChatWidgets'
 import { CopyButton } from './CopyButton'
 import { ValidityTag } from './IngestionUi'
 import { Notice } from './Notice'
@@ -389,14 +394,37 @@ function AnswerCodeBlock({ children, node }: { children?: ReactNode; node?: Elem
     if (!delivered || !pos || pos.start.column !== 1) return null
     const raw = delivered.slice(pos.start.offset, pos.end.offset)
     if (raw !== '```ui:' + spec.type + '\n' + code.text + '```') return null
+    if (spec.type === 'calculator' && hasMatchingCapitalTable(delivered, spec)) {
+      return (
+        <details className="chat-trial-details">
+          <summary>调整资本数据，重新试算</summary>
+          <ChatWidgetBlock key={code.text} spec={spec} {...actions} />
+        </details>
+      )
+    }
   }
   return spec ? <ChatWidgetBlock key={code.text} spec={spec} {...actions} /> : null
 }
 
+// Model drafts have no authority to introduce a citation, an interactive widget
+// or a calculation. A completed checkpoint uses the separate answer path below.
+export function DraftMarkdown({ text, caret }: { text: string; caret: boolean }) {
+  const body = answerMarkdown(text, new Map(), undefined, '', caret, false)
+  return <AnswerMarkdown body={body} draft />
+}
+
+function DraftCodeBlock({ children }: { children?: ReactNode }) {
+  const code = extractCodeChild(children)
+  if (!code || /language-(?:ui|json)/i.test(code.className) || /^\s*[\[{]/.test(code.text))
+    return null
+  return <pre>{children}</pre>
+}
+
 function AnswerMarkdown({
   body,
+  draft,
   ...actions
-}: WidgetActions & { body: ReturnType<typeof answerMarkdown> }) {
+}: WidgetActions & { body: ReturnType<typeof answerMarkdown>; draft?: boolean }) {
   return (
     <WidgetContext.Provider value={{ ...actions, delivered: body.delivered }}>
       <Markdown
@@ -406,7 +434,7 @@ function AnswerMarkdown({
         rehypePlugins={[body.rehype, [rehypeKatex, { strict: false }]]}
         components={{
           a: ({ children }) => children,
-          pre: AnswerCodeBlock,
+          pre: draft ? DraftCodeBlock : AnswerCodeBlock,
         }}
       >
         {body.markdown}
@@ -585,14 +613,56 @@ export function buildVerificationRows(
   return rows
 }
 
-function citationLocation(citation: ChatCitation) {
-  return citation.kind === 'chunk'
-    ? citation.article || citation.heading || citation.chapter
-    : citation.version.document_number || citation.version.version_note || ''
+// Both transfers use the delivered answer, never an edited simulation, checkbox
+// state, or a subset of rows chosen for presentation.
+export function answerForTransfer(outcome: ChatAnswerContent, completed: boolean) {
+  const { answer, citations, evidence_review: review, checks, as_of: asOf } = outcome
+  const lines = [stripWidgetBlocksForCopy(answer, completed).trim()]
+  const warnings = new Set<string>()
+  if (!completed) warnings.add('本轮回答未完成，仅保留已交付内容。')
+  if (isChatEvidenceReview(review, citations)) {
+    if (review.state !== 'linked') warnings.add(evidenceLabels[review.state])
+    for (const note of review.notes) warnings.add(note)
+  }
+  if (isChatAnswerChecks(checks)) {
+    for (const check of checks) {
+      if (check.state === 'verified' || check.state === 'not_applicable') continue
+      const refs = check.citations.filter((n) => citations.some((c) => c.number === n))
+      warnings.delete(check.detail)
+      warnings.add(`${check.subject}：${check.detail}${refs.map((n) => `[${n}]`).join('')}`)
+    }
+  }
+  if (warnings.size) lines.push('', '## 核验提示', '', ...Array.from(warnings, (s) => `- ${s}`))
+  if (citations.length) {
+    lines.push('', '## 制度依据', '')
+    if (isIsoDate(asOf)) lines.push(`核验基准日：${asOf}`, '')
+    for (const c of citations) {
+      const loc = c.kind !== 'version' ? c.article || c.heading || c.chapter : ''
+      const version = c.version
+      if (!c.document?.title || !version) {
+        lines.push(`- [${c.number}] 引用信息不完整，请回到会话核对原文`)
+        continue
+      }
+      const meta = [
+        version.version_note,
+        version.document_number,
+        version.effective_date && `生效日 ${version.effective_date}`,
+      ]
+      if (version.expiry_date) meta.push(`失效日 ${version.expiry_date}`)
+      if (version.validity_status !== 'effective') meta.push('请核对适用期间')
+      lines.push(
+        `- [${c.number}] 《${c.document.title}》${loc || ''}${meta
+          .filter(Boolean)
+          .map((tag) => ` · ${tag}`)
+          .join('')}`,
+      )
+    }
+  }
+  return lines.join('\n')
 }
 
 /** 纯前端生成合规底稿 Markdown：问题、回答正文与制度依据列表。 */
-function answerAsMarkdown(outcome: ChatAnswerContent, question?: string) {
+function answerAsMarkdown(content: string, question?: string) {
   const lines = [
     '# FinOracle 合规底稿',
     '',
@@ -600,20 +670,12 @@ function answerAsMarkdown(outcome: ChatAnswerContent, question?: string) {
     '',
   ]
   if (question) lines.push('## 问题', '', question, '')
-  lines.push('## 回答', '', stripWidgetBlocksForCopy(outcome.answer).trim(), '')
-  if (outcome.citations.length) {
-    lines.push('## 制度依据', '')
-    for (const citation of outcome.citations) {
-      const loc = citationLocation(citation)
-      lines.push(`- [${citation.number}] 《${citation.document.title}》${loc ? ` ${loc}` : ''}`)
-    }
-    lines.push('')
-  }
+  lines.push('## 回答', '', content, '')
   return lines.join('\n')
 }
 
-function downloadMarkdown(outcome: ChatAnswerContent, question?: string) {
-  const blob = new Blob([answerAsMarkdown(outcome, question)], {
+function downloadMarkdown(content: string, question?: string) {
+  const blob = new Blob([answerAsMarkdown(content, question)], {
     type: 'text/markdown;charset=utf-8',
   })
   const url = URL.createObjectURL(blob)
@@ -683,6 +745,7 @@ export const ChatAnswer = memo(function ChatAnswer({
   question,
   live = false,
   completed,
+  previewBody,
   favorite,
   onFollowUp,
 }: {
@@ -690,6 +753,7 @@ export const ChatAnswer = memo(function ChatAnswer({
   question?: string
   live?: boolean
   completed: boolean
+  previewBody?: ReactNode
   favorite?: {
     saved: boolean
     busy?: boolean
@@ -702,15 +766,17 @@ export const ChatAnswer = memo(function ChatAnswer({
   const [selected, setSelected] = useState<ChatCitation | null>(null)
   const [showVerification, setShowVerification] = useState(false)
   const [showOriginal, setShowOriginal] = useState(false)
-  const view = completed && !live ? verifiedView(outcome) : null
-  const metrics = view?.kind === 'article' && !showOriginal ? view : null
+  const draft = live && !completed ? previewBody : undefined
+  const canProject = live ? !completed && draft == null && isIsoDate(outcome.as_of) : completed
+  const view = canProject ? verifiedView(outcome) : null
+  const article = view?.kind === 'article' && !showOriginal ? view : null
   const citations = new Map(outcome.citations.map((citation) => [citation.number, citation]))
   const answer = answerMarkdown(
     outcome.answer,
     citations,
     selected?.number,
     sourcePanelId,
-    live,
+    live && !view,
     completed,
   )
   const review =
@@ -727,14 +793,20 @@ export const ChatAnswer = memo(function ChatAnswer({
     (row) => row.status === 'warn' || row.status === 'conflict',
   ).length
   const needsAttention =
-    attention > 0 || review?.state === 'needs_review' || review?.state === 'insufficient'
+    !completed ||
+    attention > 0 ||
+    review?.state === 'needs_review' ||
+    review?.state === 'insufficient'
   const hasReport = verificationRows.length > 0
-  const pillLabel = attention
-    ? `核验明细 · ${outcome.citations.length} 条依据 · ${attention} 项待核对`
-    : needsAttention && review
-      ? `核验明细 · ${outcome.citations.length} 条依据 · ${evidenceLabels[review.state]}`
-      : `来源已核对 · ${outcome.citations.length} 条依据`
+  const pillLabel = !completed
+    ? `核验明细 · ${outcome.citations.length} 条依据 · 回答未完成`
+    : attention
+      ? `核验明细 · ${outcome.citations.length} 条依据 · ${attention} 项待核对`
+      : needsAttention && review
+        ? `核验明细 · ${outcome.citations.length} 条依据 · ${evidenceLabels[review.state]}`
+        : `来源已核对 · ${outcome.citations.length} 条依据`
   const followUps = !live && onFollowUp ? buildFollowUpSuggestions(outcome.citations) : []
+  const transfer = !live ? answerForTransfer(outcome, completed) : ''
 
   return (
     <section
@@ -751,7 +823,11 @@ export const ChatAnswer = memo(function ChatAnswer({
               F
             </span>
             <h3>回答</h3>
-            {live && <span className="verification-pending">生成中，尚未核验</span>}
+            {live && (
+              <span className="verification-pending">
+                {view ? '本段来源已核对' : '生成中，尚未核验'}
+              </span>
+            )}
             {hasReport && (
               <button
                 type="button"
@@ -784,7 +860,10 @@ export const ChatAnswer = memo(function ChatAnswer({
             )}
             <ul className="confidence-check-list">
               {verificationRows.map((item, idx) => (
-                <li key={`${item.dimension}-${idx}`} className={`confidence-check-row is-${item.status}`}>
+                <li
+                  key={`${item.dimension}-${idx}`}
+                  className={`confidence-check-row is-${item.status}`}
+                >
                   <span className="confidence-check-dim">{item.dimension}</span>
                   <span className="confidence-check-val">
                     <span>
@@ -816,44 +895,56 @@ export const ChatAnswer = memo(function ChatAnswer({
             if (citation) setSelected(citation)
           }}
         >
-          {metrics ? (
-            <div className="chat-article-metrics">
-              <p className="chat-article-source">
-                {metrics.heading} · {metrics.version}{' '}
-                <button
-                  type="button"
-                  className="chat-citation"
-                  data-citation-number={metrics.number}
-                  aria-label={`查看引用 ${metrics.number}`}
-                  aria-expanded={selected?.number === metrics.number}
-                  aria-controls={selected ? sourcePanelId : undefined}
-                >
-                  [{metrics.number}]
-                </button>
-              </p>
-              <p>{metrics.lead}</p>
-              <ChatWidgetBlock spec={{ type: 'metric-cards', items: metrics.items }} />
-            </div>
-          ) : (
-            <AnswerMarkdown
-              body={answer}
-              citations={outcome.citations}
-              onFollowUp={!live ? onFollowUp : undefined}
-              onSelectCitation={
-                !live
-                  ? (citation) =>
-                      setSelected((prev) => (prev?.number === citation.number ? null : citation))
-                  : undefined
-              }
-            />
-          )}
+          {draft ??
+            (article ? (
+              <div className="chat-article-metrics">
+                <p className="chat-article-source">
+                  {article.heading} · {article.version}{' '}
+                  <button
+                    type="button"
+                    className="chat-citation"
+                    data-citation-number={article.number}
+                    aria-label={`查看引用 ${article.number}`}
+                    aria-expanded={selected?.number === article.number}
+                    aria-controls={selected ? sourcePanelId : undefined}
+                  >
+                    [{article.number}]
+                  </button>
+                </p>
+                {article.widget.type === 'metric-cards' && <p>{article.lead}</p>}
+                <ChatWidgetBlock
+                  key={outcome.answer}
+                  spec={article.widget}
+                  sourceQuote={{
+                    label: `${article.heading} · ${article.version} [${article.number}]`,
+                    live,
+                  }}
+                />
+              </div>
+            ) : (
+              <AnswerMarkdown
+                body={answer}
+                citations={outcome.citations}
+                onFollowUp={!live ? onFollowUp : undefined}
+                onSelectCitation={
+                  !live
+                    ? (citation) =>
+                        setSelected((prev) => (prev?.number === citation.number ? null : citation))
+                    : undefined
+                }
+              />
+            ))}
           {view?.kind === 'article' && (
             <button
               type="button"
               className="fav-action-btn chat-article-toggle"
               onClick={() => setShowOriginal((value) => !value)}
             >
-              {showOriginal ? '按指标查看' : '查看完整原文'}
+              {showOriginal
+                ? view.widget.type === 'checklist'
+                  ? '按清单查看'
+                  : '按指标查看'
+                : '查看完整原文'}
             </button>
           )}
         </div>
@@ -868,7 +959,7 @@ export const ChatAnswer = memo(function ChatAnswer({
         )}
         {!live && (
           <div className="chat-answer-actions" role="toolbar" aria-label="回答操作">
-            <CopyButton text={stripWidgetBlocksForCopy(outcome.answer)} label="复制回答" />
+            <CopyButton text={transfer} label="复制回答" />
             {favorite && (
               <button
                 type="button"
@@ -889,7 +980,7 @@ export const ChatAnswer = memo(function ChatAnswer({
             <button
               type="button"
               className="fav-action-btn"
-              onClick={() => downloadMarkdown(outcome, question)}
+              onClick={() => downloadMarkdown(transfer, question)}
             >
               <Download size={12} aria-hidden="true" />
               导出 Markdown

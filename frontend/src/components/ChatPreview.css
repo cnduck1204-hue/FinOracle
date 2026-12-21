@@ -1,0 +1,17 @@
+/* Keep the warning in view even when a long draft follows the viewport. */
+.chat-turn-assistant[data-preview] .chat-answer-head {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--surface);
+}
+
+.chat-turn-assistant[data-preview] .verification-pending {
+  color: var(--warn-ink);
+}
+
+@media print {
+  .chat-turn-assistant[data-preview] .chat-answer-layout {
+    display: none;
+  }
+}

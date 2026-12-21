@@ -5551,11 +5551,37 @@ button.lib-tag-pill.active {
   font-size: var(--text-sm);
 }
 
+.chat-article-metrics .chat-widget-checklist,
 .chat-article-metrics .chat-widget-metrics {
   margin: 12px 0 6px;
   padding: 0;
   background: transparent;
   border: 0;
+}
+
+.chat-article-metrics .chat-checklist-meta {
+  flex-wrap: wrap;
+}
+
+.chat-article-metrics .chat-checklist-list {
+  gap: 0;
+  border-block: 1px solid var(--ink);
+}
+
+.chat-article-metrics .chat-checklist-item {
+  padding: 9px 0;
+  border: 0;
+  font-size: inherit;
+  background: transparent;
+}
+
+.chat-article-metrics .chat-checklist-item + .chat-checklist-item {
+  border-top: 1px solid var(--line);
+}
+
+.chat-article-metrics .chat-checklist-item.is-done .chat-checklist-text {
+  color: inherit;
+  text-decoration: none;
 }
 
 .chat-article-metrics .chat-widget-metrics-grid {
@@ -5603,6 +5629,15 @@ button.lib-tag-pill.active {
   .chat-article-metrics .chat-metric-value {
     font-size: var(--text-2xl);
   }
+}
+
+.chat-trial-details > summary {
+  padding: 8px 0;
+  border-block: 1px solid var(--line);
+  color: var(--ink);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  cursor: pointer;
 }
 
 .chat-decision > p:first-child {
@@ -6734,7 +6769,10 @@ button.lib-tag-pill.active {
   border-radius: 0;
   cursor: pointer;
   white-space: nowrap;
-  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+  transition:
+    background-color 140ms ease,
+    border-color 140ms ease,
+    color 140ms ease;
 }
 
 .chat-widget-followup:hover {
@@ -6766,7 +6804,10 @@ button.lib-tag-pill.active {
   border: 1px solid var(--border-strong);
   border-radius: 0;
   cursor: pointer;
-  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+  transition:
+    background-color 120ms ease,
+    border-color 120ms ease,
+    color 120ms ease;
 }
 
 .chat-calc-rating-btn:hover {
@@ -7098,7 +7139,10 @@ button.lib-tag-pill.active {
   border: 1px solid var(--border-strong);
   border-radius: 0;
   cursor: pointer;
-  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+  transition:
+    background-color 120ms ease,
+    border-color 120ms ease,
+    color 120ms ease;
 }
 
 .chat-widget-cite-btn:hover,

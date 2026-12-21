@@ -62,6 +62,32 @@ function isTurn(value) {
         && typeof item.question === 'string' && Array.isArray(item.references)))
 }
 
+// Only project the model's copy. The API keeps the complete tool receipt for
+// verification, rendering and replay. Never coalesce different source versions.
+export function modelToolResult(name, result) {
+  if (!result || result.error) return result
+  if (name === 'calculate_regulatory_ratio'
+      && ['ui:calculator', 'ui:deadline'].includes(result.widget_type) && result.widget) {
+    const { widget, widget_type, ...facts } = result
+    // The span card's scope warning isn't part of the arithmetic fields.
+    if (widget.note) facts.calculation_note = widget.note
+    result = facts
+  }
+  const rows = result.evidence
+  if (!Array.isArray(rows) || rows.length < 2 || result.version_evidence) return result
+  if (result.evidence_ids?.some(id => !rows.some(row => row?.id === id))) return result
+  const { document_id, version_id } = rows[0] ?? {}
+  if (!UUID.test(document_id) || !UUID.test(version_id)
+      || !rows.every(row => row?.document_id === document_id && row.version_id === version_id)) {
+    return result
+  }
+  return {
+    ...result,
+    source_for_all_evidence: { document_id, version_id },
+    evidence: rows.map(({ document_id, version_id, ...row }) => row),
+  }
+}
+
 function configureAgent(ctx, contract, turn) {
   ctx.systemPrompt.section({
     name: 'deployment:persona-prefix',
@@ -76,7 +102,7 @@ function configureAgent(ctx, contract, turn) {
       parameters,
       output: {
         schema: {},
-        render: (_args, result) => [{ type: 'text', text: JSON.stringify(result) }],
+        render: (_args, result) => [{ type: 'text', text: JSON.stringify(modelToolResult(name, result)) }],
       },
       async execute(args, { signal }) {
         const id = randomUUID()

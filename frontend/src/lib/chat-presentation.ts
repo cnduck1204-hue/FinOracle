@@ -75,14 +75,35 @@ export function verifiedView(outcome: ChatAnswerContent) {
     !first.version.version_note ||
     checks.length !== 1 ||
     checks[0].subject !== `${first.article}原文` ||
-    verified.metrics.length < 2
+    checks[0].citations.length !== 1
   )
     return null
   const heading = `《${first.document.title}》${first.article}`
   const prefix = `${heading}原文[${first.number}]\n\n> ${first.article} `
   if (!answer.startsWith(prefix)) return null
   const [lead, ...rows] = answer.slice(prefix.length).split('\n> ')
+  const source = {
+    kind: 'article' as const,
+    heading,
+    version: first.version.version_note,
+    number: first.number,
+    lead,
+  }
+  // A reading aid, not a test of eligibility: retain every source character,
+  // including qualifiers and open-ended final items. Don't flatten alternatives,
+  // cross-article dependencies, sublists or a trailing exception into checkboxes.
+  if (!verified.metrics.length && asOf && isMandatoryList(lead, rows)) {
+    return {
+      ...source,
+      widget: {
+        type: 'checklist' as const,
+        title: lead,
+        items: rows.map((text) => ({ text })),
+      },
+    }
+  }
   if (
+    verified.metrics.length < 2 ||
     !lead.endsWith('最低要求：') ||
     /[\n\r\[\]]/.test(lead) ||
     rows.length !== verified.metrics.length
@@ -97,12 +118,25 @@ export function verifiedView(outcome: ChatAnswerContent) {
     )
       return null
   }
-  return {
-    kind: 'article' as const,
-    heading,
-    version: first.version.version_note,
-    lead,
-    items,
-    number: first.number,
-  }
+  return { ...source, widget: { type: 'metric-cards' as const, items } }
+}
+
+function isMandatoryList(lead: string, rows: string[]) {
+  const ordinals = '一二三四五六七八九'
+  return (
+    rows.length >= 2 &&
+    rows.length <= ordinals.length &&
+    /(?:应当|必须|应)(?:同时)?(?:具备|符合|满足|提交|报送|提供)(?:下列|以下)(?:条件|要求|文件|材料|文件和材料)：$/.test(
+      lead,
+    ) &&
+    !/[\r\n\[\]除但或]|之一|任一|任意|可以不|无需|不应|不得|不必|第.{1,8}条/.test(
+      [lead, ...rows].join(' '),
+    ) &&
+    rows.every(
+      (row, index) =>
+        row.startsWith(`（${ordinals[index]}）`) &&
+        row.endsWith(index === rows.length - 1 ? '。' : '；') &&
+        /^[^；。：（）]{1,200}$/.test(row.slice(3, -1)),
+    )
+  )
 }

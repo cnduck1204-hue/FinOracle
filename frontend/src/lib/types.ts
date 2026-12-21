@@ -462,11 +462,7 @@ export interface ChatEvidenceReview {
 }
 
 export type ChatAnswerCheckState =
-  | 'verified'
-  | 'conflict'
-  | 'insufficient'
-  | 'unchecked'
-  | 'not_applicable'
+  'verified' | 'conflict' | 'insufficient' | 'unchecked' | 'not_applicable'
 
 export interface ChatAnswerCheck {
   subject: string
@@ -564,13 +560,21 @@ export interface ChatSessionHistory extends ChatSessionSummary {
   next_before_seq: number | null
 }
 
+// Additional review data is available only for a complete single checkpoint.
+// This is still a running turn until the independent done frame arrives.
+export type ChatParagraph = Omit<ChatAnswerContent, 'answer'> & {
+  type: 'paragraph'
+  text: string
+  status?: 'answered'
+}
+
 export type ChatStreamUpdate =
   | { type: 'turn'; turn_id: string }
   | { type: 'progress'; stage: 'retrieving' | 'generating' }
   | { type: 'model'; step: ChatModelStep }
   | { type: 'tool'; step: ChatToolStep }
   | { type: 'answer_delta'; text: string }
-  | { type: 'paragraph'; text: string; citations: ChatCitation[]; verified?: ChatVerifiedSummary }
+  | ChatParagraph
 
 export type FavoriteKind = 'qa' | 'chunk' | 'link'
 

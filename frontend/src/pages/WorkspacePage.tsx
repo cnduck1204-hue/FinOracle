@@ -29,6 +29,7 @@ import { useAuth } from '../auth/AuthProvider'
 import { AppLayout } from '../components/AppLayout'
 import { AuthDialog } from '../components/AuthDialog'
 import { ChatAnswer } from '../components/ChatAnswer'
+import { ChatPreview, createChatPreview, type ChatPreviewSource } from '../components/ChatPreview'
 import {
   ChatSessions,
   SidebarChatSessions,
@@ -38,9 +39,11 @@ import { Dialog } from '../components/Dialog'
 import { Notice } from '../components/Notice'
 import { SaveFavoriteDialog, type SaveFavoriteTarget } from '../components/SaveFavoriteDialog'
 import { ApiError, errorMessage } from '../lib/api'
+import { appendChatParagraph } from '../lib/chat-stream'
 import type {
   ChatAttachment,
   ChatExecutionStep,
+  ChatOutcome,
   ChatSessionSummary,
   ChatSessionUpdate,
   ChatToolStep,
@@ -75,7 +78,8 @@ type UnconfirmedTurn = {
 }
 
 type WorkspaceTurn = ChatTurn & {
-  preview?: string
+  preview?: ChatPreviewSource
+  reviewed?: ChatOutcome
 }
 
 type AttachmentVisual = {
@@ -354,6 +358,7 @@ function Workspace({
   const unconfirmedTurn = useRef<UnconfirmedTurn | null>(null)
   const textarea = useRef<HTMLTextAreaElement>(null)
   const messageScroll = useRef<HTMLElement>(null)
+  const conversation = useRef<HTMLDivElement>(null)
   const followingReply = useRef(false)
   const [awayFromBottom, setAwayFromBottom] = useState(false)
   const wasAsking = useRef(false)
@@ -452,8 +457,18 @@ function Workspace({
     const active = asking || wasAsking.current
     wasAsking.current = asking
     const scroll = messageScroll.current
-    if (active && followingReply.current && scroll) scroll.scrollTop = scroll.scrollHeight
-  }, [asking, latestTurn, stage, showChat])
+    if (!active || !scroll) return
+    const follow = () => {
+      if (followingReply.current) scroll.scrollTop = scroll.scrollHeight
+    }
+    follow()
+    // Follow actual layout growth, not the token count. A detached reader stays
+    // detached across preview updates, delayed layout and the final replacement.
+    if (!asking || !conversation.current) return
+    const observer = new ResizeObserver(follow)
+    observer.observe(conversation.current)
+    return () => observer.disconnect()
+  }, [asking, showChat])
 
   useEffect(() => {
     if (!inWorkspace || !restoreId) return
@@ -591,6 +606,15 @@ function Workspace({
   function resetSession(summary: ChatSessionSummary | null) {
     const id = summary?.id ?? null
     if (id === sessionId) return
+    // A navigation link can select another session even when the sidebar is
+    // disabled. Detach the old consumer before it can finish into the new one.
+    if (activeRequest.current) {
+      activeRequest.current.abort()
+      activeRequest.current = null
+      setStage(null)
+    }
+    followingReply.current = false
+    setAwayFromBottom(false)
     if (messageScroll.current) messageScroll.current.scrollTop = 0
     selectedSession.current = id
     historyHead.current = null
@@ -753,6 +777,7 @@ function Workspace({
     ])
     let id = sessionId
     let turnId: string | undefined
+    let preview: ChatPreviewSource | undefined
     try {
       if (id === null) {
         const created = await client.createChatSession(controller.signal)
@@ -767,47 +792,46 @@ function Workspace({
       const result = await client.askStream(
         text,
         (update) => {
-          if (activeRequest.current !== controller) return
+          if (activeRequest.current !== controller || controller.signal.aborted) return
           if (update.type === 'turn') {
             turnId = update.turn_id
             updateTurn(pendingTurnId, (turn) => ({ ...turn, id: update.turn_id }))
             return
           }
+          const currentId = turnId ?? pendingTurnId
           if (update.type === 'progress') {
+            if (preview && update.stage === 'retrieving') {
+              preview = undefined
+              updateTurn(currentId, (turn) => ({ ...turn, preview: undefined }))
+            }
             setStage(update.stage === 'generating' ? 'generating' : 'preparing')
             return
           }
           if (update.type === 'tool' || update.type === 'model') {
-            updateTurn(turnId ?? pendingTurnId, (turn) => ({
+            const reset = update.type === 'tool' || update.step.state !== 'completed'
+            if (reset) preview = undefined
+            updateTurn(currentId, (turn) => ({
               ...turn,
-              preview:
-                update.step.state === 'running' ||
-                (update.type === 'model' && update.step.state !== 'completed')
-                  ? undefined
-                  : turn.preview,
+              ...(reset && { preview: undefined, reviewed: undefined }),
               execution: recordStep(turn.execution ?? [], update.step),
             }))
             return
           }
           if (update.type === 'answer_delta') {
-            updateTurn(turnId ?? pendingTurnId, (turn) => ({
-              ...turn,
-              preview: turn.result ? undefined : (turn.preview ?? '') + update.text,
-            }))
+            if (preview) preview.append(update.text)
+            else {
+              const source = createChatPreview(update.text)
+              preview = source
+              updateTurn(currentId, (turn) => (turn.result ? turn : { ...turn, preview: source }))
+            }
             return
           }
-          updateTurn(turnId ?? pendingTurnId, (turn) => {
-            return {
-              ...turn,
-              preview: undefined,
-              result: {
-                status: 'partial',
-                ...(!turn.result && update.verified && { verified: update.verified }),
-                answer: turn.result ? `${turn.result.answer}\n\n${update.text}` : update.text,
-                citations: [...(turn.result?.citations ?? []), ...update.citations],
-              },
-            }
-          })
+          preview = undefined
+          updateTurn(currentId, (turn) => ({
+            ...turn,
+            preview: undefined,
+            ...appendChatParagraph(turn.result, update),
+          }))
         },
         controller.signal,
         id,
@@ -823,6 +847,7 @@ function Workspace({
           id: completedId,
           state: 'completed',
           preview: undefined,
+          reviewed: undefined,
           result,
         }))
         setSessionListRevision((value) => value + 1)
@@ -846,6 +871,7 @@ function Workspace({
             ...turn,
             state: interrupted ? 'interrupted' : 'failed',
             preview: undefined,
+            reviewed: undefined,
             execution: turn.execution?.map((step) =>
               step.state === 'running' ? { ...step, state: 'interrupted' } : step,
             ),
@@ -860,7 +886,7 @@ function Workspace({
             sessionId: id,
             turnId,
             previousTurnId: turns.at(-1)?.id,
-            question: text,
+            question: Array.from(displayQuestion).slice(0, 2000).join(''),
             draft: question,
           }
           setRestoring(true)
@@ -910,7 +936,7 @@ function Workspace({
             const scroll = messageScroll.current
             if (!scroll) return
             if (asking) followingReply.current = true
-            scroll.scrollTo({ top: scroll.scrollHeight, behavior: 'smooth' })
+            scroll.scrollTo({ top: scroll.scrollHeight, behavior: asking ? 'instant' : 'smooth' })
           }}
         >
           <ArrowDown size={16} aria-hidden="true" />
@@ -1200,10 +1226,9 @@ function Workspace({
             onScroll={(event) => {
               const { scrollHeight, scrollTop, clientHeight } = event.currentTarget
               const distance = scrollHeight - scrollTop - clientHeight
-              const away = distance > 240
+              const away = distance > 64
               if (away !== awayFromBottom) setAwayFromBottom(away)
-              if (!asking) return
-              followingReply.current = distance <= 64
+              if (asking) followingReply.current = !away
             }}
           >
             {!hasConversation ? (
@@ -1232,7 +1257,7 @@ function Workspace({
                 </div>
               </div>
             ) : (
-              <div className="workspace-thread workspace-conversation">
+              <div ref={conversation} className="workspace-thread workspace-conversation">
                 {Boolean(historyError) && (
                   <Notice kind="error" error={historyError}>
                     {errorMessage(historyError)}
@@ -1272,9 +1297,11 @@ function Workspace({
                 {displayedTurns.length > 0 && (
                   <div className="chat-transcript" aria-label="会话记录">
                     {displayedTurns.map((turn) => {
-                      const outcome = turn.preview
-                        ? { answer: turn.preview, citations: [] }
-                        : turn.result
+                      const live = turn === latestTurn && asking && turn.state === 'running'
+                      const preview = live && !turn.result ? turn.preview : undefined
+                      const outcome = preview
+                        ? { answer: '', citations: [] }
+                        : (live && turn.reviewed) || turn.result
                       const parsedQuestion = parseQuestionAttachments(turn.question)
                       return (
                         <article className="chat-turn" key={turn.id}>
@@ -1308,7 +1335,10 @@ function Workspace({
                               <p className="chat-turn-question-text">{parsedQuestion.text}</p>
                             )}
                           </div>
-                          <div className="chat-turn-assistant">
+                          <div
+                            className="chat-turn-assistant"
+                            data-preview={preview ? '' : undefined}
+                          >
                             {turn.state === 'running' && (
                               <p
                                 className="chat-request-status"
@@ -1329,8 +1359,9 @@ function Workspace({
                               <ChatAnswer
                                 outcome={outcome}
                                 question={parsedQuestion.text}
-                                live={turn === latestTurn && asking && turn.state === 'running'}
-                                completed={turn.state === 'completed' && !turn.preview}
+                                live={turn.state === 'running'}
+                                previewBody={preview && <ChatPreview source={preview} />}
+                                completed={turn.state === 'completed'}
                                 onFollowUp={
                                   turn === latestTurn && !asking && !archived
                                     ? chooseStarter

@@ -32,6 +32,13 @@ docs/           API、入库架构、LLM 架构与前端视觉规范
 compose.yaml    前后端完整本地开发环境
 ```
 
+## 智能问答 2.0
+
+工作台实时展示未核验草稿，正式段落到达后替换。核对通过的单段可提前展示指标和条件清单；测算支持展开试算，复制与导出保留原始输入和依据。引用只表示能追溯到原文，不代表系统已确认整项业务合规。
+
+- [开发结果与已知限制](docs/finoracle-study/v2/README.md) · [桌面与窄屏对照](docs/finoracle-study/v2/browser.md)
+- [离线回归与复现](docs/finoracle-study/v2/reproduce.md) · [模型预算和独立审计](docs/finoracle-study/v2/audit.md)
+
 ## 文档索引
 
 - [后端说明](backend/README.md)：配置项、本机调试、文档解析与测试命令

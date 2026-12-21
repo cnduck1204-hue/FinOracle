@@ -190,6 +190,7 @@ async def ask_stream(
     request_id = get_request_id(request)
     turn = prepared.turn
     clock = turn.trace.setdefault("api_ms", {})
+    delivery = request.headers.get("X-Answer-Delivery")
     clock["turn_frame"] = turn.elapsed_ms()
     try:
         yield prepared.frame(
@@ -238,9 +239,8 @@ async def ask_stream(
                     event = "answer_delta"
                     if update.text.strip() and "first_delta" not in clock:
                         clock["first_delta"] = turn.elapsed_ms()
-                    # Older clients consume preview deltas. New clients explicitly
-                    # request checkpointed content only. Skip before numbering.
-                    if request.headers.get("X-Answer-Delivery") == "checkpointed":
+                    # Opting into reviewed frames does not suppress real deltas.
+                    if delivery == "checkpointed":
                         continue
                 elif isinstance(update, ChatParagraph):
                     event = "paragraph"
@@ -254,6 +254,14 @@ async def ask_stream(
                             message="当前轮次已结束，请重新提问",
                             status_code=409,
                         )
+                    # Publish the optional review only after the durable write.
+                    # An interrupted checkpoint remains partial on recovery.
+                    if (
+                        delivery == "preview-v2"
+                        and not prepared.paragraphs
+                        and update.verified
+                    ):
+                        data = update.reviewed_frame()
                     prepared.paragraphs.append(update)
                     clock.setdefault("first_checkpoint", turn.elapsed_ms())
                     if update.verified:

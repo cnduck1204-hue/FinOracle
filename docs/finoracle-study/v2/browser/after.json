@@ -1,0 +1,70 @@
+{
+  "side": "after",
+  "chromium": "156.0.8078.4",
+  "samples": [
+    {
+      "width": 1440,
+      "height": 900,
+      "scenario": "preview",
+      "delivery": "preview-v2",
+      "previewVisible": true,
+      "draftCards": 0,
+      "overflow": 0,
+      "cancelled": true
+    },
+    {
+      "width": 1440,
+      "height": 900,
+      "scenario": "card",
+      "delivery": "preview-v2",
+      "checkpointCards": 3,
+      "overflow": 0,
+      "liveHeight": 202.875,
+      "doneHeight": 202.875,
+      "originalCopyExportCitationHistory": true,
+      "listOverflow": 0,
+      "trialOverflow": 0,
+      "checklistAndTrial": true
+    },
+    {
+      "width": 1440,
+      "height": 900,
+      "scenario": "disconnect",
+      "delivery": "preview-v2",
+      "checkpointCards": 3,
+      "partialRecovered": true
+    },
+    {
+      "width": 390,
+      "height": 844,
+      "scenario": "preview",
+      "delivery": "preview-v2",
+      "previewVisible": true,
+      "draftCards": 0,
+      "overflow": 0,
+      "cancelled": true
+    },
+    {
+      "width": 390,
+      "height": 844,
+      "scenario": "card",
+      "delivery": "preview-v2",
+      "checkpointCards": 3,
+      "overflow": 0,
+      "liveHeight": 249.65625,
+      "doneHeight": 249.65625,
+      "originalCopyExportCitationHistory": true,
+      "listOverflow": 0,
+      "trialOverflow": 0,
+      "checklistAndTrial": true
+    },
+    {
+      "width": 390,
+      "height": 844,
+      "scenario": "disconnect",
+      "delivery": "preview-v2",
+      "checkpointCards": 3,
+      "partialRecovered": true
+    }
+  ]
+}

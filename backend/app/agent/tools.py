@@ -106,6 +106,10 @@ def _parameters(schema: type[BaseModel]) -> dict:
     # Pydantic 自动生成的英文标题与工具名、参数名重复。
     for node in (parameters, *parameters["properties"].values()):
         node.pop("title", None)
+        # Null defaults are annotations, not validation. Keep every nullable
+        # type, bound, and meaningful default (including false and zero).
+        if node.get("default") is None:
+            node.pop("default", None)
     return parameters
 
 
@@ -219,6 +223,7 @@ class ChatTools:
         self.search_pipeline = search_pipeline
         self.max_tool_executions = max_tool_executions
         self.executed: set[tuple[str, str]] = set()
+        self._reused: set[tuple[str, str]] = set()
         self.last_budget: dict = {}
         self._comparison = bool(
             re.search(
@@ -312,6 +317,7 @@ class ChatTools:
             args = self._historical_query(args)
             if isinstance(args, ArticleArguments):
                 name = ARTICLE_TOOL
+        key = name, args.model_dump_json()
         if isinstance(args, ArticleArguments) and args.start_ordinal is None:
             hit = context.article_hits.get((args.document, args.article))
             if hit is not None and self._comparison:
@@ -322,8 +328,21 @@ class ChatTools:
                     "truncated": False,
                     "note": "该条原文已完整返回，沿用此前依据，未扩查相邻条文。",
                 }
-        key = name, args.model_dump_json()
-        if key in self.executed:
+            # A same-turn exact lookup or calculation may already have shown
+            # this unique, single-part article. A new expansion or explicit
+            # location is a different request and must run normally.
+            if (
+                hit is not None
+                and not args.include_related
+                and hit in context.evidence_ids
+                and hit not in context.truncated_ids
+                and key not in self.executed
+                and key not in self._reused
+            ):
+                self._reused.add(key)
+                self.last_budget.update(decision="reuse", reason="complete_article")
+                return {"evidence": [], "evidence_ids": [hit], "truncated": False}
+        if key in self.executed or key in self._reused:
             return {"error": "ALREADY_SEARCHED", "message": "请参考此前的查询结果。"}
         if self.remaining_calls <= 0:
             return {"error": "TOOL_BUDGET_EXHAUSTED"}

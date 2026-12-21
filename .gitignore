@@ -29,6 +29,9 @@ htmlcov/
 .DS_Store
 Thumbs.db
 
+# Local DSH dependencies
+/backend/dsh/node_modules/
+
 # Build
 build/
 dist/

@@ -1,0 +1,64 @@
+{
+  "side": "before",
+  "chromium": "156.0.8078.4",
+  "samples": [
+    {
+      "width": 1440,
+      "height": 900,
+      "scenario": "preview",
+      "delivery": "absent",
+      "previewVisible": true,
+      "draftCards": 1,
+      "overflow": 0,
+      "cancelled": true
+    },
+    {
+      "width": 1440,
+      "height": 900,
+      "scenario": "card",
+      "delivery": "absent",
+      "checkpointCards": 0,
+      "overflow": 0,
+      "liveHeight": 222.5,
+      "doneHeight": 202.875,
+      "originalCopyExportCitationHistory": true
+    },
+    {
+      "width": 1440,
+      "height": 900,
+      "scenario": "disconnect",
+      "delivery": "absent",
+      "checkpointCards": 0,
+      "partialRecovered": true
+    },
+    {
+      "width": 390,
+      "height": 844,
+      "scenario": "preview",
+      "delivery": "absent",
+      "previewVisible": true,
+      "draftCards": 1,
+      "overflow": 0,
+      "cancelled": true
+    },
+    {
+      "width": 390,
+      "height": 844,
+      "scenario": "card",
+      "delivery": "absent",
+      "checkpointCards": 0,
+      "overflow": 0,
+      "liveHeight": 250.25,
+      "doneHeight": 249.65625,
+      "originalCopyExportCitationHistory": true
+    },
+    {
+      "width": 390,
+      "height": 844,
+      "scenario": "disconnect",
+      "delivery": "absent",
+      "checkpointCards": 0,
+      "partialRecovered": true
+    }
+  ]
+}

@@ -50,7 +50,7 @@ FinOracle 是面向金融合规场景的知识问答与条文溯源工作台，�
 
 ### 2.2 认证状态与流式交互
 - **认证与跨标签页协同**：`src/auth/AuthProvider.tsx` 负责启动期会话恢复与失败重试界面；`src/lib/api.ts` 统一封装 Access Token 注入与 401 自动刷新；`src/lib/tab-lease.ts` 协调多标签页会话状态。
-- **SSE 流式消费**：`src/lib/chat-stream.ts` 与 `src/components/ChatAnswer.tsx` 解析后端 SSE 事件流（`progress`、`model_step`、`tool_step`、`answer_delta`、`paragraph`、`done`），实时渲染正文与工具执行进度，点击正文 `[1][2]` 引用编号弹出条文原文溯源卡片。
+- **SSE 流式消费**：`src/lib/chat-stream.ts` 与 `src/components/ChatAnswer.tsx` 解析后端 SSE 事件流（`progress`、`model`、`tool`、`answer_delta`、`paragraph`、`done`），实时渲染正文与工具执行进度，点击正文 `[1][2]` 引用编号弹出条文原文溯源卡片。
 - **知识图谱可视化**：`src/components/KnowledgeGraph.tsx` 与 `src/lib/forceLayout.ts` 基于 **Cytoscape.js + d3-force**（按需懒加载，不进主包）实现弹性力导向布局、枢纽排斥增强、按连接度防碰撞标签裁剪、悬停聚焦以及减少动态效果偏好适配；问答下方 `RelationGraphPanel.tsx` 默认折叠，展开时才请求关联图谱。
 
 ---
@@ -97,7 +97,7 @@ FinOracle 是面向金融合规场景的知识问答与条文溯源工作台，�
   - 生成过程中通过 `split_stream_text` 在流中实时隐去 `[[e...]]` 内部标记并拦截工具协议标签，向前端推送 `answer_delta`。
   - 完稿后执行最终核对：仅允许引用本轮 `TurnEvidence` 签发的标记，再次校验条号、文号、版本及当前发布态，剔除非法或已下架来源，组装正式引用编号 `[1][2]` 并判定最终状态（`answered` / `partial` / `insufficient_evidence`）。
 - **落库与引用详情（`endpoints/chat.py` & `services/chat_sessions.py`）**：
-  - 按 Markdown 块向前端发出 `paragraph` 并将段落 Checkpoint 写入 MySQL，最终发出 `done` 事件；断流、停止或页面刷新时可按 `turn_id` 恢复已保存正文。
+  - 按 Markdown 块先将当前轮累计快照写入 MySQL，成功后再发 `paragraph`。工作台以 `preview-v2` 协商可选的单段核验明细，实时草稿独立显示、不写入快照。最终事务成功后才发 `done`；断流、停止或页面刷新时可按 `turn_id` 恢复已保存正文。
   - 前端点击引用编号请求 `GET /api/v1/chat/references/{kind}/{id}`（`chunk` 或 `version`）时实时复核发布状态，制度下架后立即返回 `404`。
 
 ---
