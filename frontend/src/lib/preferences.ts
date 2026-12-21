@@ -29,13 +29,13 @@ function systemDark() {
     : false
 }
 
-export function readThemePreference(): ThemePreference {
+function readThemePreference(): ThemePreference {
   const value = read(THEME_KEY)
   return value === 'light' || value === 'dark' ? value : 'system'
 }
 
 /** 把偏好解析为实际主题并写到 <html data-theme>；切换时短暂开启颜色过渡。 */
-export function applyTheme(preference: ThemePreference, animate = false) {
+function applyTheme(preference: ThemePreference, animate = false) {
   const root = document.documentElement
   const resolved = preference === 'system' ? (systemDark() ? 'dark' : 'light') : preference
   if (animate) {

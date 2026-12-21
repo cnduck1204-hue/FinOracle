@@ -403,14 +403,7 @@ export class AuthClient {
         return pair
       } catch (error) {
         // Transient failures must not pretend the session was revoked.
-        if (
-          generation === this.generation &&
-          error instanceof ApiError &&
-          (error.status === 401 || error.code === 'USER_DISABLED')
-        ) {
-          this.forgetSession(error.status === 401 ? '登录已失效，请重新登录。' : error.message)
-        }
-        throw error
+        this.handleAuthFailure(error, generation)
       }
     })()
     this.refreshFlight = flight
@@ -449,20 +442,24 @@ export class AuthClient {
     return response
   }
 
+  private handleAuthFailure(error: unknown, generation: number): never {
+    if (
+      generation === this.generation &&
+      error instanceof ApiError &&
+      (error.status === 401 || error.code === 'USER_DISABLED')
+    ) {
+      this.forgetSession(error.status === 401 ? '登录已失效，请重新登录。' : error.message)
+    }
+    throw error
+  }
+
   private async readProtected<T>(response: Response, generation: number): Promise<T> {
     try {
       const result = await this.readResponse<T>(response)
       this.assertCurrent(generation)
       return result
     } catch (error) {
-      if (
-        generation === this.generation &&
-        error instanceof ApiError &&
-        (error.status === 401 || error.code === 'USER_DISABLED')
-      ) {
-        this.forgetSession(error.status === 401 ? '登录已失效，请重新登录。' : error.message)
-      }
-      throw error
+      this.handleAuthFailure(error, generation)
     }
   }
 

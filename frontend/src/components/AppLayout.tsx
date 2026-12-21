@@ -198,6 +198,18 @@ export function AppLayout({
   }, [])
 
   const warning = user ? connectionWarning : notice
+  const renderNavLink = ({ path, label, icon: Icon }: (typeof primaryLinks)[number]) => (
+    <NavLink
+      key={path}
+      to={path}
+      className={({ isActive }) => `nav-item ${isActive ? 'active' : ''}`}
+      title={collapsed ? label : undefined}
+      onClick={closeMenu}
+    >
+      <Icon size={15} strokeWidth={1.75} aria-hidden="true" />
+      <span className="nav-label">{label}</span>
+    </NavLink>
+  )
   return (
     <>
       <a className="skip-link" href="#main-content">
@@ -254,18 +266,7 @@ export function AppLayout({
               <Plus size={16} aria-hidden="true" />
               <span className="nav-label">新会话</span>
             </button>
-            {primaryLinks.map(({ path, label, icon: Icon }) => (
-              <NavLink
-                key={path}
-                to={path}
-                className={({ isActive }) => `nav-item ${isActive ? 'active' : ''}`}
-                title={collapsed ? label : undefined}
-                onClick={closeMenu}
-              >
-                <Icon size={15} strokeWidth={1.75} aria-hidden="true" />
-                <span className="nav-label">{label}</span>
-              </NavLink>
-            ))}
+            {primaryLinks.map(renderNavLink)}
           </nav>
           <section className="sidebar-sessions" aria-label="会话">
             {user && sessions(closeMenu)}
@@ -277,20 +278,7 @@ export function AppLayout({
           {user?.role === 'admin' && (
             <div className="nav-group">
               <div className="nav-heading">知识治理</div>
-              <nav className="nav-list">
-                {adminLinks.map(({ path, label, icon: Icon }) => (
-                  <NavLink
-                    key={path}
-                    to={path}
-                    className={({ isActive }) => `nav-item ${isActive ? 'active' : ''}`}
-                    title={collapsed ? label : undefined}
-                    onClick={closeMenu}
-                  >
-                    <Icon size={15} strokeWidth={1.75} aria-hidden="true" />
-                    <span className="nav-label">{label}</span>
-                  </NavLink>
-                ))}
-              </nav>
+              <nav className="nav-list">{adminLinks.map(renderNavLink)}</nav>
             </div>
           )}
         </div>

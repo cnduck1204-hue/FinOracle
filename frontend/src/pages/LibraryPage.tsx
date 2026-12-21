@@ -552,6 +552,21 @@ export function LibraryPage() {
   }
 
   const hasFilters = Boolean(q || category || tag || validity || hideRepealed || published)
+  const renderTags = (tags?: string[]) =>
+    tags && tags.length > 0 ? (
+      <div className="lib-card-tags">
+        {tags.map((item) => (
+          <button
+            key={item}
+            type="button"
+            className={`lib-tag-pill${tag === item ? ' active' : ''}`}
+            onClick={() => updateParams({ tag: tag === item ? null : item })}
+          >
+            #{item}
+          </button>
+        ))}
+      </div>
+    ) : null
 
   return (
     <>
@@ -814,20 +829,7 @@ export function LibraryPage() {
                         <ValidityTag status={doc.version.validity_status} />
                       </div>
 
-                      {doc.tags.length > 0 && (
-                        <div className="lib-card-tags">
-                          {doc.tags.map((item) => (
-                            <button
-                              key={item}
-                              type="button"
-                              className={`lib-tag-pill${tag === item ? ' active' : ''}`}
-                              onClick={() => updateParams({ tag: tag === item ? null : item })}
-                            >
-                              #{item}
-                            </button>
-                          ))}
-                        </div>
-                      )}
+                      {renderTags(doc.tags)}
 
                       <div className="lib-card-foot">
                         <div className="lib-card-meta">
@@ -947,20 +949,7 @@ export function LibraryPage() {
                         </div>
                       </div>
 
-                      {doc.tags && doc.tags.length > 0 && (
-                        <div className="lib-card-tags">
-                          {doc.tags.map((item) => (
-                            <button
-                              key={item}
-                              type="button"
-                              className={`lib-tag-pill${tag === item ? ' active' : ''}`}
-                              onClick={() => updateParams({ tag: tag === item ? null : item })}
-                            >
-                              #{item}
-                            </button>
-                          ))}
-                        </div>
-                      )}
+                      {renderTags(doc.tags)}
 
                       <div className="lib-card-foot">
                         <div className="lib-card-meta">
