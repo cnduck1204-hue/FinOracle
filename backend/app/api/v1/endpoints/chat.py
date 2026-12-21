@@ -25,6 +25,7 @@ from app.rag.pipelines import PipelineRegistry, get_pipeline_registry
 from app.schemas.chat import (
     ChatAnswerDelta,
     ChatAttachmentResponse,
+    ChatCardPlaceholder,
     ChatExecutionStep,
     ChatModelStep,
     ChatParagraph,
@@ -37,6 +38,7 @@ from app.schemas.chat import (
     ChatSessionList,
     ChatSessionSummary,
     ChatSessionUpdate,
+    ChatToolPreview,
     ChatToolStep,
     ChatTurnEnd,
     ChatVersionReference,
@@ -240,6 +242,14 @@ async def ask_stream(
                     if update.text.strip() and "first_delta" not in clock:
                         clock["first_delta"] = turn.elapsed_ms()
                     # Opting into reviewed frames does not suppress real deltas.
+                    if delivery == "checkpointed":
+                        continue
+                elif isinstance(update, ChatCardPlaceholder):
+                    event = "card_placeholder"
+                    if delivery == "checkpointed":
+                        continue
+                elif isinstance(update, ChatToolPreview):
+                    event = "tool_preview"
                     if delivery == "checkpointed":
                         continue
                 elif isinstance(update, ChatParagraph):

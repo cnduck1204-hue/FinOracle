@@ -128,6 +128,145 @@ _COMPLETE_UI_FENCE = re.compile(
 )
 
 
+_UI_FENCE_KIND_RE = re.compile(
+    r"^\s*(?:`{3,}|~{3,})[ \t]*(ui:[a-z0-9_-]{1,32})(?=[ \t\r\n]|\Z)", re.I
+)
+_PENDING_UI_KIND_RE = re.compile(
+    r"(?:^|\n) {0,3}(?P<fence>(?P<mark>[`~])(?P=mark){2,})[ \t]*(?P<kind>ui:[a-z0-9_-]{1,32})[ \t]*\r?\n",
+    re.I,
+)
+# Tier 2 structural cards stream partial JSON in draft mode with a clear
+# unverified-draft badge; Tier 1 (tool-backed) and Tier 3 (numeric/chart/matrix)
+# stay withheld behind a skeleton placeholder until delivery verification.
+STREAMABLE_UI_KINDS = frozenset(
+    {
+        "ui:checklist",
+        "ui:timeline",
+        "ui:comparison",
+        "ui:tier-list",
+        "ui:layers",
+        "ui:doc-card",
+        "ui:relation-cards",
+        "ui:quiz",
+    }
+)
+# Keep compliance-sensitive blocks and everything after them withheld until
+# final delivery so trailing prose never streams past a pending skeleton.
+HELD_DRAFT_UI_KINDS = frozenset({"ui:metric-cards", "ui:evidence-matrix"})
+# Unlike OPEN_MARKUP, do not hold ordinary JSON '[' array brackets; hold only
+# potential internal alias markers, tool tags, or trailing fence characters.
+_UI_STREAM_TAIL = re.compile(
+    r"(?:[\[［]{2}[^\[\]［］\n]{0,80}"
+    r"|[\[［](?:e[0-9a-z_]{0,80}|[^\[\]［］\n]{1,40}[，,、 \t:：]{1,12}e[0-9a-z_]{0,80})[\]］]?"
+    r"|(?<![0-9a-z_])e[0-9a-f]{0,16}[\]］]?"
+    r"|</?(?:[|｜]{1,2}(?:D(?:S(?:M)?)?)?)?"
+    r"|(?:^|\n) {0,3}(?:`{1,}|~{1,})[ \t]*\r?)\Z",
+    re.I,
+)
+
+
+def _ui_fence_kind(text: str) -> str:
+    match = _UI_FENCE_KIND_RE.match(text)
+    return match[1].lower() if match else "ui:unknown"
+
+
+def pending_ui_card_kind(pending: str) -> str | None:
+    """Return the normalized ui:* kind when an open fence header is complete."""
+    if not pending:
+        return None
+    match = _PENDING_UI_KIND_RE.search(pending)
+    return match["kind"].lower() if match else None
+
+
+def sanitize_deadline_span(card: dict) -> dict:
+    """Return the canonical sanitized span deadline payload."""
+    return {
+        "mode": "span",
+        "title": "日期测算",
+        "start_date": card["start_date"],
+        "end_date": card["end_date"],
+        "note": "仅展示测算日期，请另行核实起算依据及适用条件。",
+    }
+
+
+def tool_preview_payload(name: str, result: dict) -> tuple[str, dict] | None:
+    """Extract an ephemeral preview card directly from a successful tool result."""
+    if result.get("error") or result.get("missing_basis"):
+        return None
+    widget = result.get("widget")
+    if not isinstance(widget, dict) or not widget:
+        return None
+    if name == "compare_document_versions":
+        return "ui:version-diff", widget
+    if name == "calculate_regulatory_ratio":
+        widget_type = result.get("widget_type")
+        if widget_type == "ui:calculator":
+            return "ui:calculator", widget
+        if widget_type == "ui:deadline" and widget.get("mode") == "span":
+            return "ui:deadline", sanitize_deadline_span(widget)
+    return None
+
+
+def split_draft_stream(
+    text: str, active_ui_fence: tuple[str, str] | None = None
+) -> tuple[str, str, tuple[str, str] | None]:
+    """Stream prose and Tier 2 structural ui:* JSON incrementally while hiding internal aliases."""
+    _reject_tool_protocol(text)
+    chunks: list[str] = []
+    remaining = text
+    while remaining:
+        if active_ui_fence is not None:
+            _kind, fence = active_ui_fence
+            mark = fence[0]
+            close_re = re.compile(
+                rf"(?:^|\n) {{0,3}}{re.escape(mark)}{{{len(fence)},}}[ \t]*\r?\n"
+            )
+            if close_match := close_re.search(remaining):
+                part = remaining[: close_match.end()]
+                chunks.append(hide_aliases(_HTML_SPAN_TAG.sub("", part)))
+                remaining = remaining[close_match.end() :]
+                active_ui_fence = None
+                continue
+            tail = _UI_STREAM_TAIL.search(remaining)
+            safe = remaining[: tail.start()] if tail else remaining
+            chunks.append(hide_aliases(_HTML_SPAN_TAG.sub("", safe)))
+            return "".join(chunks), tail[0] if tail else "", active_ui_fence
+
+        first_header = _PENDING_UI_KIND_RE.search(remaining)
+        if first_header:
+            first_kind = first_header["kind"].lower()
+            if first_kind in HELD_DRAFT_UI_KINDS:
+                prefix_visible, prefix_pending = split_stream_text(
+                    remaining[: first_header.start()]
+                )
+                chunks.append(prefix_visible)
+                return (
+                    "".join(chunks),
+                    prefix_pending + remaining[first_header.start() :],
+                    None,
+                )
+            if first_kind in STREAMABLE_UI_KINDS:
+                prefix_visible, prefix_pending = split_stream_text(
+                    remaining[: first_header.start()]
+                )
+                chunks.append(prefix_visible)
+                chunks.append(
+                    hide_aliases(
+                        _HTML_SPAN_TAG.sub(
+                            "", prefix_pending + remaining[first_header.start() : first_header.end()]
+                        )
+                    )
+                )
+                active_ui_fence = (first_kind, first_header["fence"])
+                remaining = remaining[first_header.end() :]
+                continue
+
+        visible, pending = split_stream_text(remaining)
+        chunks.append(visible)
+        return "".join(chunks), pending, None
+    return "".join(chunks), "", active_ui_fence
+
+
 def _reject_tool_protocol(text: str) -> None:
     if _TOOL_TAG.search(text):
         raise ValueError("Tool protocol in assistant text")
@@ -172,6 +311,7 @@ class TurnEvidence:
     sources: dict[str, dict] = field(default_factory=dict)
     calculations: list[CalculationFact] = field(default_factory=list)
     calculation_cards: list[tuple[str, dict]] = field(default_factory=list)
+    blocked_calculation_card_keys: set[tuple[str, str]] = field(default_factory=set)
     question_values: set[tuple[Decimal, str]] = field(default_factory=set)
     has_diff: bool = False
     queried: bool = False
@@ -209,7 +349,15 @@ class TurnEvidence:
                 "ui:calculator",
                 "ui:deadline",
             ) and result.get("widget"):
-                self.calculation_cards.append((result["widget_type"], result["widget"]))
+                card_kind = result["widget_type"]
+                card = result["widget"]
+                self.calculation_cards.append((card_kind, card))
+                if missing:
+                    card_key = (
+                        card_kind,
+                        json.dumps(card, sort_keys=True, ensure_ascii=False),
+                    )
+                    self.blocked_calculation_card_keys.add(card_key)
         for key in ("relations", "related_articles", "repealed_documents", "changes"):
             if key in result:
                 result[key] = [
@@ -345,7 +493,7 @@ class CandidateBlock:
         return "\n".join(lines)
 
 
-def _markdown_blocks(text: str) -> list[str]:
+def _markdown_blocks(text: str, *, dropped_ui: list[str] | None = None) -> list[str]:
     blocks, lines = [], []
     fence = ""
     for line in text.strip("\r\n").splitlines():
@@ -375,7 +523,10 @@ def _markdown_blocks(text: str) -> list[str]:
     if fence:
         first_line = lines[0].strip() if lines else ""
         if re.match(r"^(?:`{3,}|~{3,})[ \t]*ui:", first_line, re.IGNORECASE):
-            logger.info("chat_delivery_unclosed_ui_fence_dropped")
+            kind = _ui_fence_kind(first_line)
+            if dropped_ui is not None:
+                dropped_ui.append(kind)
+            logger.info("chat_delivery_unclosed_ui_fence_dropped kind=%s", kind)
         else:
             lines.append(fence)
             blocks.append("\n".join(lines))
@@ -514,13 +665,7 @@ def _calculation_card(kind: str, payload: dict, evidence: TurnEvidence) -> dict 
         if span:
             # Neither the tool's generic note nor a rewritten caption proves
             # the legal trigger or exceptions for this particular scenario.
-            return {
-                "mode": "span",
-                "title": "日期测算",
-                "start_date": card["start_date"],
-                "end_date": card["end_date"],
-                "note": "仅展示测算日期，请另行核实起算依据及适用条件。",
-            }
+            return sanitize_deadline_span(card)
         return card
     return equivalents[0] if len(equivalents) == 1 else None
 
@@ -539,8 +684,9 @@ def _widget_ids(markdown: str, evidence: TurnEvidence) -> tuple[str, ...]:
     items = payload.get("items") if is_card else None
     for item in items if isinstance(items, list) else [payload]:
         title = item.get("title") if is_card and isinstance(item, dict) else None
-        for article in _ARTICLE.findall("\n".join(_iter_json_strings(item))):
-            matches = by_article.get(article_label(article), [])
+        joined = "\n".join(_iter_json_strings(item))
+        for match in _ARTICLE.finditer(joined):
+            matches = by_article.get(article_label(match[0]), [])
             if title:
                 matches = [
                     alias
@@ -549,13 +695,63 @@ def _widget_ids(markdown: str, evidence: TurnEvidence) -> tuple[str, ...]:
                     and _title_key(evidence.sources[alias].get("document", title) or "")
                     == _title_key(title)
                 ]
+            elif len(matches) > 1:
+                prefix = joined[max(0, match.start() - 24) : match.start()].rstrip(
+                    " \t》」』\"'）)"
+                )
+                hint = re.search(r"([\u4e00-\u9fff]{2,20})$", prefix)
+                if hint:
+                    hint_key = _title_key(hint[1])
+                    narrowed = [
+                        alias
+                        for alias in matches
+                        if hint_key
+                        in _title_key(evidence.sources[alias].get("document") or "")
+                    ]
+                    if len(narrowed) == 1:
+                        matches = narrowed
             if len(matches) == 1 and matches[0] not in aliases:
                 aliases.append(matches[0])
     return tuple(aliases)
 
 
+def _auto_calculation_card(
+    evidence: TurnEvidence,
+) -> tuple[str, dict, str | None] | None:
+    """Select a unique, basis-complete tool card safe for automatic append."""
+    if not evidence.calculation_cards:
+        return None
+    unique: dict[tuple[str, str], tuple[str, dict]] = {}
+    for kind, card in evidence.calculation_cards:
+        key = (kind, json.dumps(card, sort_keys=True, ensure_ascii=False))
+        unique.setdefault(key, (kind, card))
+    if len(unique) != 1:
+        logger.info(
+            "chat_delivery_calc_card_skipped reason=multiple_cards count=%d",
+            len(unique),
+        )
+        return None
+    card_key, (kind, card) = next(iter(unique.items()))
+    if card_key in evidence.blocked_calculation_card_keys:
+        logger.info(
+            "chat_delivery_calc_card_skipped kind=%s reason=missing_basis", kind
+        )
+        return None
+    if kind == "ui:calculator":
+        calc_kind = card.get("kind") if isinstance(card.get("kind"), str) else None
+        return kind, card, calc_kind
+    if kind == "ui:deadline" and card.get("mode") == "span":
+        # Keep the same sanitized wording as _calculation_card() so unverified
+        # labels or notes never leak onto the auto-appended span card.
+        return kind, sanitize_deadline_span(card), "span"
+    logger.info(
+        "chat_delivery_calc_card_skipped kind=%s reason=requires_review", kind
+    )
+    return None
+
+
 def _candidate_blocks(
-    text: str, evidence: TurnEvidence
+    text: str, evidence: TurnEvidence, *, dropped_ui: list[str] | None = None
 ) -> tuple[list[CandidateBlock], bool]:
     if not isinstance(text, str) or not text.strip() or len(text) > 16_000:
         raise ValueError("Invalid assistant message")
@@ -566,7 +762,7 @@ def _candidate_blocks(
     blocks = []
     rejected = False
     table_index = None
-    for index, markdown in enumerate(_markdown_blocks(text)):
+    for index, markdown in enumerate(_markdown_blocks(text, dropped_ui=dropped_ui)):
         if match := _COMPLETE_UI_FENCE.fullmatch(markdown):
             # React Markdown accepts case, spaces and tilde variants. Canonicalize
             # only the envelope; never parse/re-encode unverified JSON here.
@@ -576,11 +772,19 @@ def _candidate_blocks(
                 markdown = f"```{kind}\n{body}\n```"
             markdown = normalize_aliases(markdown)
             widget_ids = _widget_ids(markdown, evidence)
-            if (
-                len(widget_ids) > 20
-                or any(marker not in evidence.sources for marker in widget_ids)
-                or "[[e" in _MARKER.sub("", markdown)
-            ):
+            reason = (
+                "too_many_markers"
+                if len(widget_ids) > 20
+                else "unknown_marker"
+                if any(marker not in evidence.sources for marker in widget_ids)
+                else "malformed_marker"
+                if "[[e" in _MARKER.sub("", markdown)
+                else None
+            )
+            if reason is not None:
+                logger.info(
+                    "chat_delivery_ui_fence_rejected kind=%s reason=%s", kind, reason
+                )
                 rejected = True
                 continue
             blocks.append(CandidateBlock(markdown, widget_ids))
@@ -670,6 +874,13 @@ _REPEALED_CLAIM = re.compile(
 )
 _HEADING_LINE = re.compile(r"^\s*(#{1,6})\s+\S[^\n]*\Z")
 _DANGLING_LEAD_IN = re.compile(r"^[^\n]{1,45}[：:]\s*\Z")
+_DEDUCTIVE_TAIL = re.compile(
+    r"^(?:因此|所以|也就是说|换言之|换句话说|据此|由此可见|由此|故而|简言之|综上)[，,]"
+)
+_NEW_RULE_CLAIM = re.compile(
+    r"豁免|例外|除外|但书|另有|另行|另需|补充规定|特别规定|处罚|罚款|罚金|另须|必须|应当|义务"
+    r"|\d+(?:\.\d+)?\s*％"
+)
 
 
 _MARKER_GROUP = re.compile(rf"(?:{_MARKER.pattern}[ \t]*)+")
@@ -910,6 +1121,69 @@ def _item_warning(claim: str, source: dict, content: str) -> str | None:
     return None
 
 
+_GENERIC_DOC_SHORTS = frozenset({"规定", "办法", "条例", "规则", "细则"})
+_CASE_VALUE_CONTEXT = re.compile(
+    r"(?:题设|用户提供|题中给出|已知(?:输入|条件)?|假设|本例|本题|本笔|您提供|你提供)"
+)
+_CASE_ENTITY_REF = re.compile(
+    r"(?:Q[1-4]|第[一二三四]季度|甲|乙|丙|该公司|本公司|本笔|上述|三条数据|三家)"
+)
+_STATUTORY_VALUE_PREFIX = re.compile(
+    r"(?:不得低于|不低于|低于|高于|超过|不少于|至少|至多|不超过|"
+    r"上限|下限|最低(?:要求|比例)?|监管(?:要求|底线|标准)?|法定(?:要求|标准|下限|上限)?|"
+    r"规定|要求|除外|阈值|标准)(?:为|是|:|：|[（(])?\s*$"
+)
+_FLOOR_PREFIX = re.compile(r"(?:最低(?:资本)?(?:要求|比例)|不得低于)[^。；，,、\n]{0,12}$")
+
+
+def _is_case_value_context(prefix: str) -> bool:
+    """True only when a value restates a user-provided case input, not a statutory rule."""
+    clause = _SENTENCE_SPLIT.split(prefix)[-1]
+    if _STATUTORY_VALUE_PREFIX.search(clause):
+        return False
+    return bool(_CASE_VALUE_CONTEXT.search(clause) or _CASE_ENTITY_REF.search(clause))
+
+
+def _turn_other_quantities(
+    sources: list[dict], turn_sources: dict[str, dict] | None
+) -> dict[str, set[Decimal]]:
+    if not turn_sources:
+        return {}
+    cited_contents = {s.get("content") or "" for s in sources}
+    other: dict[str, set[Decimal]] = {}
+    for src in turn_sources.values():
+        raw = src.get("content") or ""
+        if not raw or raw in cited_contents:
+            continue
+        for val, unit in _QUANTITY.findall(unicodedata.normalize("NFKC", raw)):
+            other.setdefault(unit, set()).add(Decimal(val))
+    return other
+
+
+def _distinct_source_pct_sum(sources: list[dict], number: Decimal) -> bool:
+    if len(sources) < 2:
+        return False
+    per_source: list[set[Decimal]] = []
+    for src in sources:
+        raw = src.get("content") or ""
+        if not raw:
+            continue
+        pcts = {
+            Decimal(val)
+            for val, unit in _QUANTITY.findall(unicodedata.normalize("NFKC", raw))
+            if unit == "%"
+        }
+        if pcts:
+            per_source.append(pcts)
+    return any(
+        a + b == number
+        for i in range(len(per_source))
+        for j in range(i + 1, len(per_source))
+        for a in per_source[i]
+        for b in per_source[j]
+    )
+
+
 def _source_warnings(
     claim: str,
     sources: list[dict],
@@ -917,20 +1191,39 @@ def _source_warnings(
     widget: bool,
     facts: tuple[CalculationFact, ...] = (),
     question_values: set[tuple[Decimal, str]] | None = None,
+    turn_sources: dict[str, dict] | None = None,
 ) -> Iterator[str]:
     claim = unicodedata.normalize("NFKC", claim)
     content = "\n".join(s.get("content") or "" for s in sources)
+    normalized_content: str | None = None
+
+    def _normalized_content() -> str:
+        nonlocal normalized_content
+        if normalized_content is None:
+            normalized_content = unicodedata.normalize("NFKC", content)
+        return normalized_content
+
     articles = {
         article_label(label)
         for src in sources
         for label in (src.get("article") or "", *src.get("diff_articles", ()))
         if label
     }
+    cross_refs_loaded = False
     for match in _ARTICLE.finditer(claim):
-        if article_label(match[0]) not in articles and not _is_negated_article_mention(
-            claim, match
-        ):
-            yield f"“{match[0]}”未匹配所引条文，请核对条号。"
+        label = article_label(match[0])
+        if label not in articles and not _is_negated_article_mention(claim, match):
+            if not cross_refs_loaded and content:
+                # Include article labels explicitly cross-referenced in the cited text
+                # itself (e.g. "除应当具备本条例第九条规定的条件外"), without exempting
+                # unrelated or hallucinated article numbers.
+                articles.update(
+                    article_label(ref)
+                    for ref in _ARTICLE.findall(_normalized_content())
+                )
+                cross_refs_loaded = True
+            if label not in articles:
+                yield f"“{match[0]}”未匹配所引条文，请核对条号。"
 
     numbers = "\n".join(s.get("document_number") or "" for s in sources)
     if mentioned := _DOCUMENT_NUMBER.findall(claim):
@@ -945,12 +1238,18 @@ def _source_warnings(
         if (
             titles
             and title_key not in titles
-            # A short national-law title is not a different statute. Never apply
-            # this exemption to version resolution, suffixes or document lookup.
+            # A short national-law title is not a different statute. Also allow a
+            # bare type noun (e.g. 《规定》) only when a single cited document
+            # ends with that exact noun (never matching trial suffixes like（试行）).
             and not (
                 title.endswith("法")
                 and len(title) >= 3
                 and "中华人民共和国" + title_key in titles
+            )
+            and not (
+                len(titles) == 1
+                and title in _GENERIC_DOC_SHORTS
+                and next(iter(titles)).endswith(title_key)
             )
         ):
             if content_title_key is None:
@@ -961,13 +1260,6 @@ def _source_warnings(
     if widget or not content.strip():
         return
     # 仅比对同单位的明示数值，不据此判定推算、换算或中文数字的正误。
-    normalized_content: str | None = None
-
-    def _normalized_content() -> str:
-        nonlocal normalized_content
-        if normalized_content is None:
-            normalized_content = unicodedata.normalize("NFKC", content)
-        return normalized_content
 
     if (
         len(sources) == 1
@@ -982,6 +1274,7 @@ def _source_warnings(
         quantities: dict[str, set[Decimal]] = {}
         for value, unit in _QUANTITY.findall(_normalized_content()):
             quantities.setdefault(unit, set()).add(Decimal(value))
+        other_quantities: dict[str, set[Decimal]] | None = None
         for match in claim_quantities:
             value, unit = match.groups()
             number = Decimal(value)
@@ -991,12 +1284,10 @@ def _source_warnings(
             if (
                 calculated is None
                 and question_values
-                and re.search(
-                    r"(?:题设|用户提供|题中给出|已知输入)(?:为|是|:)?\s*$",
-                    claim[: match.start()],
-                )
+                and (number, unit) in question_values
+                and _is_case_value_context(claim[: match.start()])
             ):
-                calculated = (number, unit) in question_values
+                calculated = True
             if calculated is True or (
                 calculated is None and number in quantities.get(unit, ())
             ):
@@ -1006,6 +1297,32 @@ def _source_warnings(
                 or unit in quantities
                 or any(f.unit == unit for f in facts)
             ):
+                if calculated is None:
+                    if other_quantities is None:
+                        other_quantities = _turn_other_quantities(sources, turn_sources)
+                    if number in other_quantities.get(unit, ()):
+                        # Keep hard withdrawal (a number from another article still
+                        # mis-attributes the claim), while telling the user it exists
+                        # elsewhere in this turn's evidence.
+                        yield f"“{value}{unit}”未匹配引用或测算结果（见于本轮其他已取依据），请核对引用标记。"
+                        continue
+                    if (
+                        unit == "%"
+                        and not _FLOOR_PREFIX.search(claim[: match.start()])
+                        and (
+                            (
+                                other_quantities.get("%")
+                                and any(
+                                    a + b == number
+                                    for a in quantities.get("%", ())
+                                    for b in other_quantities["%"]
+                                )
+                            )
+                            or _distinct_source_pct_sum(sources, number)
+                        )
+                    ):
+                        yield f"“{value}{unit}”未直接见于当前所引条文，请核对叠加计算及引用标记。"
+                        continue
                 yield f"“{value}{unit}”未匹配引用或测算结果，请核对数值或推算依据。"
     if len(sources) == 1 and named_floor_conflict(claim, sources[0]):
         yield "资本指标与原文对应项的最低要求不一致。"
@@ -1013,7 +1330,7 @@ def _source_warnings(
         if strict_boundary(claim, content):
             yield "原文要求严格超过，不能把等于门槛也算在内。"
     obligation = _NEGATED_MANDATORY.sub("", _QUOTED_PHRASE.sub("", claim))
-    if _CLAIM_MANDATORY.search(obligation):
+    if len(sources) == 1 and _CLAIM_MANDATORY.search(obligation):
         norm = _normalized_content()
         if _PERMISSIVE.search(norm) and not _SOURCE_MANDATORY.search(norm):
             yield "条文原文为授权性表述，答复中有强制性措辞，请核对适用条件。"
@@ -1116,6 +1433,26 @@ def _scoped_claims(
             yield sentence, scoped or markers
 
 
+def _is_harmless_uncited_claim(claim: str, *, has_block_citations: bool) -> bool:
+    stripped = claim.strip()
+    if not stripped or _HEADING_LINE.match(stripped):
+        return True
+    if any(
+        pattern.search(stripped)
+        for pattern in (
+            _ARTICLE,
+            _DOCUMENT_NUMBER,
+            _DOCUMENT_TITLE,
+            _QUANTITY,
+            _NEW_RULE_CLAIM,
+        )
+    ):
+        return False
+    if _DANGLING_LEAD_IN.match(stripped):
+        return True
+    return has_block_citations and _DEDUCTIVE_TAIL.match(stripped) is not None
+
+
 def _audit_warnings(
     block: CandidateBlock, evidence: TurnEvidence, numbers: dict[str, int] | None = None
 ) -> list[str]:
@@ -1160,7 +1497,9 @@ def _audit_warnings(
         ):
             notes.append("行业经验数值缺少统计来源，请另核对样本、期间与口径。")
         if not markers and not block.is_ui_widget:
-            if evidence.sources and not _HEADING_LINE.match(claim.strip()):
+            if evidence.sources and not _is_harmless_uncited_claim(
+                claim, has_block_citations=bool(block.evidence_ids)
+            ):
                 notes.append("部分正文未标注制度引用，请单独核对。")
             continue
         sources = [evidence.sources[m] for m in markers]
@@ -1203,6 +1542,7 @@ def _audit_warnings(
             widget=block.is_ui_widget,
             facts=facts,
             question_values=evidence.question_values,
+            turn_sources=evidence.sources,
         ):
             notes.append(f"{refs} {warning}" if refs else warning)
     return list(dict.fromkeys(notes))
@@ -1483,7 +1823,8 @@ async def deliver(
     evidence: TurnEvidence,
     session: AsyncSession,
 ) -> tuple[list[ChatParagraph], ChatResponse]:
-    blocks, missing = _candidate_blocks(text, evidence)
+    dropped_ui: list[str] = []
+    blocks, missing = _candidate_blocks(text, evidence, dropped_ui=dropped_ui)
     evidence.question_values = {
         (Decimal(value), unit)
         for value, unit in _QUANTITY.findall(
@@ -1605,6 +1946,9 @@ async def deliver(
         if block.is_ui_widget:
             # 对比卡只接受工具给出的版本和原文，忽略模型抄写或自造的卡片。
             if block.markdown.lstrip(" `").startswith("ui:version-diff"):
+                logger.info(
+                    "chat_delivery_ui_widget_rejected kind=ui:version-diff reason=model_draft_ignored"
+                )
                 missing |= not context.diff_widgets
                 continue
             kind = block.markdown.splitlines()[0].strip().lstrip("`~").strip().lower()
@@ -1612,6 +1956,10 @@ async def deliver(
                 if cited_rates is None:
                     cited_rates = _cited_rates(blocks, fresh)
                 if _unbound_metric_rates(block, cited_rates, fresh):
+                    logger.info(
+                        "chat_delivery_ui_widget_rejected kind=%s reason=unbound_metric_rates",
+                        kind,
+                    )
                     note = "指标卡中的百分比未能与本轮带引用的正文及原文对应，未展示该卡片。"
                     soft_warnings.append(note)
                     paragraphs.append(ChatParagraph(text=note, citations=[]))
@@ -1622,6 +1970,10 @@ async def deliver(
                     kind, _widget_payload(block.markdown, strict=True), evidence
                 )
                 if card is None:
+                    logger.info(
+                        "chat_delivery_ui_widget_rejected kind=%s reason=tool_mismatch",
+                        kind,
+                    )
                     name = "测算" if kind == "ui:calculator" else "期限"
                     note = f"{name}卡片与本轮工具结果不匹配，未展示；请复核正文中的数值、单位和期间。"
                     soft_warnings.append(note)
@@ -1632,6 +1984,10 @@ async def deliver(
                 verified_cards.add(markdown)
                 block = CandidateBlock(markdown, _widget_ids(markdown, evidence))
             if not evidence.sources and _unsupported_matrix(block):
+                logger.info(
+                    "chat_delivery_ui_widget_rejected kind=%s reason=unsupported_matrix",
+                    kind,
+                )
                 missing = True
                 _pop_dangling_lead_in(paragraphs)
                 continue
@@ -1692,10 +2048,41 @@ async def deliver(
             paragraphs.append(card)
     if not paragraphs:
         return [], insufficient()
+    # Auto-append a unique, basis-complete calculator or retention-span card when
+    # the model followed the prompt and omitted the UI fence. Skip if any card
+    # or fence failed validation, citations are partial, or a conflict exists.
+    if (
+        evidence.calculation_cards
+        and not (rejected_card or dropped_ui or missing or citations.partial)
+        and not any(c.state == "conflict" for c in checks)
+    ):
+        if selected := _auto_calculation_card(evidence):
+            kind, card, calc_kind = selected
+            if not any(
+                p.text.lstrip().startswith(f"```{kind}\n") for p in paragraphs
+            ):
+                widget = f"```{kind}\n{json.dumps(card, ensure_ascii=False)}\n```"
+                verified_cards.add(widget)
+                paragraphs.append(ChatParagraph(text=widget, citations=[]))
+                logger.info(
+                    "chat_delivery_calc_card_auto_appended kind=%s calc_kind=%s",
+                    kind,
+                    calc_kind or "",
+                )
+    elif evidence.calculation_cards:
+        logger.info(
+            "chat_delivery_calc_card_skipped reason=delivery_guard count=%d",
+            len(evidence.calculation_cards),
+        )
     # Marker cleanup or a malformed outer code block can expose a new fence.
     # Trust only whole paragraphs produced by the successful binding above.
     for paragraph in paragraphs:
         if paragraph.text not in verified_cards and _CARD_OPEN.search(paragraph.text):
+            kind = _ui_fence_kind(_CARD_OPEN.search(paragraph.text)[0])
+            logger.info(
+                "chat_delivery_ui_widget_rejected kind=%s reason=unverified_card_downgraded",
+                kind,
+            )
             paragraph.text = _CARD_OPEN.sub("```json", paragraph.text)
             rejected_card = True
             soft_warnings.append("测算卡片格式异常，未核验内容仅按普通代码展示。")

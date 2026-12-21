@@ -14,7 +14,12 @@ import httpx
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agent.context import SYSTEM_PROMPT, ChatContext, history_hints
-from app.agent.delivery import TurnEvidence, deliver, split_stream_text
+from app.agent.delivery import (
+    TurnEvidence,
+    deliver,
+    pending_ui_card_kind,
+    split_draft_stream,
+)
 from app.agent.tools import (
     TOOL_DEFINITIONS,
     ChatTools,
@@ -36,6 +41,7 @@ from app.rag.pipelines import PipelineRegistry
 from app.repositories.documents import DocumentVersionRepository
 from app.schemas.chat import (
     ChatAnswerDelta,
+    ChatCardPlaceholder,
     ChatModelStep,
     ChatParagraph,
     ChatProgress,
@@ -60,6 +66,7 @@ ChatUpdate = (
     | ChatModelStep
     | ChatToolStep
     | ChatAnswerDelta
+    | ChatCardPlaceholder
     | ChatParagraph
     | ChatResponse
 )
@@ -318,6 +325,8 @@ async def _run_turn(
     ) as frames:
         for_tools = False
         pending_markup = ""
+        pending_card_kind: str | None = None
+        active_ui_fence: tuple[str, str] | None = None
         async for frame in frames:
             event = frame["type"]
             if "dsh_first_frame" not in clock:
@@ -399,6 +408,10 @@ async def _run_turn(
             elif event == "start":
                 for_tools = False
                 pending_markup = ""
+                active_ui_fence = None
+                if pending_card_kind is not None:
+                    pending_card_kind = None
+                    yield ChatCardPlaceholder(kind=None)
                 model_calls += 1
                 model_started = time.perf_counter()
                 if "attempt" in frame:
@@ -423,11 +436,21 @@ async def _run_turn(
                 )
                 yield ChatModelStep(attempt=frame["attempt"], state=frame["state"])
             elif event == "text":
-                text, pending_markup = split_stream_text(pending_markup + frame["text"])
+                text, pending_markup, active_ui_fence = split_draft_stream(
+                    pending_markup + frame["text"], active_ui_fence
+                )
                 if text:
                     if ttft_ms is None:
                         ttft_ms = (time.perf_counter() - turn_started) * 1000
                     yield ChatAnswerDelta(text=text)
+                next_card_kind = (
+                    None
+                    if active_ui_fence is not None
+                    else pending_ui_card_kind(pending_markup)
+                )
+                if next_card_kind != pending_card_kind:
+                    pending_card_kind = next_card_kind
+                    yield ChatCardPlaceholder(kind=next_card_kind)
             elif event == "done":
                 clock["review_start"] = turn.elapsed_ms()
                 paragraphs, response = await deliver(

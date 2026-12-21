@@ -125,6 +125,20 @@ class ChatAnswerDelta(BaseModel):
     text: str
 
 
+class ChatCardPlaceholder(BaseModel):
+    """Ephemeral hint emitted while an unclosed ui:* card fence is streaming."""
+
+    kind: str | None = None
+
+
+class ChatToolPreview(BaseModel):
+    """Ephemeral preview emitted from a tool receipt (never persisted)."""
+
+    tool_id: str
+    kind: Literal["ui:version-diff", "ui:calculator", "ui:deadline"]
+    spec: dict | None = None
+
+
 class VerifiedSummary(BaseModel):
     """Only constructed by the source-bound deterministic delivery path."""
 

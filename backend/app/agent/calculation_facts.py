@@ -116,13 +116,27 @@ def calculation_facts(
                 yield CalculationFact(kind, "combined", limit, "%", marker, name)
                 if inputs.get("rwa") and inputs.get(name) is not None:
                     rwa = Decimal(str(inputs["rwa"]))
-                    gap = max(
-                        Decimal(0), rwa * limit / 100 - Decimal(str(inputs[name]))
-                    )
+                    numerator = Decimal(str(inputs[name]))
+                    gap = max(Decimal(0), rwa * limit / 100 - numerator)
                     yield CalculationFact(kind, "gap", gap, unit, marker, name)
                     yield CalculationFact(
                         kind, "gap", gap * 100 / rwa, "个百分点", marker, name
                     )
+                    if metric.get("minimum_pct") is not None:
+                        minimum = Decimal(str(metric["minimum_pct"]))
+                        min_gap = rwa * minimum / 100 - numerator
+                        if min_gap > 0:
+                            yield CalculationFact(
+                                kind, "min_gap", min_gap, unit, marker, name
+                            )
+                            yield CalculationFact(
+                                kind,
+                                "min_gap",
+                                min_gap * 100 / rwa,
+                                "个百分点",
+                                marker,
+                                name,
+                            )
 
 
 def deadline_warnings(claim: str, facts: tuple[CalculationFact, ...]) -> Iterator[str]:
@@ -201,17 +215,18 @@ def matches_calculation(
             )
     if not facts:
         return None
+    clause = re.split(r"[。；;：:！？!?\n]", before)[-1]
     if re.search(
         r"(?:上限|下限|期限|阈值|标准|最低(?:要求|比例)?|超过|至少|至多|不满|大于|小于|[<>≤≥])(?:为|是|:)?$",
-        before,
+        clause,
     ) or re.match(
         r"(?:内|以内|以上|以下|(?:为|是|即)(?:法定)?(?:上限|阈值|期限|标准))", after
     ):
         return None
-    if re.search(r"(?:逾期|拖欠|天数)(?:了|为|是|仅|:)?$", before) or (
+    if re.search(r"(?:逾期|拖欠|天数)(?:了|为|是|仅|:)?$", clause) or (
         unit == "天"
         and (
-            re.search("(?:本例|本案|实际|测算)$", before)
+            re.search("(?:本例|本案|实际|测算)$", clause)
             or re.match("在|属于|处于|落在|未超过|不超过", after)
         )
     ):
@@ -220,31 +235,71 @@ def matches_calculation(
         role = (
             "gap"
             if unit == "个百分点"
-            or re.search(r"(缺口|差|不足|补足|补充)[^,。;]{0,10}$", before)
+            or re.search(r"(缺口|差|不足|补足|补充)[^,。;]{0,10}$", clause)
             else "input"
         )
         relevant = [f for f in facts if f.unit in _MONEY or f.unit == "个百分点"]
         if relevant:
-            relevant = [f for f in relevant if f.role == role]
+            if (
+                role == "gap"
+                and re.search(r"最低(?:资本)?(?:要求|比例)|基础", clause)
+                and not re.search(r"储备|缓冲|附加|合计|含储备", clause)
+            ):
+                relevant = [f for f in relevant if f.role == "min_gap"] or [
+                    f for f in relevant if f.role == "gap"
+                ]
+            else:
+                relevant = [f for f in relevant if f.role == role]
             if not relevant:
                 return False
     elif unit == "%":
         relevant = [f for f in facts if f.unit == unit]
         if (
-            not re.search("实际|测算", before)
-            and re.search("含储备|合计|加总|含缓冲|加储备", before)
-            and not re.search(r"储备(?:资本)?(?:要求)?(?:为|是)?$", before)
+            not re.search("实际|测算", clause)
+            and re.search(
+                r"含储备|合计|加总|含缓冲|加储备|储备(?:资本)?(?:要求)?后(?:为|是|达)?",
+                clause,
+            )
+            and not re.search(r"储备(?:资本)?(?:要求)?(?:为|是)?$", clause)
         ):
             relevant = [f for f in relevant if f.role == "combined"]
-        elif re.search("实际|测算|计算|=", before):
+        elif re.search("实际|测算|计算|=", clause):
             relevant = [f for f in relevant if f.role == "result"]
+        elif (
+            not re.search(
+                r"(?:不得低于|不低于|低于|高于|超过|不少于|至少|至多|不超过|"
+                r"上限|下限|阈值|标准|监管要求|监管底线|重点核查|最低|[<>≤≥])(?:为|是|:)?$",
+                clause,
+            )
+            and re.search(
+                r"(?:本公司|该公司|本行|该行|本例|两项|三项|甲公司|乙公司|分别|结果|得出|折合|达到|核算出)",
+                clause,
+            )
+        ):
+            results = [f for f in relevant if f.role == "result"]
+            label_text = re.sub(
+                r"由(?:核心一级|一级|二级|其他一级)资本(?:工具|来)?满足", "", clause
+            )
+            labels = _METRIC.findall(re.split(r"[、,，。;；]", label_text)[-1])
+            claimed = Decimal(number)
+            if any(
+                (not labels or not f.metric or f.metric == _KEYS[labels[-1]])
+                and f.unit == unit
+                and (f.value == claimed or f.exact == claimed)
+                for f in results
+            ):
+                return True
+            return None
         else:
             return None
     else:
         return None
     if not relevant:
         return None
-    labels = _METRIC.findall(re.split("[、,。;]", before)[-1])
+    label_text = re.sub(
+        r"由(?:核心一级|一级|二级|其他一级)资本(?:工具|来)?满足", "", clause
+    )
+    labels = _METRIC.findall(re.split(r"[、,，。;；]", label_text)[-1])
     claimed = Decimal(number)
     return any(
         (not labels or not f.metric or f.metric == _KEYS[labels[-1]])
