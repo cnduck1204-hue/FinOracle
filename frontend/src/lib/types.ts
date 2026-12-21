@@ -568,12 +568,20 @@ export type ChatParagraph = Omit<ChatAnswerContent, 'answer'> & {
   status?: 'answered'
 }
 
+export interface ChatToolPreview {
+  tool_id: string
+  kind: 'ui:version-diff' | 'ui:calculator' | 'ui:deadline'
+  spec: Record<string, unknown> | null
+}
+
 export type ChatStreamUpdate =
   | { type: 'turn'; turn_id: string }
   | { type: 'progress'; stage: 'retrieving' | 'generating' }
   | { type: 'model'; step: ChatModelStep }
   | { type: 'tool'; step: ChatToolStep }
   | { type: 'answer_delta'; text: string }
+  | { type: 'card_placeholder'; kind: string | null }
+  | ({ type: 'tool_preview' } & ChatToolPreview)
   | ChatParagraph
 
 export type FavoriteKind = 'qa' | 'chunk' | 'link'

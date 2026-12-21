@@ -51,8 +51,11 @@ import type {
 import { useResource } from '../lib/useResource'
 import {
   ChatWidgetBlock,
+  cardSkeletonLabel,
   hasMatchingCapitalTable,
+  parsePartialWidgetBlock,
   parseWidgetBlock,
+  parseWidgetBlockWithReason,
   stripWidgetBlocksForCopy,
 } from './ChatWidgets'
 import { CopyButton } from './CopyButton'
@@ -90,11 +93,24 @@ function answerMarkdown(
       ariaExpanded: selected === number ? 'true' : 'false',
       ...(selected === number && { ariaControls: [panelId] }),
     },
-    children: [{ type: 'text', value: `[${number}]` }],
+    children: [{ type: 'text', value: String(number) }],
   })
 
   const rehype = () => (tree: Root) => {
     const remaining = new Set(citations.keys())
+    const seen = new Set<number>()
+    const trimSpaceBefore = (children: typeof tree.children, index: number) => {
+      const prev = children[index - 1]
+      const next = children[index + 1]
+      if (
+        prev?.type === 'text' &&
+        /[ \t]+$/.test(prev.value) &&
+        (next === undefined ||
+          (next.type === 'text' && /^[ \t。，；：！？、）)」』”.,;:!?\])]/.test(next.value)))
+      ) {
+        prev.value = prev.value.replace(/[ \t]+$/, '')
+      }
+    }
     visit(tree, (node, index, parent) => {
       if (node.type === 'element') {
         if (node.tagName === 'button' || node.tagName === 'a') return SKIP
@@ -133,6 +149,12 @@ function answerMarkdown(
       ) {
         const number = Number(/^(\d+)-->$/.exec(node.value.slice(prefix.length))?.[1])
         if (!citations.has(number)) return
+        trimSpaceBefore(parent.children, index)
+        if (seen.has(number)) {
+          parent.children[index] = { type: 'text', value: '' }
+          return SKIP
+        }
+        seen.add(number)
         remaining.delete(number)
         parent.children[index] = button(number)
         return SKIP
@@ -379,6 +401,44 @@ type WidgetActions = {
 // Keep the renderer identity stable when opening a source, so widget state survives.
 const WidgetContext = createContext<WidgetActions & { delivered?: string }>({})
 
+const reportedWidgetFailures = new Set<string>()
+
+function reportWidgetFailure(kind: string | undefined, reason: string | undefined, length: number) {
+  if (!kind || !reason) return
+  const key = `${kind}|${reason}|${length}`
+  if (reportedWidgetFailures.has(key)) return
+  if (reportedWidgetFailures.size >= 100) reportedWidgetFailures.clear()
+  reportedWidgetFailures.add(key)
+  console.warn('[FinOracle widget] dropped', { kind, reason, rawLength: length })
+}
+
+export function ChatCardSkeleton({ kind }: { kind: string }) {
+  const label = cardSkeletonLabel(kind)
+  return (
+    <div className="chat-card-skeleton" role="status" aria-live="polite" aria-label={label}>
+      <span className="chat-card-skeleton-dot" aria-hidden="true" />
+      <span className="chat-card-skeleton-label">{label}</span>
+    </div>
+  )
+}
+
+export function ChatToolPreviewCard({
+  kind,
+  spec,
+}: {
+  kind: 'ui:version-diff' | 'ui:calculator' | 'ui:deadline'
+  spec: Record<string, unknown>
+}) {
+  const parsed = parseWidgetBlock(kind, JSON.stringify(spec))
+  if (!parsed) return null
+  return (
+    <div className="chat-card-tool-preview" data-tool-preview={kind}>
+      <div className="chat-card-tool-preview-badge">工具结果预览 · 正文生成中</div>
+      <ChatWidgetBlock spec={parsed} />
+    </div>
+  )
+}
+
 function AnswerCodeBlock({ children, node }: { children?: ReactNode; node?: Element }) {
   const { delivered, ...actions } = useContext(WidgetContext)
   const code = extractCodeChild(children)
@@ -386,8 +446,13 @@ function AnswerCodeBlock({ children, node }: { children?: ReactNode; node?: Elem
     .split(/\s+/)
     .find((token) => token.toLowerCase().startsWith('language-ui:'))
   if (!code || !lang) return <pre>{children}</pre>
-  const spec = parseWidgetBlock(lang, code.text)
-  if (spec?.type === 'calculator' || spec?.type === 'deadline') {
+  const parsed = parseWidgetBlockWithReason(lang, code.text)
+  const spec = parsed.spec
+  if (!spec) {
+    reportWidgetFailure(parsed.kind, parsed.reason, code.text.length)
+    return null
+  }
+  if (spec.type === 'calculator' || spec.type === 'deadline') {
     // Markdown also accepts unclosed, escaped and nested fences. Render only
     // the literal block emitted by delivery, never an increment or a lookalike.
     const pos = node?.position
@@ -403,7 +468,7 @@ function AnswerCodeBlock({ children, node }: { children?: ReactNode; node?: Elem
       )
     }
   }
-  return spec ? <ChatWidgetBlock key={code.text} spec={spec} {...actions} /> : null
+  return <ChatWidgetBlock key={code.text} spec={spec} {...actions} />
 }
 
 // Model drafts have no authority to introduce a citation, an interactive widget
@@ -415,8 +480,31 @@ export function DraftMarkdown({ text, caret }: { text: string; caret: boolean })
 
 function DraftCodeBlock({ children }: { children?: ReactNode }) {
   const code = extractCodeChild(children)
-  if (!code || /language-(?:ui|json)/i.test(code.className) || /^\s*[\[{]/.test(code.text))
-    return null
+  if (!code) return null
+  const uiLang = code.className
+    .split(/\s+/)
+    .find((token) => token.toLowerCase().startsWith('language-ui:'))
+  if (uiLang) {
+    const normalized = uiLang.toLowerCase()
+    // Structural cards stream item-by-item; charts pause until complete JSON
+    // closes, then render all at once before trailing prose continues below.
+    const draftSpec =
+      normalized === 'language-ui:chart'
+        ? parseWidgetBlock(uiLang, code.text)
+        : parsePartialWidgetBlock(uiLang, code.text)
+    if (draftSpec) {
+      return (
+        <div className="chat-card-draft" data-draft-card={draftSpec.type}>
+          <div className="chat-card-draft-badge">草稿预览 · 尚未核验</div>
+          <div className="chat-card-draft-body" aria-disabled="true">
+            <ChatWidgetBlock spec={draftSpec} />
+          </div>
+        </div>
+      )
+    }
+    return <ChatCardSkeleton kind={uiLang} />
+  }
+  if (/language-json/i.test(code.className) || /^\s*[\[{]/.test(code.text)) return null
   return <pre>{children}</pre>
 }
 
@@ -499,6 +587,7 @@ interface VerificationRow {
 }
 
 const VALIDITY_NOTE_PATTERN = /^\[(\d+)\]\s+(?:登记失效日为|登记生效日为|登记状态为)/
+const UNCITED_PROSE_NOTE = '部分正文未标注制度引用，请单独核对。'
 
 export function buildVerificationRows(
   citations: readonly ChatCitation[],
@@ -570,6 +659,7 @@ export function buildVerificationRows(
   }
 
   const checkDetails = new Set<string>()
+  const mergedChecks = new Map<string, VerificationRow>()
   for (const check of checks) {
     if (check.state === 'not_applicable') continue
     checkDetails.add(check.detail)
@@ -581,20 +671,58 @@ export function buildVerificationRows(
           : check.state === 'insufficient'
             ? 'warn'
             : 'info'
-    rows.push({
+    const key = `${check.subject}|${status}|${check.detail}`
+    const existing = mergedChecks.get(key)
+    const refsForCheck = validRefs(check.citations)
+    if (existing) {
+      existing.citations = [...new Set([...existing.citations, ...refsForCheck])]
+      continue
+    }
+    const row: VerificationRow = {
       dimension: check.subject,
       status,
       summary: check.detail,
-      citations: validRefs(check.citations),
-    })
+      citations: refsForCheck,
+    }
+    mergedChecks.set(key, row)
+    rows.push(row)
   }
 
+  const UNMATCHED_VALUE_NOTE =
+    /^(?:\[(\d+)\]\s+)?“([^”]+)”(未匹配引用或测算结果，请核对数值或推算依据。)$/
+  const groupedValueNotes = new Map<string, { values: string[]; citations: number[]; suffix: string; row: VerificationRow }>()
   for (const note of review?.notes ?? []) {
     if (refs.length > 0 && VALIDITY_NOTE_PATTERN.test(note)) continue
     if (checkDetails.has(note)) continue
+    const match = UNMATCHED_VALUE_NOTE.exec(note)
+    if (match) {
+      const refNum = match[1] ? Number(match[1]) : null
+      const validRef = refNum !== null && citationMap.has(refNum) ? refNum : null
+      const groupKey = `${validRef ?? 'none'}|${match[3]}`
+      const existing = groupedValueNotes.get(groupKey)
+      if (existing) {
+        if (!existing.values.includes(match[2])) existing.values.push(match[2])
+        existing.row.summary = `${existing.values.map((v) => `“${v}”`).join('、')}${existing.suffix}`
+        continue
+      }
+      const row: VerificationRow = {
+        dimension: '核对提示',
+        status: 'warn',
+        summary: `“${match[2]}”${match[3]}`,
+        citations: validRef !== null ? [validRef] : [],
+      }
+      groupedValueNotes.set(groupKey, {
+        values: [match[2]],
+        citations: row.citations,
+        suffix: match[3],
+        row,
+      })
+      rows.push(row)
+      continue
+    }
     rows.push({
       dimension: '核对提示',
-      status: 'warn',
+      status: note === UNCITED_PROSE_NOTE ? 'info' : 'warn',
       summary: note,
       citations: [],
     })
@@ -792,19 +920,26 @@ export const ChatAnswer = memo(function ChatAnswer({
   const attention = verificationRows.filter(
     (row) => row.status === 'warn' || row.status === 'conflict',
   ).length
+  const hasInfoNoteOnly =
+    attention === 0 &&
+    review?.state === 'needs_review' &&
+    review.notes.length > 0 &&
+    review.notes.every((note) => note === UNCITED_PROSE_NOTE)
   const needsAttention =
     !completed ||
     attention > 0 ||
-    review?.state === 'needs_review' ||
+    (review?.state === 'needs_review' && !hasInfoNoteOnly) ||
     review?.state === 'insufficient'
   const hasReport = verificationRows.length > 0
   const pillLabel = !completed
     ? `核验明细 · ${outcome.citations.length} 条依据 · 回答未完成`
     : attention
       ? `核验明细 · ${outcome.citations.length} 条依据 · ${attention} 项待核对`
-      : needsAttention && review
-        ? `核验明细 · ${outcome.citations.length} 条依据 · ${evidenceLabels[review.state]}`
-        : `来源已核对 · ${outcome.citations.length} 条依据`
+      : hasInfoNoteOnly
+        ? `核验明细 · ${outcome.citations.length} 条依据`
+        : needsAttention && review
+          ? `核验明细 · ${outcome.citations.length} 条依据 · ${evidenceLabels[review.state]}`
+          : `来源已核对 · ${outcome.citations.length} 条依据`
   const followUps = !live && onFollowUp ? buildFollowUpSuggestions(outcome.citations) : []
   const transfer = !live ? answerForTransfer(outcome, completed) : ''
 
@@ -908,7 +1043,7 @@ export const ChatAnswer = memo(function ChatAnswer({
                     aria-expanded={selected?.number === article.number}
                     aria-controls={selected ? sourcePanelId : undefined}
                   >
-                    [{article.number}]
+                    {article.number}
                   </button>
                 </p>
                 {article.widget.type === 'metric-cards' && <p>{article.lead}</p>}

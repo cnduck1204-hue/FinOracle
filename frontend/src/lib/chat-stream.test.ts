@@ -94,3 +94,40 @@ it('cancels even when a wrapped response body is blocked on the next read', asyn
   expect(cancel).toHaveBeenCalledOnce()
   expect(body.locked).toBe(false)
 })
+
+it('parses ephemeral card_placeholder frames safely and rejects invalid kinds', async () => {
+  const stream = read(
+    ['card_placeholder', { kind: 'UI:Chart' }],
+    ['card_placeholder', { kind: null }],
+  )
+  expect((await stream.next()).value).toEqual({ type: 'card_placeholder', kind: 'ui:chart' })
+  expect((await stream.next()).value).toEqual({ type: 'card_placeholder', kind: null })
+  await stream.return(undefined)
+
+  const bad = read(['card_placeholder', { kind: 'bad-kind' }])
+  await expect(bad.next()).rejects.toThrow('Invalid card_placeholder event')
+})
+
+it('parses ephemeral tool_preview frames and rejects invalid kinds', async () => {
+  const spec = { kind: 'overdue_classification', unit: '天', buffer_pct: 0, inputs: { days: 95, technical: 0 } }
+  const stream = read(
+    ['tool_preview', { tool_id: 't1', kind: 'ui:calculator', spec }],
+    ['tool_preview', { tool_id: 't1', kind: 'ui:calculator', spec: null }],
+  )
+  expect((await stream.next()).value).toEqual({
+    type: 'tool_preview',
+    tool_id: 't1',
+    kind: 'ui:calculator',
+    spec,
+  })
+  expect((await stream.next()).value).toEqual({
+    type: 'tool_preview',
+    tool_id: 't1',
+    kind: 'ui:calculator',
+    spec: null,
+  })
+  await stream.return(undefined)
+
+  const bad = read(['tool_preview', { tool_id: 't1', kind: 'ui:chart', spec }])
+  await expect(bad.next()).rejects.toThrow('Invalid tool_preview event')
+})

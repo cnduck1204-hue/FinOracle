@@ -1,11 +1,5 @@
-/* Keep the warning in view even when a long draft follows the viewport. */
-.chat-turn-assistant[data-preview] .chat-answer-head {
-  position: sticky;
-  top: 0;
-  z-index: 1;
-  background: var(--surface);
-}
-
+/* Keep header positioning identical to completed answers so removing
+   data-preview does not snap the header back out of sticky positioning. */
 .chat-turn-assistant[data-preview] .verification-pending {
   color: var(--warn-ink);
 }

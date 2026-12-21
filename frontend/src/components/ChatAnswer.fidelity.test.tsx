@@ -1,6 +1,6 @@
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
-import { ChatAnswer, buildVerificationRows } from './ChatAnswer'
+import { ChatAnswer, answerForTransfer, buildVerificationRows } from './ChatAnswer'
 
 vi.mock('./RelationGraphPanel', () => ({ RelationGraphPanel: () => null }))
 
@@ -185,5 +185,70 @@ describe('verification details panel', () => {
     expect(html).toContain('生成中，尚未核验')
     expect(html).not.toContain('依据待核对')
     expect(html).not.toContain('confidence-panel')
+  })
+
+  it('keeps only the first inline superscript per citation number while preserving strip, fallback, and transfer markers', () => {
+    const citations = [
+      versionCitation('effective'),
+      {
+        ...versionCitation('effective'),
+        number: 2,
+        version: { ...versionCitation('effective').version, id: 'ver-2' },
+      },
+      {
+        ...versionCitation('effective'),
+        number: 3,
+        version: { ...versionCitation('effective').version, id: 'ver-3' },
+      },
+    ]
+    const answer =
+      '第一句不够 [1]。`arr[1]` 保留字面值。\n\n' +
+      '第二段规定。” [1] 本例直接适用。\n\n' +
+      '第三段满足 [1]。但应继续履行 [1]。另见 [2]。'
+    const outcome = {
+      answer,
+      as_of: '2026-12-17',
+      citations,
+      evidence_review: { state: 'linked' as const, notes: [] },
+    }
+    const html = renderToStaticMarkup(<ChatAnswer completed outcome={outcome} />)
+    expect(html.match(/aria-label="查看引用 1"/g)).toHaveLength(1)
+    expect(html.match(/aria-label="查看引用 2"/g)).toHaveLength(1)
+    expect(html.match(/aria-label="查看引用 3"/g)).toHaveLength(1)
+    expect(html).toContain('>1</button>。')
+    expect(html).toContain('<code>arr[1]</code>')
+    expect(html).toContain('规定。” 本例直接适用。')
+    expect(html).toContain('满足。但应继续履行。另见')
+    expect(html).toContain('制度依据（3）')
+    expect(answerForTransfer(outcome, true)).toContain('满足 [1]。但应继续履行 [1]。另见 [2]。')
+  })
+
+  it('downgrades uncited-prose notes to info without turning the pill yellow when it is the only note', () => {
+    const citations = [versionCitation('effective')]
+    const note = '部分正文未标注制度引用，请单独核对。'
+    const review = { state: 'needs_review' as const, notes: [note] }
+    const html = renderToStaticMarkup(
+      <ChatAnswer
+        completed
+        outcome={{
+          answer: '见相关规定[1]。另有说明。',
+          as_of: '2026-12-17',
+          citations,
+          evidence_review: review,
+        }}
+      />,
+    )
+    expect(html).toContain('核验明细 · 1 条依据')
+    expect(html).not.toContain('待核对')
+    expect(html).not.toContain('confidence-medium')
+
+    const rows = buildVerificationRows(
+      citations,
+      new Map([[1, citations[0]]]),
+      review,
+      [],
+      '2026-12-17',
+    )
+    expect(rows.find((row) => row.summary === note)?.status).toBe('info')
   })
 })

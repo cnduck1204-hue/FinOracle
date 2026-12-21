@@ -120,9 +120,18 @@ function parseMessage(
   sessionId?: string,
 ): ChatStreamMessage | undefined {
   if (
-    !['turn', 'progress', 'model', 'tool', 'answer_delta', 'paragraph', 'done', 'error'].includes(
-      event,
-    )
+    ![
+      'turn',
+      'progress',
+      'model',
+      'tool',
+      'answer_delta',
+      'card_placeholder',
+      'tool_preview',
+      'paragraph',
+      'done',
+      'error',
+    ].includes(event)
   )
     return
   const payload = JSON.parse(data) as Record<string, unknown> | null
@@ -178,6 +187,37 @@ function parseMessage(
     case 'answer_delta':
       if (typeof payload.text === 'string' && payload.text) {
         return { type: 'answer_delta', text: payload.text }
+      }
+      break
+    case 'card_placeholder':
+      if (
+        payload.kind === null ||
+        (typeof payload.kind === 'string' && /^ui:[a-z0-9_-]{1,32}$/i.test(payload.kind))
+      ) {
+        return {
+          type: 'card_placeholder',
+          kind: payload.kind ? payload.kind.toLowerCase() : null,
+        }
+      }
+      break
+    case 'tool_preview':
+      if (
+        typeof payload.tool_id === 'string' &&
+        payload.tool_id &&
+        (payload.kind === 'ui:version-diff' ||
+          payload.kind === 'ui:calculator' ||
+          payload.kind === 'ui:deadline') &&
+        (payload.spec === null ||
+          (payload.spec !== undefined &&
+            typeof payload.spec === 'object' &&
+            !Array.isArray(payload.spec)))
+      ) {
+        return {
+          type: 'tool_preview',
+          tool_id: payload.tool_id,
+          kind: payload.kind,
+          spec: payload.spec as Record<string, unknown> | null,
+        }
       }
       break
     case 'paragraph': {

@@ -3,12 +3,14 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 import {
   ChatWidgetBlock,
+  cardSkeletonLabel,
   computeCapitalAdequacy,
   computeOverdueClassification,
   computeSolvency,
   computeTextDiff,
   matchWidgetCitations,
   parseWidgetBlock,
+  parseWidgetBlockWithReason,
   stripWidgetBlocksForCopy,
 } from './ChatWidgets'
 import type { ChatCitation } from '../lib/types'
@@ -412,5 +414,36 @@ describe('ChatWidgets parsing and calculation helpers', () => {
     const plain = stripWidgetBlocksForCopy(md)
     expect(plain).toContain('核心充足率：Q1 60%，Q2 46%')
     expect(plain).toContain('监管阈值：底线（50%）')
+  })
+
+  it('reports structured drop reasons and skeleton labels for ui widgets', () => {
+    expect(parseWidgetBlockWithReason('ui:timeline', '{bad json')).toEqual({
+      spec: null,
+      kind: 'ui:timeline',
+      reason: 'invalid_json',
+    })
+    expect(parseWidgetBlockWithReason('ui:metric-cards', '[]')).toEqual({
+      spec: null,
+      kind: 'ui:metric-cards',
+      reason: 'not_object',
+    })
+    expect(parseWidgetBlockWithReason('ui:metric-cards', '{"items":[]}')).toEqual({
+      spec: null,
+      kind: 'ui:metric-cards',
+      reason: 'no_valid_items',
+    })
+    expect(parseWidgetBlockWithReason('ui:metric-cards', 'null')).toEqual({
+      spec: null,
+      kind: 'ui:metric-cards',
+      reason: 'not_object',
+    })
+    expect(parseWidgetBlockWithReason('ui:chart', '{"labels":[],"series":[]}')).toEqual({
+      spec: null,
+      kind: 'ui:chart',
+      reason: 'missing_labels',
+    })
+    expect(parseWidgetBlockWithReason('json', '{"items":[]}')).toEqual({ spec: null })
+    expect(cardSkeletonLabel('ui:chart')).toBe('正在汇总数据并绘制图表…')
+    expect(cardSkeletonLabel('language-ui:timeline')).toBe('正在整理时间轴…')
   })
 })

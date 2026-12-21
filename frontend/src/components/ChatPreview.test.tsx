@@ -1,6 +1,6 @@
 import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, expect, it, vi } from 'vitest'
-import { ChatAnswer } from './ChatAnswer'
+import { ChatAnswer, ChatToolPreviewCard } from './ChatAnswer'
 import { ChatPreview, createChatPreview, isPlainPreview, previewBlocks } from './ChatPreview'
 
 function render(text: string) {
@@ -84,6 +84,55 @@ it('does not parse a draft widget or invent verification, even across blank line
       expect(html).not.toMatch(
         /9%|混入的数字|chat-widget|chat-metric-card|ui:metric|查看引用|来源已核对/,
       )
+      expect(html).toContain('chat-card-skeleton')
+      expect(html).toContain('正在核对并生成指标视图…')
     }
   }
+})
+
+it('renders completed items of Tier 2 structural cards progressively as unverified drafts', () => {
+  const html = render(
+    '前文。\n\n```ui:timeline\n{"title":"沿革","events":[{"date":"2024","title":"发布","status":"past"},{"date":"2025","title":"未完',
+  )
+  expect(html).toContain('chat-card-draft')
+  expect(html).toContain('草稿预览 · 尚未核验')
+  expect(html).toContain('2024')
+  expect(html).toContain('发布')
+  expect(html).not.toContain('未完')
+  expect(html).not.toContain('来源已核对')
+
+  // No complete items yet -> falls back to skeleton placeholder.
+  const empty = render('```ui:timeline\n{"events":[{"date":"2024"')
+  expect(empty).toContain('chat-card-skeleton')
+  expect(empty).not.toContain('chat-card-draft')
+
+  // Charts stay as skeleton while incomplete, then render complete once closed
+  // so trailing prose appears below an already-rendered chart instead of a skeleton.
+  const partialChart = render('前文。\n\n```ui:chart\n{"labels":["Q1","Q2"],"series":[{"name":"充足率","values":[61')
+  expect(partialChart).toContain('chat-card-skeleton')
+  expect(partialChart).toContain('正在汇总数据并绘制图表…')
+  expect(partialChart).not.toContain('chat-card-draft')
+
+  const completeChart = render(
+    '前文。\n\n```ui:chart\n{"unit":"%","labels":["Q1","Q2"],"series":[{"name":"充足率","values":[61,55]}]}\n```\n\n后续分析。',
+  )
+  expect(completeChart).toContain('chat-card-draft')
+  expect(completeChart).not.toContain('chat-card-skeleton')
+  expect(completeChart.indexOf('data-draft-card="chart"')).toBeLessThan(
+    completeChart.indexOf('后续分析。'),
+  )
+
+  const previewHtml = renderToStaticMarkup(
+    <ChatToolPreviewCard
+      kind="ui:calculator"
+      spec={{
+        kind: 'overdue_classification',
+        unit: '天',
+        buffer_pct: 0,
+        inputs: { days: 95, technical: 0 },
+      }}
+    />,
+  )
+  expect(previewHtml).toContain('工具结果预览 · 正文生成中')
+  expect(previewHtml).toContain('次级类')
 })

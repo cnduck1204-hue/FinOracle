@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from 'react-dom/server'
 import { expect, it, vi } from 'vitest'
 import type { ChatOutcome } from '../lib/types'
-import { ChatAnswer } from './ChatAnswer'
+import { ChatAnswer, buildVerificationRows } from './ChatAnswer'
 import { stripWidgetBlocksForCopy } from './ChatWidgets'
 
 vi.mock('./RelationGraphPanel', () => ({ RelationGraphPanel: () => null }))
@@ -114,4 +114,33 @@ it('styles the original decision table without inserting the optional metric val
   expect(html.match(/<table/g)).toHaveLength(1)
   result.checks![0].state = 'conflict'
   expect(render(result)).not.toContain('chat-decision')
+})
+it('groups duplicate checks and repeated unmatched value notes without dropping citations', () => {
+  const result = quote()
+  const citations = [result.citations[0], { ...result.citations[0], number: 2 }]
+  const map = new Map(citations.map((c) => [c.number, c]))
+  const rows = buildVerificationRows(
+    citations,
+    map,
+    {
+      state: 'needs_review',
+      notes: [
+        '[1] “61%”未匹配引用或测算结果，请核对数值或推算依据。',
+        '[1] “55%”未匹配引用或测算结果，请核对数值或推算依据。',
+        '[1] “46%”未匹配引用或测算结果，请核对数值或推算依据。',
+      ],
+    },
+    [
+      { subject: '数值与适用条款', state: 'insufficient', detail: '请复核。', citations: [1] },
+      { subject: '数值与适用条款', state: 'insufficient', detail: '请复核。', citations: [2] },
+    ],
+    '2026-12-21',
+  )
+  const checkRows = rows.filter((r) => r.dimension === '数值与适用条款')
+  expect(checkRows).toHaveLength(1)
+  expect(checkRows[0].citations).toEqual([1, 2])
+  const noteRows = rows.filter((r) => r.dimension === '核对提示')
+  expect(noteRows).toHaveLength(1)
+  expect(noteRows[0].summary).toBe('“61%”、“55%”、“46%”未匹配引用或测算结果，请核对数值或推算依据。')
+  expect(noteRows[0].citations).toEqual([1])
 })

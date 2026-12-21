@@ -28,7 +28,7 @@ import { Link, Outlet, useLocation, useMatch, useNavigate, type Path } from 'rea
 import { useAuth } from '../auth/AuthProvider'
 import { AppLayout } from '../components/AppLayout'
 import { AuthDialog } from '../components/AuthDialog'
-import { ChatAnswer } from '../components/ChatAnswer'
+import { ChatAnswer, ChatCardSkeleton } from '../components/ChatAnswer'
 import { ChatPreview, createChatPreview, type ChatPreviewSource } from '../components/ChatPreview'
 import {
   ChatSessions,
@@ -79,6 +79,7 @@ type UnconfirmedTurn = {
 
 type WorkspaceTurn = ChatTurn & {
   preview?: ChatPreviewSource
+  pendingCardKind?: string | null
   reviewed?: ChatOutcome
 }
 
@@ -123,29 +124,29 @@ function recordStep(steps: ChatExecutionStep[], update: ChatExecutionStep) {
 function ExecutionTimeline({ turn }: { turn: WorkspaceTurn }) {
   const steps = turn.execution ?? turn.tool_steps
   const running = turn.state === 'running'
-  const [open, setOpen] = useState(running)
-  const wasRunning = useRef(running)
-  useEffect(() => {
-    // 运行中实时展开；生成结束后自动收成一行小计。
-    if (running) setOpen(true)
-    else if (wasRunning.current) setOpen(false)
-    wasRunning.current = running
-  }, [running])
+  // Collapse synchronously on running -> completed without the height transition,
+  // avoiding a delayed post-paint reflow jump when the answer settles.
+  const [state, setState] = useState({ running, open: running, animate: false })
+  if (state.running !== running) {
+    setState({ running, open: running, animate: false })
+  }
   if (!steps?.length) return null
   const tools = steps.filter((step) => 'tool' in step)
   const models = steps.length - tools.length
   const issues = steps.filter((step) => step.state === 'failed' || step.state === 'interrupted')
-  const expanded = running || open
+  const expanded = running || state.open
   const bodyId = `timeline-${turn.id}`
   return (
-    <div className={`chat-timeline${expanded ? ' is-open' : ''}`}>
+    <div
+      className={`chat-timeline${expanded ? ' is-open' : ''}${state.animate ? '' : ' is-instant'}`}
+    >
       {!running && (
         <button
           type="button"
           className="chat-timeline-summary"
           aria-expanded={expanded}
           aria-controls={bodyId}
-          onClick={() => setOpen((value) => !value)}
+          onClick={() => setState({ running, open: !expanded, animate: true })}
         >
           <span className="chat-timeline-label">执行过程</span>
           <span className="chat-timeline-figures">
@@ -455,19 +456,57 @@ function Workspace({
   useLayoutEffect(() => {
     if (!showChat) return
     const active = asking || wasAsking.current
+    const finishing = !asking && wasAsking.current
     wasAsking.current = asking
     const scroll = messageScroll.current
     if (!active || !scroll) return
+    const syncAnchor = () => {
+      if (followingReply.current) scroll.dataset.followScroll = ''
+      else delete scroll.dataset.followScroll
+    }
     const follow = () => {
+      syncAnchor()
       if (followingReply.current) scroll.scrollTop = scroll.scrollHeight
     }
     follow()
     // Follow actual layout growth, not the token count. A detached reader stays
     // detached across preview updates, delayed layout and the final replacement.
-    if (!asking || !conversation.current) return
-    const observer = new ResizeObserver(follow)
-    observer.observe(conversation.current)
-    return () => observer.disconnect()
+    if (!conversation.current) {
+      delete scroll.dataset.followScroll
+      return
+    }
+    if (asking) {
+      const observer = new ResizeObserver(follow)
+      observer.observe(conversation.current)
+      return () => {
+        observer.disconnect()
+        delete scroll.dataset.followScroll
+      }
+    }
+    if (finishing && followingReply.current) {
+      // Settle briefly for late final paint (KaTeX/SVG/widgets) and cancel on
+      // any user input so manual scrolling is never pulled back down.
+      const observer = new ResizeObserver(follow)
+      observer.observe(conversation.current)
+      const cancel = () => {
+        window.clearTimeout(timer)
+        observer.disconnect()
+        delete scroll.dataset.followScroll
+      }
+      const timer = window.setTimeout(cancel, 250)
+      scroll.addEventListener('wheel', cancel, { passive: true, once: true })
+      scroll.addEventListener('touchstart', cancel, { passive: true, once: true })
+      scroll.addEventListener('pointerdown', cancel, { passive: true, once: true })
+      scroll.addEventListener('keydown', cancel, { once: true })
+      return () => {
+        scroll.removeEventListener('wheel', cancel)
+        scroll.removeEventListener('touchstart', cancel)
+        scroll.removeEventListener('pointerdown', cancel)
+        scroll.removeEventListener('keydown', cancel)
+        cancel()
+      }
+    }
+    delete scroll.dataset.followScroll
   }, [asking, showChat])
 
   useEffect(() => {
@@ -802,9 +841,18 @@ function Workspace({
           if (update.type === 'progress') {
             if (preview && update.stage === 'retrieving') {
               preview = undefined
-              updateTurn(currentId, (turn) => ({ ...turn, preview: undefined }))
+              updateTurn(currentId, (turn) => ({
+                ...turn,
+                preview: undefined,
+                pendingCardKind: null,
+              }))
             }
             setStage(update.stage === 'generating' ? 'generating' : 'preparing')
+            return
+          }
+          if (update.type === 'tool_preview') {
+            // Keep tool cards from jumping ahead of streamed prose; deliver()
+            // appends the verified card calmly after the explanation finishes.
             return
           }
           if (update.type === 'tool' || update.type === 'model') {
@@ -812,9 +860,15 @@ function Workspace({
             if (reset) preview = undefined
             updateTurn(currentId, (turn) => ({
               ...turn,
-              ...(reset && { preview: undefined, reviewed: undefined }),
+              ...(reset && { preview: undefined, pendingCardKind: null, reviewed: undefined }),
               execution: recordStep(turn.execution ?? [], update.step),
             }))
+            return
+          }
+          if (update.type === 'card_placeholder') {
+            updateTurn(currentId, (turn) =>
+              turn.result ? turn : { ...turn, pendingCardKind: update.kind },
+            )
             return
           }
           if (update.type === 'answer_delta') {
@@ -830,6 +884,7 @@ function Workspace({
           updateTurn(currentId, (turn) => ({
             ...turn,
             preview: undefined,
+            pendingCardKind: null,
             ...appendChatParagraph(turn.result, update),
           }))
         },
@@ -847,6 +902,7 @@ function Workspace({
           id: completedId,
           state: 'completed',
           preview: undefined,
+          pendingCardKind: null,
           reviewed: undefined,
           result,
         }))
@@ -871,6 +927,7 @@ function Workspace({
             ...turn,
             state: interrupted ? 'interrupted' : 'failed',
             preview: undefined,
+            pendingCardKind: null,
             reviewed: undefined,
             execution: turn.execution?.map((step) =>
               step.state === 'running' ? { ...step, state: 'interrupted' } : step,
@@ -1228,7 +1285,11 @@ function Workspace({
               const distance = scrollHeight - scrollTop - clientHeight
               const away = distance > 64
               if (away !== awayFromBottom) setAwayFromBottom(away)
-              if (asking) followingReply.current = !away
+              if (asking) {
+                followingReply.current = !away
+                if (!away) event.currentTarget.dataset.followScroll = ''
+                else delete event.currentTarget.dataset.followScroll
+              }
             }}
           >
             {!hasConversation ? (
@@ -1299,7 +1360,9 @@ function Workspace({
                     {displayedTurns.map((turn) => {
                       const live = turn === latestTurn && asking && turn.state === 'running'
                       const preview = live && !turn.result ? turn.preview : undefined
-                      const outcome = preview
+                      const pendingCardKind = live && !turn.result ? turn.pendingCardKind : null
+                      const showPreview = Boolean(preview || pendingCardKind)
+                      const outcome = showPreview
                         ? { answer: '', citations: [] }
                         : (live && turn.reviewed) || turn.result
                       const parsedQuestion = parseQuestionAttachments(turn.question)
@@ -1337,7 +1400,7 @@ function Workspace({
                           </div>
                           <div
                             className="chat-turn-assistant"
-                            data-preview={preview ? '' : undefined}
+                            data-preview={showPreview ? '' : undefined}
                           >
                             {turn.state === 'running' && (
                               <p
@@ -1360,7 +1423,14 @@ function Workspace({
                                 outcome={outcome}
                                 question={parsedQuestion.text}
                                 live={turn.state === 'running'}
-                                previewBody={preview && <ChatPreview source={preview} />}
+                                previewBody={
+                                  showPreview ? (
+                                    <>
+                                      {preview && <ChatPreview source={preview} />}
+                                      {pendingCardKind && <ChatCardSkeleton kind={pendingCardKind} />}
+                                    </>
+                                  ) : undefined
+                                }
                                 completed={turn.state === 'completed'}
                                 onFollowUp={
                                   turn === latestTurn && !asking && !archived

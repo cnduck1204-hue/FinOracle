@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from 'react'
 import { ArrowDown, ArrowRight, Check, Copy, FileText, MessageSquarePlus } from 'lucide-react'
+import { extractPartialJsonObject } from '../lib/partial-json'
 import type { ChatCitation } from '../lib/types'
 
 export type MetricCardItem = {
@@ -259,21 +260,77 @@ function asNumber(value: unknown, fallback = 0): number {
   return Number.isFinite(num) && num >= 0 ? num : fallback
 }
 
+export type WidgetParseResult = {
+  spec: WidgetSpec | null
+  kind?: string
+  reason?: string
+}
+
+const CARD_SKELETON_LABELS: Record<string, string> = {
+  'ui:metric-cards': '正在核对并生成指标视图…',
+  'ui:tier-list': '正在整理分级清单…',
+  'ui:calculator': '正在核对参数并生成交互试算…',
+  'ui:timeline': '正在整理时间轴…',
+  'ui:checklist': '正在核对并生成自查清单…',
+  'ui:doc-card': '正在整理制度卡片…',
+  'ui:comparison': '正在整理对比视图…',
+  'ui:relation-cards': '正在整理制度关系…',
+  'ui:deadline': '正在核对期限信息…',
+  'ui:layers': '正在整理层级结构…',
+  'ui:quiz': '正在生成自测题…',
+  'ui:version-diff': '正在整理版本修订对比…',
+  'ui:evidence-matrix': '正在核对并生成证据矩阵…',
+  'ui:chart': '正在汇总数据并绘制图表…',
+}
+
+export const STREAMABLE_UI_KINDS = new Set([
+  'ui:checklist',
+  'ui:timeline',
+  'ui:comparison',
+  'ui:tier-list',
+  'ui:layers',
+  'ui:doc-card',
+  'ui:relation-cards',
+  'ui:quiz',
+])
+
+export function parsePartialWidgetBlock(language: string, raw: string): WidgetSpec | null {
+  const normalized = language.replace(/^language-/i, '').trim().toLowerCase()
+  if (!STREAMABLE_UI_KINDS.has(normalized)) return null
+  const partial = extractPartialJsonObject(raw)
+  if (!partial) return null
+  return parseWidgetBlock(normalized, JSON.stringify(partial))
+}
+
+export function cardSkeletonLabel(kind: string): string {
+  const normalized = kind.replace(/^language-/i, '').trim().toLowerCase()
+  return CARD_SKELETON_LABELS[normalized] ?? '正在核对并生成可视化视图…'
+}
+
 export function parseWidgetBlock(language: string, raw: string): WidgetSpec | null {
+  return parseWidgetBlockWithReason(language, raw).spec
+}
+
+export function parseWidgetBlockWithReason(language: string, raw: string): WidgetParseResult {
   const normalized = language
     .replace(/^language-/, '')
     .trim()
     .toLowerCase()
-  if (!normalized.startsWith('ui:')) return null
+  if (!normalized.startsWith('ui:')) return { spec: null }
   const kind = normalized.slice(3)
   let parsed: unknown
   try {
     parsed = JSON.parse(raw)
   } catch {
-    return null
+    return { spec: null, kind: normalized, reason: 'invalid_json' }
   }
-  if (!parsed || typeof parsed !== 'object') return null
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    return { spec: null, kind: normalized, reason: 'not_object' }
+  }
   const data = parsed as Record<string, unknown>
+
+  const ok = (spec: WidgetSpec): WidgetParseResult => ({ spec, kind: normalized })
+  const fail = (reason: string): WidgetParseResult => ({ spec: null, kind: normalized, reason })
 
   if (kind === 'metric-cards' && Array.isArray(data.items)) {
     const items: MetricCardItem[] = []
@@ -289,8 +346,8 @@ export function parseWidgetBlock(language: string, raw: string): WidgetSpec | nu
           : 'neutral'
       items.push({ label, value, sub: asString(row.sub), tone })
     }
-    if (!items.length) return null
-    return { type: 'metric-cards', title: asString(data.title), items }
+    if (!items.length) return fail('no_valid_items')
+    return ok({ type: 'metric-cards', title: asString(data.title), items })
   }
 
   if (kind === 'tier-list' && Array.isArray(data.items)) {
@@ -310,8 +367,8 @@ export function parseWidgetBlock(language: string, raw: string): WidgetSpec | nu
           : 'safe'
       items.push({ label, desc, level, tag: asString(row.tag) })
     }
-    if (!items.length) return null
-    return { type: 'tier-list', title: asString(data.title), items }
+    if (!items.length) return fail('no_valid_items')
+    return ok({ type: 'tier-list', title: asString(data.title), items })
   }
 
   if (kind === 'calculator' && data.inputs && typeof data.inputs === 'object') {
@@ -321,7 +378,7 @@ export function parseWidgetBlock(language: string, raw: string): WidgetSpec | nu
       calcKind !== 'overdue_classification' &&
       calcKind !== 'capital_adequacy'
     )
-      return null
+      return fail('unknown_calculator_kind')
     const rawInputs = data.inputs as Record<string, unknown>
     const required = {
       solvency: ['core', 'actual', 'minimum'],
@@ -335,18 +392,18 @@ export function parseWidgetBlock(language: string, raw: string): WidgetSpec | nu
         typeof v !== 'number' &&
         !(typeof v === 'string' && /^(?:\d+|\d*\.\d+)(?:e[+-]?\d+)?$/i.test(v))
       )
-        return null
-      if (asNumber(v, -1) < 0) return null
+        return fail('invalid_calc_input')
+      if (asNumber(v, -1) < 0) return fail('negative_calc_input')
       inputs[k] = calcKind === 'solvency' ? solvencyAmount(v) : asNumber(v)
     }
-    if (calcKind === 'solvency' && !inputs.minimum) return null
-    if (calcKind === 'capital_adequacy' && !inputs.rwa) return null
+    if (calcKind === 'solvency' && !inputs.minimum) return fail('invalid_calc_denominator')
+    if (calcKind === 'capital_adequacy' && !inputs.rwa) return fail('invalid_calc_denominator')
     if (
       calcKind === 'overdue_classification' &&
       (!Number.isSafeInteger(inputs.days) || ![0, 1].includes(Number(inputs.technical)))
     )
-      return null
-    return {
+      return fail('invalid_calc_input')
+    return ok({
       type: 'calculator',
       kind: calcKind,
       title: asString(data.title),
@@ -354,7 +411,7 @@ export function parseWidgetBlock(language: string, raw: string): WidgetSpec | nu
       buffer_pct: asNumber(data.buffer_pct, 2.5),
       inputs,
       risk_rating: asString(data.risk_rating) ?? null,
-    }
+    })
   }
 
   if (kind === 'timeline' && Array.isArray(data.events)) {
@@ -371,8 +428,8 @@ export function parseWidgetBlock(language: string, raw: string): WidgetSpec | nu
           : 'past'
       events.push({ date, title, desc: asString(row.desc), status })
     }
-    if (!events.length) return null
-    return { type: 'timeline', title: asString(data.title), events }
+    if (!events.length) return fail('no_valid_items')
+    return ok({ type: 'timeline', title: asString(data.title), events })
   }
 
   if (kind === 'checklist' && Array.isArray(data.items)) {
@@ -384,12 +441,12 @@ export function parseWidgetBlock(language: string, raw: string): WidgetSpec | nu
       if (!text) continue
       items.push({ text, basis: asString(row.basis) })
     }
-    if (!items.length) return null
-    return {
+    if (!items.length) return fail('no_valid_items')
+    return ok({
       type: 'checklist',
       title: asString(data.title) ?? '合规自查清单',
       items,
-    }
+    })
   }
 
   if (kind === 'doc-card') {
@@ -413,14 +470,14 @@ export function parseWidgetBlock(language: string, raw: string): WidgetSpec | nu
         articles: articles?.length ? articles : undefined,
       })
     }
-    if (!items.length) return null
-    return { type: 'doc-card', title: asString(data.title), items }
+    if (!items.length) return fail('no_valid_items')
+    return ok({ type: 'doc-card', title: asString(data.title), items })
   }
 
   if (kind === 'comparison' && Array.isArray(data.rows)) {
     const left_title = asString(data.left_title)
     const right_title = asString(data.right_title)
-    if (!left_title || !right_title) return null
+    if (!left_title || !right_title) return fail('missing_comparison_titles')
     const rows: ComparisonRow[] = []
     for (const entry of data.rows) {
       if (!entry || typeof entry !== 'object') continue
@@ -431,20 +488,20 @@ export function parseWidgetBlock(language: string, raw: string): WidgetSpec | nu
       if (!label || !left || !right) continue
       rows.push({ label, left, right })
     }
-    if (!rows.length) return null
-    return {
+    if (!rows.length) return fail('no_valid_items')
+    return ok({
       type: 'comparison',
       title: asString(data.title),
       left_title,
       right_title,
       rows,
       takeaway: asString(data.takeaway),
-    }
+    })
   }
 
   if (kind === 'relation-cards' && Array.isArray(data.items)) {
     const source = asString(data.source)
-    if (!source) return null
+    if (!source) return fail('missing_relation_source')
     const items: RelationCardItem[] = []
     for (const entry of data.items) {
       if (!entry || typeof entry !== 'object') continue
@@ -459,16 +516,16 @@ export function parseWidgetBlock(language: string, raw: string): WidgetSpec | nu
         note: asString(row.note),
       })
     }
-    if (!items.length) return null
-    return { type: 'relation-cards', title: asString(data.title), source, items }
+    if (!items.length) return fail('no_valid_items')
+    return ok({ type: 'relation-cards', title: asString(data.title), source, items })
   }
 
   if (kind === 'deadline') {
     if (data.mode === 'span') {
       const start_date = asString(data.start_date)
       const end_date = asString(data.end_date)
-      if (!start_date || !end_date) return null
-      return {
+      if (!start_date || !end_date) return fail('missing_deadline_dates')
+      return ok({
         type: 'deadline',
         mode: 'span',
         title: asString(data.title) ?? '法定期限区间',
@@ -477,7 +534,7 @@ export function parseWidgetBlock(language: string, raw: string): WidgetSpec | nu
         end_date,
         end_label: asString(data.end_label),
         note: asString(data.note),
-      }
+      })
     }
     if (Array.isArray(data.items)) {
       const items: DeadlineCalendarItem[] = []
@@ -490,14 +547,14 @@ export function parseWidgetBlock(language: string, raw: string): WidgetSpec | nu
         if (!month || !day || !title) continue
         items.push({ month, day, title, desc: asString(row.desc) })
       }
-      if (!items.length) return null
-      return {
+      if (!items.length) return fail('no_valid_items')
+      return ok({
         type: 'deadline',
         mode: 'calendar',
         title: asString(data.title),
         items,
         note: asString(data.note),
-      }
+      })
     }
   }
 
@@ -520,14 +577,14 @@ export function parseWidgetBlock(language: string, raw: string): WidgetSpec | nu
         tone,
       })
     }
-    if (!items.length) return null
-    return {
+    if (!items.length) return fail('no_valid_items')
+    return ok({
       type: 'layers',
       mode,
       title: asString(data.title),
       items,
       note: asString(data.note),
-    }
+    })
   }
 
   if (kind === 'quiz' && Array.isArray(data.questions)) {
@@ -549,12 +606,12 @@ export function parseWidgetBlock(language: string, raw: string): WidgetSpec | nu
         basis: asString(row.basis),
       })
     }
-    if (!questions.length) return null
-    return {
+    if (!questions.length) return fail('no_valid_items')
+    return ok({
       type: 'quiz',
       title: asString(data.title) ?? '金融制度知识测验',
       questions,
-    }
+    })
   }
 
   if (kind === 'version-diff' && Array.isArray(data.items)) {
@@ -571,7 +628,7 @@ export function parseWidgetBlock(language: string, raw: string): WidgetSpec | nu
       if (!old_text && !new_text) continue
       items.push({ article, change_type, old_text, new_text })
     }
-    if (!items.length) return null
+    if (!items.length) return fail('no_valid_items')
     let summary: VersionDiffSummary | undefined
     if (data.summary && typeof data.summary === 'object') {
       const s = data.summary as Record<string, unknown>
@@ -585,7 +642,7 @@ export function parseWidgetBlock(language: string, raw: string): WidgetSpec | nu
             : undefined,
       }
     }
-    return {
+    return ok({
       type: 'version-diff',
       title: asString(data.title),
       document: asString(data.document),
@@ -594,12 +651,12 @@ export function parseWidgetBlock(language: string, raw: string): WidgetSpec | nu
       summary,
       items,
       truncated: Boolean(data.truncated),
-    }
+    })
   }
 
   if (kind === 'evidence-matrix' && Array.isArray(data.columns) && Array.isArray(data.rows)) {
     const columns = data.columns.map((c) => asString(c)).filter((c): c is string => Boolean(c))
-    if (!columns.length) return null
+    if (!columns.length) return fail('missing_columns')
     const rows: EvidenceMatrixRow[] = []
     for (const entry of data.rows) {
       if (!entry || typeof entry !== 'object') continue
@@ -627,7 +684,7 @@ export function parseWidgetBlock(language: string, raw: string): WidgetSpec | nu
       })
       rows.push({ dimension, cells })
     }
-    if (!rows.length) return null
+    if (!rows.length) return fail('no_valid_items')
     const suggested_sources: EvidenceMatrixSource[] = []
     if (Array.isArray(data.suggested_sources)) {
       for (const entry of data.suggested_sources) {
@@ -638,19 +695,19 @@ export function parseWidgetBlock(language: string, raw: string): WidgetSpec | nu
         suggested_sources.push({ name, desc: asString(s.desc) })
       }
     }
-    return {
+    return ok({
       type: 'evidence-matrix',
       title: asString(data.title) ?? '问题证据覆盖情况',
       columns,
       rows,
       suggested_sources: suggested_sources.length ? suggested_sources : undefined,
       note: asString(data.note),
-    }
+    })
   }
 
   if (kind === 'chart' && Array.isArray(data.labels) && Array.isArray(data.series)) {
     const labels = data.labels.map((l) => asString(l)).filter((l): l is string => Boolean(l))
-    if (!labels.length) return null
+    if (!labels.length) return fail('missing_labels')
     const series: ChartSeries[] = []
     for (const entry of data.series) {
       if (!entry || typeof entry !== 'object') continue
@@ -677,7 +734,7 @@ export function parseWidgetBlock(language: string, raw: string): WidgetSpec | nu
               : 'accent'
       series.push({ name, values, tone })
     }
-    if (!series.length) return null
+    if (!series.length) return fail('no_valid_series')
     const thresholds: ChartThreshold[] = []
     if (Array.isArray(data.thresholds)) {
       for (const entry of data.thresholds) {
@@ -691,7 +748,7 @@ export function parseWidgetBlock(language: string, raw: string): WidgetSpec | nu
         thresholds.push({ label, value: val, tone })
       }
     }
-    return {
+    return ok({
       type: 'chart',
       title: asString(data.title),
       chart_type: data.chart_type === 'bar' ? 'bar' : 'line',
@@ -700,10 +757,10 @@ export function parseWidgetBlock(language: string, raw: string): WidgetSpec | nu
       series,
       thresholds: thresholds.length ? thresholds : undefined,
       note: asString(data.note),
-    }
+    })
   }
 
-  return null
+  return fail('missing_required_fields_or_unknown_kind')
 }
 
 export function stripWidgetBlocksForCopy(markdown: string, completed = true): string {
