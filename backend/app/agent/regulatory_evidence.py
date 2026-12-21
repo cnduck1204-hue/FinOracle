@@ -105,6 +105,9 @@ def verified_basis(
     sources: dict[str, dict],
     as_of: date | None,
 ) -> LegalBasis | None:
+    # Exact quotations may cover documents without any reviewed decision rules.
+    if document not in _EDITIONS:
+        return None
     edition, start, digests = _EDITIONS[document]
     effective = date.fromisoformat(start)
     if effective > (as_of or business_today()):

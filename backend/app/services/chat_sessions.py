@@ -493,6 +493,21 @@ async def finish_turn(
         )
         if released.rowcount != 1:
             return False
+        if state != "completed":
+            # The checkpoint may have committed even if its caller was cancelled
+            # before getting the acknowledgement. The lease update above locks
+            # this session; use only this turn's last durable cumulative snapshot.
+            checkpoint = await session.scalar(
+                select(ChatSessionEvent)
+                .where(
+                    ChatSessionEvent.session_id == turn.session_id,
+                    ChatSessionEvent.turn_id == turn.id,
+                    ChatSessionEvent.kind == "paragraph",
+                )
+                .order_by(ChatSessionEvent.seq.desc())
+                .limit(1)
+            )
+            result = _restore_result(checkpoint) if checkpoint is not None else None
         conversation = await session.get(
             ChatSession, turn.session_id, populate_existing=True
         )

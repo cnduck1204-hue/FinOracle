@@ -17,6 +17,7 @@ from app.agent.context import ChatContext
 from app.agent.delivery import TurnEvidence
 from app.agent.regulations import StatusArguments, get_document_status
 from app.agent.regulatory_decisions import RegulatoryCase, parse_case
+from app.agent.regulatory_evidence import verified_basis
 from app.schemas.chat import (
     AnswerCheck,
     ChatParagraph,
@@ -55,6 +56,35 @@ def _current(source: ChatReference, context: ChatContext) -> bool:
         and (not v.effective_date or v.effective_date <= context.as_of)
         and (not v.expiry_date or v.expiry_date > context.as_of)
     )
+
+
+def _quoted_floors(
+    source: ChatReference, evidence: TurnEvidence, context: ChatContext
+) -> list[tuple[str, str]]:
+    """Project a whole reviewed list, never individual numbers from mixed prose."""
+    lines = source.content.strip().splitlines()
+    if not 3 <= len(lines) <= 5 or not lines[0].endswith("最低要求："):
+        return []
+    basis = verified_basis(
+        source.document.title, (source.article,), evidence.sources, context.as_of
+    )
+    if (
+        not basis
+        or basis.version_id != str(source.version.id)
+        or basis.document_id != str(source.document.id)
+        or evidence.by_alias.get(basis.references[source.article]) != source.chunk_id
+    ):
+        return []
+    metrics = []
+    for index, line in zip("一二三四", lines[1:], strict=False):
+        match = re.fullmatch(
+            rf"（{index}）([\u4e00-\u9fff]{{2,24}})不得低于([0-9]+(?:\.[0-9]+)?%)。",
+            line,
+        )
+        if not match:
+            return []
+        metrics.append((match[1], "≥" + match[2]))
+    return metrics if len(dict(metrics)) == len(metrics) else []
 
 
 async def verified_lookup(
@@ -136,6 +166,7 @@ async def verified_lookup(
                 )
                 yield paragraph
                 yield ChatResponse(
+                    as_of=context.as_of,
                     status="partial"
                     if any(c.state in ("conflict", "insufficient") for c in checks)
                     else "answered",
@@ -248,7 +279,11 @@ def _compose(
         text = f"《{exact.document}》{source.article}原文[[{alias}]]\n\n" + "\n".join(
             "> " + line for line in content.splitlines()
         )
-        summary = VerifiedSummary(kind="article", title=source.article)
+        summary = VerifiedSummary(
+            kind="article",
+            title=source.article,
+            metrics=_quoted_floors(source, evidence, context),
+        )
 
     def render(numbers, _versions):
         return re.sub(

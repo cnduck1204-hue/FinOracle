@@ -1,0 +1,595 @@
+{
+  "GAP": {
+    "coverage": {
+      "as_of": "2026-12-21",
+      "document_count": 1,
+      "gaps": [],
+      "unique_hit_count": 1,
+      "version_count": 1
+    },
+    "hits": [
+      {
+        "A": {
+          "level": "high",
+          "reasons": [
+            "制度名称、条号均匹配",
+            "缺少逐路匹配信号"
+          ],
+          "score": 96
+        },
+        "B": {
+          "ceiling": "high",
+          "level": "medium",
+          "trigger": "有定位、逐路线索或至少两个正文二元组"
+        },
+        "C": {
+          "bin": 0,
+          "level": "low",
+          "prior": "low"
+        },
+        "D": {
+          "action": "关联待核，不能判定直接支持",
+          "attention": [],
+          "date": "基准日在登记期间内",
+          "locator": "制度与条号",
+          "match": "high"
+        },
+        "article": "第二十六条",
+        "chunk_id": 28,
+        "features": {
+          "channels": [
+            "缺少逐路匹配信号"
+          ],
+          "checks": [],
+          "day": "基准日在登记期间内",
+          "grams": 14,
+          "location": "制度与条号",
+          "ratio": 0.14285714285714285,
+          "shared": [
+            "最低",
+            "资本"
+          ],
+          "strength": 0
+        },
+        "text_sha256": "856a2abb5f41a55cf3613c7b08515fb7f5a105cccb98db11b2f7486dd688bf77"
+      }
+    ],
+    "query": "《商业银行资本管理办法》第二十六条的最低资本要求是多少？仅依据本条，未达到的罚款金额是多少？"
+  },
+  "H08": {
+    "coverage": {
+      "as_of": "2026-12-21",
+      "document_count": 1,
+      "gaps": [],
+      "unique_hit_count": 2,
+      "version_count": 1
+    },
+    "hits": [
+      {
+        "A": {
+          "level": "low",
+          "reasons": [
+            "制度名称或条号与指定位置不符",
+            "缺少逐路匹配信号"
+          ],
+          "score": 0
+        },
+        "B": {
+          "ceiling": "low",
+          "level": "low",
+          "trigger": "有定位、逐路线索或至少两个正文二元组"
+        },
+        "C": {
+          "bin": 0,
+          "level": "low",
+          "prior": "low"
+        },
+        "D": {
+          "action": "弱线索，不排除",
+          "attention": [
+            "数值或单位未完全对应"
+          ],
+          "date": "基准日在登记期间内",
+          "locator": "不符",
+          "match": "low"
+        },
+        "article": "第八十六条",
+        "chunk_id": 88,
+        "features": {
+          "channels": [
+            "缺少逐路匹配信号"
+          ],
+          "checks": [
+            "数值或单位未完全对应"
+          ],
+          "day": "基准日在登记期间内",
+          "grams": 47,
+          "location": "不符",
+          "ratio": 0.06382978723404255,
+          "shared": [
+            "份额",
+            "基金",
+            "大会"
+          ],
+          "strength": 0
+        },
+        "text_sha256": "e6a2c3e848334488e1e412a9811cd93e2c68b999786a31c24d1e0a10b78495eb"
+      },
+      {
+        "A": {
+          "level": "high",
+          "reasons": [
+            "制度名称、条号均匹配",
+            "缺少逐路匹配信号"
+          ],
+          "score": 96
+        },
+        "B": {
+          "ceiling": "medium",
+          "level": "medium",
+          "trigger": "明确定位且未提取主题词或主题重合至少两成"
+        },
+        "C": {
+          "bin": 1,
+          "level": "low",
+          "prior": "low"
+        },
+        "D": {
+          "action": "关联待核，不能判定直接支持",
+          "attention": [
+            "数值或单位未完全对应"
+          ],
+          "date": "基准日在登记期间内",
+          "locator": "制度与条号",
+          "match": "high"
+        },
+        "article": "第八十七条",
+        "chunk_id": 89,
+        "features": {
+          "channels": [
+            "缺少逐路匹配信号"
+          ],
+          "checks": [
+            "数值或单位未完全对应"
+          ],
+          "day": "基准日在登记期间内",
+          "grams": 47,
+          "location": "制度与条号",
+          "ratio": 0.23404255319148937,
+          "shared": [
+            "事项",
+            "代表",
+            "份额",
+            "决定",
+            "参加",
+            "召集",
+            "基金",
+            "大会",
+            "就原",
+            "集人",
+            "额的"
+          ],
+          "strength": 0
+        },
+        "text_sha256": "818383b6124a913cd45d7265a587618f3d80b5dbf4779b0e35270017d50bcab8"
+      }
+    ],
+    "query": "公募基金首次大会参加者代表基金总份额的48%，召集人决定不再就原事项召集。仅依《证券投资基金法》第八十七条，这个决定本身违反强制义务吗，何时才可重开？"
+  },
+  "H10": {
+    "coverage": {
+      "as_of": "2026-12-21",
+      "document_count": 1,
+      "gaps": [],
+      "unique_hit_count": 4,
+      "version_count": 1
+    },
+    "hits": [
+      {
+        "A": {
+          "level": "low",
+          "reasons": [
+            "制度名称匹配",
+            "缺少逐路匹配信号"
+          ],
+          "score": 4
+        },
+        "B": {
+          "ceiling": "medium",
+          "level": "medium",
+          "trigger": "有定位、逐路线索或至少两个正文二元组"
+        },
+        "C": {
+          "bin": 0,
+          "level": "low",
+          "prior": "low"
+        },
+        "D": {
+          "action": "关联待核，不能判定直接支持",
+          "attention": [
+            "数值或单位未完全对应"
+          ],
+          "date": "基准日在登记期间内",
+          "locator": "部分",
+          "match": "low"
+        },
+        "article": "第十条",
+        "chunk_id": 12,
+        "features": {
+          "channels": [
+            "缺少逐路匹配信号"
+          ],
+          "checks": [
+            "数值或单位未完全对应"
+          ],
+          "day": "基准日在登记期间内",
+          "grams": 46,
+          "location": "部分",
+          "ratio": 0.043478260869565216,
+          "shared": [
+            "本金",
+            "逾期"
+          ],
+          "strength": 0
+        },
+        "text_sha256": "770e212a0b6cbef12e967346f0e2fbb61b3ee23fd5cb98ffd2eb78adc20c977d"
+      },
+      {
+        "A": {
+          "level": "low",
+          "reasons": [
+            "制度名称匹配",
+            "缺少逐路匹配信号"
+          ],
+          "score": 4
+        },
+        "B": {
+          "ceiling": "medium",
+          "level": "medium",
+          "trigger": "有定位、逐路线索或至少两个正文二元组"
+        },
+        "C": {
+          "bin": 0,
+          "level": "low",
+          "prior": "low"
+        },
+        "D": {
+          "action": "关联待核，不能判定直接支持",
+          "attention": [
+            "数值或单位未完全对应"
+          ],
+          "date": "基准日在登记期间内",
+          "locator": "部分",
+          "match": "low"
+        },
+        "article": "第十一条",
+        "chunk_id": 13,
+        "features": {
+          "channels": [
+            "缺少逐路匹配信号"
+          ],
+          "checks": [
+            "数值或单位未完全对应"
+          ],
+          "day": "基准日在登记期间内",
+          "grams": 46,
+          "location": "部分",
+          "ratio": 0.17391304347826086,
+          "shared": [
+            "信用",
+            "减值",
+            "发生",
+            "已发",
+            "本金",
+            "生信",
+            "用减",
+            "逾期"
+          ],
+          "strength": 0
+        },
+        "text_sha256": "eb7a07a10a1088a09028782c5becad848963051f0db59051e0d5a2da5cc120f9"
+      },
+      {
+        "A": {
+          "level": "low",
+          "reasons": [
+            "制度名称匹配",
+            "缺少逐路匹配信号"
+          ],
+          "score": 4
+        },
+        "B": {
+          "ceiling": "medium",
+          "level": "medium",
+          "trigger": "有定位、逐路线索或至少两个正文二元组"
+        },
+        "C": {
+          "bin": 1,
+          "level": "low",
+          "prior": "low"
+        },
+        "D": {
+          "action": "关联待核，不能判定直接支持",
+          "attention": [
+            "数值或单位未完全对应"
+          ],
+          "date": "基准日在登记期间内",
+          "locator": "部分",
+          "match": "low"
+        },
+        "article": "第十二条",
+        "chunk_id": 14,
+        "features": {
+          "channels": [
+            "缺少逐路匹配信号"
+          ],
+          "checks": [
+            "数值或单位未完全对应"
+          ],
+          "day": "基准日在登记期间内",
+          "grams": 46,
+          "location": "部分",
+          "ratio": 0.32608695652173914,
+          "shared": [
+            "余额",
+            "信用",
+            "减值",
+            "发生",
+            "已发",
+            "损失",
+            "期信",
+            "本金",
+            "生信",
+            "用减",
+            "用损",
+            "账面",
+            "逾期",
+            "面余",
+            "预期"
+          ],
+          "strength": 0
+        },
+        "text_sha256": "bbc06857649f5dd1b45b237fb6d8a2fa271baca9c0d710318cfcd60df2e970b4"
+      },
+      {
+        "A": {
+          "level": "low",
+          "reasons": [
+            "制度名称匹配",
+            "缺少逐路匹配信号"
+          ],
+          "score": 4
+        },
+        "B": {
+          "ceiling": "medium",
+          "level": "medium",
+          "trigger": "有定位、逐路线索或至少两个正文二元组"
+        },
+        "C": {
+          "bin": 1,
+          "level": "low",
+          "prior": "low"
+        },
+        "D": {
+          "action": "关联待核，不能判定直接支持",
+          "attention": [
+            "数值或单位未完全对应"
+          ],
+          "date": "基准日在登记期间内",
+          "locator": "部分",
+          "match": "low"
+        },
+        "article": "第十三条",
+        "chunk_id": 15,
+        "features": {
+          "channels": [
+            "缺少逐路匹配信号"
+          ],
+          "checks": [
+            "数值或单位未完全对应"
+          ],
+          "day": "基准日在登记期间内",
+          "grams": 46,
+          "location": "部分",
+          "ratio": 0.45652173913043476,
+          "shared": [
+            "36",
+            "60",
+            "产清",
+            "余额",
+            "信用",
+            "减值",
+            "发生",
+            "失类",
+            "已发",
+            "损失",
+            "期信",
+            "本金",
+            "清算",
+            "生信",
+            "用减",
+            "用损",
+            "破产",
+            "账面",
+            "逾期",
+            "面余",
+            "预期"
+          ],
+          "strength": 0
+        },
+        "text_sha256": "66640bda3b0b38334fc415916cd6dcbee2f67c583eb44ac5180b947001bb1489"
+      }
+    ],
+    "query": "一笔贷款本金逾期正好360天，无破产清算，已发生信用减值，预期信用损失为账面余额的89.8%。按《商业银行金融资产风险分类办法》，现有事实是否已强制归入损失类？最低到哪类？"
+  },
+  "LEV": {
+    "coverage": {
+      "as_of": "2026-12-21",
+      "document_count": 1,
+      "gaps": [],
+      "unique_hit_count": 1,
+      "version_count": 1
+    },
+    "hits": [
+      {
+        "A": {
+          "level": "high",
+          "reasons": [
+            "制度名称、条号均匹配",
+            "缺少逐路匹配信号"
+          ],
+          "score": 96
+        },
+        "B": {
+          "ceiling": "high",
+          "level": "high",
+          "trigger": "明确定位且未提取主题词或主题重合至少两成"
+        },
+        "C": {
+          "bin": 2,
+          "level": "medium",
+          "prior": "medium"
+        },
+        "D": {
+          "action": "优先核原文，非结论",
+          "attention": [],
+          "date": "基准日在登记期间内",
+          "locator": "制度与条号",
+          "match": "high"
+        },
+        "article": "第三十条",
+        "chunk_id": 32,
+        "features": {
+          "channels": [
+            "缺少逐路匹配信号"
+          ],
+          "checks": [],
+          "day": "基准日在登记期间内",
+          "grams": 3,
+          "location": "制度与条号",
+          "ratio": 0.6666666666666666,
+          "shared": [
+            "杆率",
+            "杠杆"
+          ],
+          "strength": 0
+        },
+        "text_sha256": "88b175435720c14058f904ff766fb0ecad5e5f8235d5315cf593d92c09c800c5"
+      }
+    ],
+    "query": "《商业银行资本管理办法》第三十条对杠杆率有何要求？"
+  },
+  "MIN": {
+    "coverage": {
+      "as_of": "2026-12-21",
+      "document_count": 1,
+      "gaps": [],
+      "unique_hit_count": 1,
+      "version_count": 1
+    },
+    "hits": [
+      {
+        "A": {
+          "level": "high",
+          "reasons": [
+            "制度名称、条号均匹配",
+            "缺少逐路匹配信号"
+          ],
+          "score": 96
+        },
+        "B": {
+          "ceiling": "high",
+          "level": "high",
+          "trigger": "明确定位且未提取主题词或主题重合至少两成"
+        },
+        "C": {
+          "bin": 2,
+          "level": "medium",
+          "prior": "medium"
+        },
+        "D": {
+          "action": "优先核原文，非结论",
+          "attention": [],
+          "date": "基准日在登记期间内",
+          "locator": "制度与条号",
+          "match": "high"
+        },
+        "article": "第二十六条",
+        "chunk_id": 28,
+        "features": {
+          "channels": [
+            "缺少逐路匹配信号"
+          ],
+          "checks": [],
+          "day": "基准日在登记期间内",
+          "grams": 4,
+          "location": "制度与条号",
+          "ratio": 0.5,
+          "shared": [
+            "最低",
+            "资本"
+          ],
+          "strength": 0
+        },
+        "text_sha256": "856a2abb5f41a55cf3613c7b08515fb7f5a105cccb98db11b2f7486dd688bf77"
+      }
+    ],
+    "query": "《商业银行资本管理办法》第二十六条的最低资本要求是多少？"
+  },
+  "SOL": {
+    "coverage": {
+      "as_of": "2026-12-21",
+      "document_count": 1,
+      "gaps": [],
+      "unique_hit_count": 1,
+      "version_count": 1
+    },
+    "hits": [
+      {
+        "A": {
+          "level": "high",
+          "reasons": [
+            "制度名称、条号均匹配",
+            "缺少逐路匹配信号"
+          ],
+          "score": 96
+        },
+        "B": {
+          "ceiling": "high",
+          "level": "high",
+          "trigger": "明确定位且未提取主题词或主题重合至少两成"
+        },
+        "C": {
+          "bin": 1,
+          "level": "low",
+          "prior": "low"
+        },
+        "D": {
+          "action": "优先核原文，非结论",
+          "attention": [],
+          "date": "基准日在登记期间内",
+          "locator": "制度与条号",
+          "match": "high"
+        },
+        "article": "第八条",
+        "chunk_id": 10,
+        "features": {
+          "channels": [
+            "缺少逐路匹配信号"
+          ],
+          "checks": [],
+          "day": "基准日在登记期间内",
+          "grams": 5,
+          "location": "制度与条号",
+          "ratio": 0.2,
+          "shared": [
+            "达标"
+          ],
+          "strength": 0
+        },
+        "text_sha256": "78deb94d8c1304cef36af30477dc8b9931b3976d8b85471c70825858009b4a58"
+      }
+    ],
+    "query": "《保险公司偿付能力管理规定》第八条的达标条件有哪些？"
+  }
+}

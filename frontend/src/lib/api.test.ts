@@ -85,6 +85,7 @@ describe('authentication client', () => {
         if (String(input).endsWith('/auth/login')) return json(pair())
         expect(String(input)).toBe('/api/v1/chat/stream')
         expect(new Headers(init?.headers).get('Accept')).toBe('text/event-stream')
+        expect(new Headers(init?.headers).has('X-Answer-Delivery')).toBe(false)
         expect(new Headers(init?.headers).get('Authorization')).toBe('Bearer access-1')
         expect(JSON.parse(String(init?.body))).toEqual({ question: '条文怎么规定？' })
         return new Response(stream, { headers: { 'Content-Type': 'text/event-stream' } })
@@ -93,14 +94,24 @@ describe('authentication client', () => {
     await client.login('alice', 'Password123')
     const onEvent = vi.fn()
     const result = client.askStream('条文怎么规定？', onEvent)
+    // No paragraph or done frame has been sent yet. Each draft chunk must be
+    // observable immediately, and must not leak into the revised final answer.
+    for (const [i, text] of ['初步', '表述'].entries()) {
+      push.enqueue(
+        encoder.encode(`id: ${i + 1}\nevent: answer_delta\ndata: ${JSON.stringify({ text })}\n\n`),
+      )
+      await vi.waitFor(() =>
+        expect(onEvent).toHaveBeenNthCalledWith(i + 1, { type: 'answer_delta', text }),
+      )
+    }
     const first = encoder.encode(
-      `: ping\r\n\r\nevent: paragraph\rid: 1\rdata: ${JSON.stringify(paragraph)}\r\r`,
+      `: ping\r\n\r\nevent: paragraph\rid: 3\rdata: ${JSON.stringify(paragraph)}\r\r`,
     )
     for (const byte of first) push.enqueue(Uint8Array.of(byte))
     await vi.waitFor(() =>
       expect(onEvent).toHaveBeenCalledWith({ type: 'paragraph', ...paragraph }),
     )
-    push.enqueue(encoder.encode(`event: done\r\nid: 2\ndata: ${JSON.stringify(outcome)}\r\n\n`))
+    push.enqueue(encoder.encode(`event: done\r\nid: 4\ndata: ${JSON.stringify(outcome)}\r\n\n`))
     push.close()
     await expect(result).resolves.toEqual(outcome)
   })
@@ -736,6 +747,61 @@ describe('authentication client', () => {
     await client.search({ query: '资本', include_repealed: true })
   })
 
+  it('keeps only well-formed optional summaries on history and stream replay', async () => {
+    const verified = { kind: 'decision', title: '判断', metrics: [['指标', '7%']] }
+    const invalid = { ...verified, metrics: [['指标', 7]] }
+    const answer = {
+      answer: '判断[1]',
+      status: 'answered',
+      citations: [{ number: 1, chunk_id: 1 }],
+    }
+    const turns = [verified, invalid].map((hint) => ({ result: { ...answer, verified: hint } }))
+    const client = new AuthClient({
+      storage: storage(),
+      fetcher: vi.fn(async (input: string | URL | Request) =>
+        String(input).endsWith('/auth/login') ? json(pair()) : json({ id: 's1', turns }),
+      ),
+    })
+    await client.login('alice', 'Password123')
+    const history = await client.getChatSession('s1')
+    expect(history.turns[0].result).toEqual({ ...answer, verified })
+    expect(history.turns[1].result).toEqual(answer)
+    expect(await streamAnswer({ verified })).toMatchObject({ verified })
+    for (const hint of [
+      null,
+      invalid,
+      { ...verified, kind: 'future' },
+      { ...verified, metrics: Array(5).fill(['a', '1']) },
+    ]) {
+      const result = await streamAnswer({ verified: hint })
+      expect(result).not.toHaveProperty('verified')
+      expect(result.answer).toBe('依据规定[1]。')
+    }
+  })
+
+  it('keeps streaming enabled for greetings, regulatory questions, follow-ups and attachments', async () => {
+    const headers: (string | null)[] = []
+    const client = new AuthClient({
+      storage: storage(),
+      fetcher: vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+        if (String(input).endsWith('/auth/login')) return json(pair())
+        headers.push(new Headers(init?.headers).get('X-Answer-Delivery'))
+        return new Response(
+          'event: done\ndata: {"answer":"回答","status":"answered","citations":[]}\n\n',
+          {
+            headers: { 'Content-Type': 'text/event-stream' },
+          },
+        )
+      }),
+    })
+    await client.login('alice', 'Password123')
+    for (const question of ['你好！', '你能做什么？', '你好！要罚多少？', '那第二项呢？']) {
+      await client.askStream(question, vi.fn())
+    }
+    await client.askStream('你好', vi.fn(), undefined, 's', 'r', ['a'])
+    expect(headers).toEqual([null, null, null, null, null])
+  })
+
   async function streamAnswer(fields: object) {
     const result = {
       status: 'answered',
@@ -794,6 +860,38 @@ describe('authentication client', () => {
     await expect(
       streamAnswer({ citations: [], evidence_review: { state: 'linked', notes: [] } }),
     ).rejects.toMatchObject({ code: 'CHAT_STREAM_INTERRUPTED' })
+  })
+
+  it('preserves valid as_of and checks on a done event', async () => {
+    const checks = [
+      {
+        subject: '核心一级资本充足率',
+        state: 'verified',
+        detail: '按一般口径计算符合要求',
+        citations: [1],
+      },
+    ]
+    const result = await streamAnswer({ as_of: '2026-12-17', checks })
+    expect(result.as_of).toBe('2026-12-17')
+    expect(result.checks).toEqual(checks)
+  })
+
+  it('omits null as_of and checks on a done event', async () => {
+    const result = await streamAnswer({ as_of: null, checks: null })
+    expect(result).not.toHaveProperty('as_of')
+    expect(result).not.toHaveProperty('checks')
+  })
+
+  it.each([
+    { as_of: '2026-13-01' },
+    { as_of: '2026/12/17' },
+    { checks: [{ subject: '', state: 'verified', detail: 'ok', citations: [] }] },
+    { checks: [{ subject: 'x', state: 'bad', detail: 'ok', citations: [] }] },
+    { checks: [{ subject: 'x', state: 'verified', detail: 'ok', citations: [0] }] },
+  ])('rejects malformed as_of or checks: %j', async (fields) => {
+    await expect(streamAnswer(fields)).rejects.toMatchObject({
+      code: 'CHAT_STREAM_INTERRUPTED',
+    })
   })
 })
 

@@ -12,12 +12,16 @@ import {
 import type { Element, Root } from 'hast'
 import 'katex/dist/katex.min.css'
 import {
+  AlertTriangle,
   BookOpen,
+  CheckCircle2,
   Download,
   ExternalLink,
   GitFork,
+  Info,
   MessageSquarePlus,
   Printer,
+  ShieldCheck,
   Star,
   X,
 } from 'lucide-react'
@@ -29,14 +33,17 @@ import remarkMath from 'remark-math'
 import { SKIP, visit } from 'unist-util-visit'
 import { useAuth } from '../auth/AuthProvider'
 import { errorMessage } from '../lib/api'
-import { isChatEvidenceReview } from '../lib/chat-stream'
+import { verifiedView } from '../lib/chat-presentation'
+import { isChatAnswerChecks, isChatEvidenceReview, isIsoDate } from '../lib/chat-stream'
 import { formatDate } from '../lib/dates'
 import { citedDocumentIds } from '../lib/graph'
 import { articlePath, pageLabel } from '../lib/ingestion'
 import { normalizeMathDelimiters } from '../lib/math'
 import type {
+  ChatAnswerCheck,
   ChatAnswerContent,
   ChatCitation,
+  ChatEvidenceReview,
   ChatReference,
   ChatVersionReference,
   FavoriteSourceMatch,
@@ -454,6 +461,130 @@ const evidenceLabels = {
   insufficient: '依据不足',
 } as const
 
+type VerificationRowStatus = 'pass' | 'warn' | 'conflict' | 'info'
+
+interface VerificationRow {
+  dimension: string
+  status: VerificationRowStatus
+  summary: string
+  citations: number[]
+}
+
+const VALIDITY_NOTE_PATTERN = /^\[(\d+)\]\s+(?:登记失效日为|登记生效日为|登记状态为)/
+
+export function buildVerificationRows(
+  citations: readonly ChatCitation[],
+  citationMap: ReadonlyMap<number, ChatCitation>,
+  review: ChatEvidenceReview | null,
+  checks: readonly ChatAnswerCheck[],
+  asOf: string | null,
+  deterministic = false,
+): VerificationRow[] {
+  const rows: VerificationRow[] = []
+  const refs = citations.map((citation) => citation.number)
+  const validRefs = (numbers: readonly number[]) => numbers.filter((n) => citationMap.has(n))
+
+  if (refs.length > 0) {
+    rows.push({
+      dimension: '来源访问',
+      status: 'pass',
+      summary: `交付时可访问 ${refs.length} 条已发布依据`,
+      citations: refs,
+    })
+
+    const uncertainFromVersion = citations
+      .filter((citation) => {
+        const version = citation.version
+        return (
+          version.validity_status !== 'effective' ||
+          version.effective_date === null ||
+          (asOf !== null && version.effective_date > asOf) ||
+          (asOf !== null && version.expiry_date != null && version.expiry_date <= asOf)
+        )
+      })
+      .map((citation) => citation.number)
+    const validityNoteRefs = (review?.notes ?? [])
+      .map((note) => {
+        const match = VALIDITY_NOTE_PATTERN.exec(note)
+        return match ? Number(match[1]) : null
+      })
+      .filter((n): n is number => n !== null && citationMap.has(n))
+    const uncertain = [...new Set([...uncertainFromVersion, ...validityNoteRefs])]
+
+    rows.push({
+      dimension: '制度时效',
+      status: uncertain.length > 0 ? 'warn' : 'pass',
+      summary:
+        uncertain.length > 0
+          ? '含历史、未生效或时效待确认的版本，请核对适用日期'
+          : '所引版本均登记为有效，未发现日期冲突',
+      citations: uncertain.length > 0 ? uncertain : refs,
+    })
+
+    const articles = citations
+      .filter((citation) => citation.kind !== 'version' && citation.article)
+      .map((citation) => citation.number)
+    if (articles.length > 0) {
+      rows.push({
+        dimension: '条款定位',
+        status: 'pass',
+        summary: `已定位 ${articles.length} 条带条号的原文切片`,
+        citations: articles,
+      })
+    }
+  } else if (review?.state === 'insufficient') {
+    rows.push({
+      dimension: '来源访问',
+      status: 'warn',
+      summary: '本轮未取得可追溯的制度引用',
+      citations: [],
+    })
+  }
+
+  const checkDetails = new Set<string>()
+  for (const check of checks) {
+    if (check.state === 'not_applicable') continue
+    checkDetails.add(check.detail)
+    const status: VerificationRowStatus =
+      check.state === 'verified'
+        ? 'pass'
+        : check.state === 'conflict'
+          ? 'conflict'
+          : check.state === 'insufficient'
+            ? 'warn'
+            : 'info'
+    rows.push({
+      dimension: check.subject,
+      status,
+      summary: check.detail,
+      citations: validRefs(check.citations),
+    })
+  }
+
+  for (const note of review?.notes ?? []) {
+    if (refs.length > 0 && VALIDITY_NOTE_PATTERN.test(note)) continue
+    if (checkDetails.has(note)) continue
+    rows.push({
+      dimension: '核对提示',
+      status: 'warn',
+      summary: note,
+      citations: [],
+    })
+  }
+
+  if (rows.length === 0) return []
+
+  rows.push({
+    dimension: '语义一致性',
+    status: 'info',
+    summary: deterministic
+      ? '核对范围见上方明细，具体业务适用性仍需结合原文确认'
+      : '正文综合表述由大模型生成，关键合规结论请点击依据核对原文',
+    citations: [],
+  })
+  return rows
+}
+
 function citationLocation(citation: ChatCitation) {
   return citation.kind === 'chunk'
     ? citation.article || citation.heading || citation.chapter
@@ -569,6 +700,10 @@ export const ChatAnswer = memo(function ChatAnswer({
   const sourcePanelId = useId()
   const layout = useRef<HTMLElement>(null)
   const [selected, setSelected] = useState<ChatCitation | null>(null)
+  const [showVerification, setShowVerification] = useState(false)
+  const [showOriginal, setShowOriginal] = useState(false)
+  const view = completed && !live ? verifiedView(outcome) : null
+  const metrics = view?.kind === 'article' && !showOriginal ? view : null
   const citations = new Map(outcome.citations.map((citation) => [citation.number, citation]))
   const answer = answerMarkdown(
     outcome.answer,
@@ -582,6 +717,23 @@ export const ChatAnswer = memo(function ChatAnswer({
     !live && isChatEvidenceReview(outcome.evidence_review, outcome.citations)
       ? outcome.evidence_review
       : null
+  const checks = !live && isChatAnswerChecks(outcome.checks) ? outcome.checks : []
+  const asOf = !live && isIsoDate(outcome.as_of) ? outcome.as_of : null
+  const verificationRows = !live
+    ? buildVerificationRows(outcome.citations, citations, review, checks, asOf, !!view)
+    : []
+  const hasConflict = verificationRows.some((row) => row.status === 'conflict')
+  const attention = verificationRows.filter(
+    (row) => row.status === 'warn' || row.status === 'conflict',
+  ).length
+  const needsAttention =
+    attention > 0 || review?.state === 'needs_review' || review?.state === 'insufficient'
+  const hasReport = verificationRows.length > 0
+  const pillLabel = attention
+    ? `核验明细 · ${outcome.citations.length} 条依据 · ${attention} 项待核对`
+    : needsAttention && review
+      ? `核验明细 · ${outcome.citations.length} 条依据 · ${evidenceLabels[review.state]}`
+      : `来源已核对 · ${outcome.citations.length} 条依据`
   const followUps = !live && onFollowUp ? buildFollowUpSuggestions(outcome.citations) : []
 
   return (
@@ -599,26 +751,62 @@ export const ChatAnswer = memo(function ChatAnswer({
               F
             </span>
             <h3>回答</h3>
+            {live && <span className="verification-pending">生成中，尚未核验</span>}
+            {hasReport && (
+              <button
+                type="button"
+                className={`confidence-pill${hasConflict ? ' confidence-low' : needsAttention ? ' confidence-medium' : ''}`}
+                aria-expanded={showVerification}
+                aria-label={pillLabel}
+                onClick={() => setShowVerification((open) => !open)}
+              >
+                <ShieldCheck size={13} aria-hidden="true" />
+                {pillLabel}
+              </button>
+            )}
           </div>
-          {review && (
-            <div className="chat-evidence-review">
-              {review.notes.length ? (
-                <details open={review.state !== 'linked'}>
-                  <summary>{evidenceLabels[review.state]}</summary>
-                  <ul>
-                    {review.notes.map((note) => (
-                      <li key={note}>{note}</li>
-                    ))}
-                  </ul>
-                </details>
-              ) : (
-                evidenceLabels[review.state]
-              )}
-            </div>
-          )}
         </div>
+        {hasReport && showVerification && (
+          <div
+            className="confidence-details confidence-panel"
+            role="note"
+            aria-label="答案依据与核验明细"
+          >
+            {(asOf || review) && (
+              <div className="confidence-panel-head">
+                <span>{asOf ? `核验基准日 ${asOf}` : '依据核对明细'}</span>
+                {review && (
+                  <span className={`confidence-panel-status is-${review.state}`}>
+                    {evidenceLabels[review.state]}
+                  </span>
+                )}
+              </div>
+            )}
+            <ul className="confidence-check-list">
+              {verificationRows.map((item, idx) => (
+                <li key={`${item.dimension}-${idx}`} className={`confidence-check-row is-${item.status}`}>
+                  <span className="confidence-check-dim">{item.dimension}</span>
+                  <span className="confidence-check-val">
+                    <span>
+                      {item.summary}
+                      {item.citations.length > 0 &&
+                        ' ' + item.citations.map((n) => `[${n}]`).join('')}
+                    </span>
+                    {item.status === 'pass' ? (
+                      <CheckCircle2 size={13} aria-hidden="true" />
+                    ) : item.status === 'warn' || item.status === 'conflict' ? (
+                      <AlertTriangle size={13} aria-hidden="true" />
+                    ) : (
+                      <Info size={13} aria-hidden="true" />
+                    )}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
         <div
-          className="chat-answer-body"
+          className={`chat-answer-body${view?.kind === 'decision' ? ' chat-decision' : ''}`}
           aria-live="polite"
           aria-busy={live}
           onClick={(event) => {
@@ -628,17 +816,46 @@ export const ChatAnswer = memo(function ChatAnswer({
             if (citation) setSelected(citation)
           }}
         >
-          <AnswerMarkdown
-            body={answer}
-            citations={outcome.citations}
-            onFollowUp={!live ? onFollowUp : undefined}
-            onSelectCitation={
-              !live
-                ? (citation) =>
-                    setSelected((prev) => (prev?.number === citation.number ? null : citation))
-                : undefined
-            }
-          />
+          {metrics ? (
+            <div className="chat-article-metrics">
+              <p className="chat-article-source">
+                {metrics.heading} · {metrics.version}{' '}
+                <button
+                  type="button"
+                  className="chat-citation"
+                  data-citation-number={metrics.number}
+                  aria-label={`查看引用 ${metrics.number}`}
+                  aria-expanded={selected?.number === metrics.number}
+                  aria-controls={selected ? sourcePanelId : undefined}
+                >
+                  [{metrics.number}]
+                </button>
+              </p>
+              <p>{metrics.lead}</p>
+              <ChatWidgetBlock spec={{ type: 'metric-cards', items: metrics.items }} />
+            </div>
+          ) : (
+            <AnswerMarkdown
+              body={answer}
+              citations={outcome.citations}
+              onFollowUp={!live ? onFollowUp : undefined}
+              onSelectCitation={
+                !live
+                  ? (citation) =>
+                      setSelected((prev) => (prev?.number === citation.number ? null : citation))
+                  : undefined
+              }
+            />
+          )}
+          {view?.kind === 'article' && (
+            <button
+              type="button"
+              className="fav-action-btn chat-article-toggle"
+              onClick={() => setShowOriginal((value) => !value)}
+            >
+              {showOriginal ? '按指标查看' : '查看完整原文'}
+            </button>
+          )}
         </div>
         {!live && outcome.citations.length > 0 && (
           <CitationStrip

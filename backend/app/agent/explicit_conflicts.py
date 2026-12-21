@@ -29,6 +29,31 @@ def _plain(value: str) -> str:
     ).strip("。;")
 
 
+def card_floor_conflict(label: str, value: str, content: str) -> bool:
+    """A stated minimum cannot borrow a neighbouring metric's percentage."""
+    amount = re.fullmatch(
+        r"(不得低于|不低于|至少|≥|>=|>|≤|<|<=|高于|低于)?(\d{1,30}(?:\.\d{1,30})?)%",
+        _plain(value),
+    )
+    if not amount:
+        return False
+    name = _plain(label).removesuffix("最低要求").removesuffix("最低线")
+    name = name.removeprefix("总")
+    floors = set()
+    for metric, number in _RATE.findall(_plain(content)):
+        metric = metric.removeprefix("总")
+        if name and name in {
+            metric,
+            metric.removesuffix("充足率"),
+            metric.removesuffix("资本充足率"),
+        }:
+            floors.add(Fraction(number))
+    return bool(floors) and (
+        floors != {Fraction(amount[2])}
+        or amount[1] in (">", "≤", "<", "<=", "高于", "低于")
+    )
+
+
 def explicit_conflict(claim: str, content: str) -> tuple[str, str] | None:
     statement = _ARTICLE.sub("", _plain(claim))
     if not statement or re.search(

@@ -1,4 +1,4 @@
-import { readChatStream } from './chat-stream'
+import { isChatVerifiedSummary, readChatStream } from './chat-stream'
 import type {
   AdminRelation,
   DocumentClauses,
@@ -584,6 +584,10 @@ export class AuthClient {
     )
     if (result?.id !== id || !Array.isArray(result.turns))
       throw new ApiError('会话记录未能正确返回，请稍后重试。', 502, 'INVALID_RESPONSE')
+    for (const turn of result.turns) {
+      const answer = turn?.result
+      if (answer && !isChatVerifiedSummary(answer.verified)) delete answer.verified
+    }
     return result
   }
 

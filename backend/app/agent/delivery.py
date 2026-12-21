@@ -35,6 +35,7 @@ from app.agent.citations import (
 )
 from app.agent.claim_review import (
     Review,
+    conflicting_boundary,
     contradictions,
     mentions_outcome,
     named_floor_conflict,
@@ -43,7 +44,7 @@ from app.agent.claim_review import (
     version_review,
 )
 from app.agent.context import ChatContext
-from app.agent.explicit_conflicts import explicit_conflict
+from app.agent.explicit_conflicts import card_floor_conflict, explicit_conflict
 from app.rag.parsing.text_utils import compact
 from app.schemas.chat import (
     AnswerCheck,
@@ -1016,6 +1017,64 @@ def _source_warnings(
             yield "请核对制度时效或生效日期，所引条文不足以确认该表述。"
 
 
+def _percentages(text: str) -> set[Decimal]:
+    text = unicodedata.normalize("NFKC", text).replace("**", "")
+    return {Decimal(number) for number, unit in _QUANTITY.findall(text) if unit == "%"}
+
+
+def _cited_rates(
+    blocks: list[CandidateBlock], fresh: dict[str, dict]
+) -> dict[str, set[Decimal]]:
+    """Keep each rate on its own cited article, not on the entire turn."""
+    cited: dict[str, set[Decimal]] = {}
+    for block in blocks:
+        if block.is_ui_widget:
+            continue
+        for claim, markers in _claims(block):
+            if markers and (values := _percentages(claim)):
+                for alias in markers:
+                    cited.setdefault(alias, set()).update(values)
+    return {
+        alias: values & _percentages(source["content"])
+        for alias, values in cited.items()
+        if (source := fresh.get(alias))
+        and source.get("content")
+        and not source.get("truncated")
+    }
+
+
+def _unbound_metric_rates(
+    card: CandidateBlock, cited: dict[str, set[Decimal]], fresh: dict[str, dict]
+) -> bool:
+    """Only a veto: matching a cited value never creates a verified claim."""
+    payload = _widget_payload(card.markdown)
+    items = payload.get("items")
+    if not isinstance(items, list):
+        return False
+    # Explicit per-item references take precedence over the surrounding prose.
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        text = "\n".join(_iter_json_strings(item))
+        rates = _percentages(text)
+        if not rates:
+            continue
+        if conflicting_boundary(text):
+            return True
+        aliases = _MARKER.findall(text) or card.evidence_ids or cited.keys()
+        bound = {alias for alias in aliases if alias in cited}
+        if not rates <= set().union(*(cited[a] for a in bound)):
+            return True
+        label, value = item.get("label"), item.get("value")
+        if isinstance(label, str) and isinstance(value, str):
+            content = "\n".join(fresh[a]["content"] for a in bound)
+            if card_floor_conflict(
+                _MARKER.sub("", label), _MARKER.sub("", value), content
+            ):
+                return True
+    return False
+
+
 def _widget_claims(block: CandidateBlock) -> Iterator[tuple[str, tuple[str, ...]]]:
     payload = _widget_payload(block.markdown)
     items = payload.get("items")
@@ -1195,6 +1254,13 @@ def _withhold_conflicts(
         detail = (
             f"{subject}出现相反判断，已撤下相关表述。请核对是否为同一情形和适用口径。"
         )
+    elif ("%" in block.markdown or "％" in block.markdown) and conflicting_boundary(
+        _prose(block.markdown, lambda t: _MARKER.sub("", t), keep_code=False)
+    ):
+        subject = "门槛是否含本数"
+        detail = (
+            "下限表述与排除等于的说明相互矛盾，已撤下该判断。请核对原文是否包含本数。"
+        )
     elif any("资本指标与原文" in n for n in warnings):
         subject = "各级资本充足率"
         detail = "所述最低要求与原文相应指标不一致，不能用同条其他指标的比例替代。"
@@ -1322,6 +1388,7 @@ def _deliver_review(
             )
     incomplete = any(c.state in ("insufficient", "conflict") for c in checks)
     return paragraphs, ChatResponse(
+        as_of=context.as_of,
         checks=checks or None,
         status="partial" if incomplete else "answered",
         answer="\n\n".join(p.text for p in paragraphs),
@@ -1448,6 +1515,7 @@ async def deliver(
         "\n".join(_MARKER.sub("", b.markdown) for b in blocks if not b.is_ui_widget)
     )
     verified_cards: set[str] = set()
+    cited_rates = None
     rejected_card = False
     soft_warnings = evidence.tool_notes.copy()
     for block in blocks:
@@ -1456,7 +1524,16 @@ async def deliver(
             if block.markdown.lstrip(" `").startswith("ui:version-diff"):
                 missing |= not context.diff_widgets
                 continue
-            kind = block.markdown.splitlines()[0].strip().lstrip("`").strip()
+            kind = block.markdown.splitlines()[0].strip().lstrip("`~").strip().lower()
+            if kind == "ui:metric-cards" and evidence.sources:
+                if cited_rates is None:
+                    cited_rates = _cited_rates(blocks, fresh)
+                if _unbound_metric_rates(block, cited_rates, fresh):
+                    note = "指标卡中的百分比未能与本轮带引用的正文及原文对应，未展示该卡片。"
+                    soft_warnings.append(note)
+                    paragraphs.append(ChatParagraph(text=note, citations=[]))
+                    rejected_card = True
+                    continue
             if kind in ("ui:calculator", "ui:deadline"):
                 card = _calculation_card(
                     kind, _widget_payload(block.markdown, strict=True), evidence
@@ -1548,14 +1625,16 @@ async def deliver(
     delivered_citations = list(citations.citations.values())
     # Clients predating per-claim checks still need the actionable limitation.
     soft_warnings.extend(check.detail for check in checks if check.state == "conflict")
+    review = (
+        review_evidence(delivered_citations, soft_warnings, as_of=context.as_of)
+        if evidence.queried or status == "partial" or delivered_citations
+        else None
+    )
     return paragraphs, ChatResponse(
+        as_of=context.as_of if (review is not None or checks) else None,
         status=status,
         checks=checks or None,
         answer="\n\n".join(paragraph.text for paragraph in paragraphs),
         citations=delivered_citations,
-        evidence_review=review_evidence(
-            delivered_citations, soft_warnings, as_of=context.as_of
-        )
-        if evidence.queried or status == "partial" or delivered_citations
-        else None,
+        evidence_review=review,
     )

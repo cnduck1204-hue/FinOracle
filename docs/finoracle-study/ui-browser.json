@@ -1,0 +1,15 @@
+{
+  "source": "coordinator browser session; manual transcript (swarm #58)",
+  "viewport": [904,960],
+  "narrow_frame": [375,812],
+  "case": "MIN",
+  "timing": "ms from click; fixed paragraph + done, double rAF after every state, no network or model",
+  "samples": [
+    {"mode":"A","run":"parallel","delta":null,"preview":null,"paragraph":26.7,"visible":60.1,"useful":60.2,"widget":null,"done":60.2,"terminal":92.9},
+    {"mode":"B","run":"parallel","delta":null,"preview":null,"paragraph":26.5,"visible":60,"useful":60.2,"widget":60.2,"done":60.2,"terminal":92.9},
+    {"mode":"C","run":"parallel","delta":null,"preview":null,"paragraph":26.5,"visible":60,"useful":60.1,"widget":60.1,"done":60.1,"terminal":92.8},
+    {"mode":"D","run":"screenshot-timeout","delta":null,"preview":null,"paragraph":2017,"visible":4033.9,"useful":4036,"widget":6067.8,"done":4036,"terminal":6067.8},
+    {"mode":"D","run":"separate","delta":null,"preview":null,"paragraph":24.2,"visible":57.6,"useful":57.7,"widget":90.9,"done":57.7,"terminal":90.9}
+  ],
+  "checks": ["D text switch", "D citation 1 contains 5%, 6%, 8%", "D citation focus returned", "D broken notice and citation retained"]
+}

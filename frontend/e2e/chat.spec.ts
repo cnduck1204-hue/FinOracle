@@ -483,11 +483,16 @@ test('renders tool progress and Markdown without closing an open citation on com
   })
   await expect(page.getByRole('button', { name: '发送问题' })).toBeVisible()
   await expect(answer.locator('.chat-reply-caret')).toHaveCount(0)
+  await expect(citationButton).toBeFocused()
+  const verificationToggle = answer.getByRole('button', { name: /核验明细/ })
+  await expect(verificationToggle).toHaveAttribute('aria-expanded', 'false')
+  await expect(answer.getByText('请核对专项检查的适用范围。')).toHaveCount(0)
+  await verificationToggle.click()
+  await expect(verificationToggle).toHaveAttribute('aria-expanded', 'true')
   await expect(answer.getByText('依据待核对')).toBeVisible()
   await expect(answer.getByText('请核对专项检查的适用范围。')).toBeVisible()
   await expect(source).toBeVisible()
   await expect(citationButton).toHaveAttribute('aria-expanded', 'true')
-  await expect(citationButton).toBeFocused()
 })
 
 test('streams native reply text and restores the saved answer and execution after reload', async ({

@@ -792,15 +792,17 @@ function Workspace({
           if (update.type === 'answer_delta') {
             updateTurn(turnId ?? pendingTurnId, (turn) => ({
               ...turn,
-              preview: (turn.preview ?? '') + update.text,
+              preview: turn.result ? undefined : (turn.preview ?? '') + update.text,
             }))
             return
           }
           updateTurn(turnId ?? pendingTurnId, (turn) => {
             return {
               ...turn,
+              preview: undefined,
               result: {
                 status: 'partial',
+                ...(!turn.result && update.verified && { verified: update.verified }),
                 answer: turn.result ? `${turn.result.answer}\n\n${update.text}` : update.text,
                 citations: [...(turn.result?.citations ?? []), ...update.citations],
               },

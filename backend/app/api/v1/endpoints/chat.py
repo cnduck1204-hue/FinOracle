@@ -64,17 +64,14 @@ class PreparedStream:
         self.revision += 1
         return ServerSentEvent(event=event, data=data, id=str(self.revision))
 
-    def partial_result(self) -> ChatResponse | None:
-        if not self.paragraphs:
-            return None
+    def next_checkpoint(self, update: ChatParagraph) -> ChatResponse:
+        paragraphs = [*self.paragraphs, update]
         return ChatResponse(
             status="partial",
-            verified=self.paragraphs[0].verified if len(self.paragraphs) == 1 else None,
-            answer="\n\n".join(paragraph.text for paragraph in self.paragraphs),
+            verified=update.verified if not self.paragraphs else None,
+            answer="\n\n".join(paragraph.text for paragraph in paragraphs),
             citations=[
-                citation
-                for paragraph in self.paragraphs
-                for citation in paragraph.citations
+                citation for paragraph in paragraphs for citation in paragraph.citations
             ],
         )
 
@@ -98,7 +95,7 @@ async def finish_incomplete(prepared: PreparedStream, session: AsyncSession) -> 
                     cleanup,
                     prepared.turn,
                     prepared.end_state,
-                    prepared.partial_result(),
+                    None,  # Recover the durable prefix in the terminal transaction.
                     execution=prepared.settled_steps(),
                 )
                 prepared.finished = True
@@ -248,9 +245,7 @@ async def ask_stream(
                 elif isinstance(update, ChatParagraph):
                     event = "paragraph"
                     clock.setdefault("first_paragraph", turn.elapsed_ms())
-                    prepared.paragraphs.append(update)
-                    result = prepared.partial_result()
-                    assert result is not None
+                    result = prepared.next_checkpoint(update)
                     if not await chat_sessions.checkpoint_turn(
                         session, turn, result, tuple(prepared.execution.values())
                     ):
@@ -259,6 +254,7 @@ async def ask_stream(
                             message="当前轮次已结束，请重新提问",
                             status_code=409,
                         )
+                    prepared.paragraphs.append(update)
                     clock.setdefault("first_checkpoint", turn.elapsed_ms())
                     if update.verified:
                         clock.setdefault("verified_frame", turn.elapsed_ms())

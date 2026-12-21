@@ -334,6 +334,7 @@ export interface SearchHit {
     version_note: string | null
     published_date: string | null
     effective_date: string | null
+    expiry_date?: string | null
     validity_status: ValidityStatus
     source_url: string | null
   }
@@ -348,6 +349,7 @@ export interface SearchHit {
   bbox: number[] | null
   modality: string | null
   has_image: boolean
+  temporal_note?: string | null
   confidence?: SearchConfidence | null
 }
 
@@ -359,10 +361,20 @@ export interface SearchConfidence {
   reasons: string[]
 }
 
+export interface SearchCoverage {
+  as_of: string
+  document_count: number
+  version_count: number
+  unique_hit_count: number
+  gaps: string[]
+}
+
 export interface SearchOutcome {
   query: string
   pipeline: string
   results: SearchHit[]
+  coverage?: SearchCoverage | null
+  // Legacy payload only; not a rating for the complete result set.
   confidence?: SearchConfidence | null
 }
 
@@ -449,6 +461,20 @@ export interface ChatEvidenceReview {
   notes: string[]
 }
 
+export type ChatAnswerCheckState =
+  | 'verified'
+  | 'conflict'
+  | 'insufficient'
+  | 'unchecked'
+  | 'not_applicable'
+
+export interface ChatAnswerCheck {
+  subject: string
+  state: ChatAnswerCheckState
+  detail: string
+  citations: number[]
+}
+
 export interface ChatAttachment {
   id: string
   file_name: string
@@ -460,9 +486,18 @@ export interface ChatAttachment {
   excerpt: string
 }
 
+export interface ChatVerifiedSummary {
+  kind: 'decision' | 'article' | 'status'
+  title: string
+  metrics: [string, string][]
+}
+
 export interface ChatAnswerContent {
+  verified?: ChatVerifiedSummary
   answer: string
   citations: ChatCitation[]
+  as_of?: string | null
+  checks?: ChatAnswerCheck[] | null
   evidence_review?: ChatEvidenceReview | null
 }
 
@@ -535,7 +570,7 @@ export type ChatStreamUpdate =
   | { type: 'model'; step: ChatModelStep }
   | { type: 'tool'; step: ChatToolStep }
   | { type: 'answer_delta'; text: string }
-  | { type: 'paragraph'; text: string; citations: ChatCitation[] }
+  | { type: 'paragraph'; text: string; citations: ChatCitation[]; verified?: ChatVerifiedSummary }
 
 export type FavoriteKind = 'qa' | 'chunk' | 'link'
 

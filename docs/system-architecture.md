@@ -107,11 +107,11 @@ FinOracle 是面向金融合规场景的知识问答与条文溯源工作台，�
 ### 5.1 5 路可插拔 RAG 管线（`app/rag/pipelines/registry.py`）
 系统通过 `PipelineRegistry` 将“入库方案（`IngestPipeline`）”与“检索策略（`RetrievalPipeline`）”解耦组合，当前内置 5 套方案：
 
-1. **`structured-hybrid`（基础默认入库）**：复用 `StructuredParser` + `TextIndexer`，由 `HybridRetriever`（`rag/retrieval/hybrid.py`）并行执行 Milvus 1024d 稠密向量检索与 BM25 稀疏关键词检索，经 RRF（Reciprocal Rank Fusion）融合排序。
+1. **`structured-hybrid`（全文检索默认方案）**：复用 `StructuredParser` + `TextIndexer`，由 `HybridRetriever`（`rag/retrieval/hybrid.py`）并行执行 Milvus 1024d 稠密向量检索与 BM25 稀疏关键词检索，经 RRF（Reciprocal Rank Fusion）融合排序。
 2. **`graph-hybrid`（问答默认检索）**：由 `GraphHybridRetriever`（`rag/pipelines/graph_hybrid.py`）实现三阶段图谱增强召回，**无需重建向量库**：
    - **一阶段**：稠密 + BM25 混合召回并保留查询向量，取前 `DEFAULT_SEED_TOP_K = 6` 条种子切片。
    - **二阶段**：通过 `graph_lookup` 查询 MySQL 已发布且非驳回的条文提及与 1 跳制度关系（`repeals` / `amends` / `based_on` / `cites`，排除 `semantic`）。
-   - **三阶段**：优先直接补入明确援引的对方条文（得分系数 `0.85`）；若未达上限（`DEFAULT_MAX_EXTRA = 3`），在 1 跳关联制度内复用一阶段查询向量做受限补充召回（得分系数 `0.75`），并对被图谱印证的一阶段切片叠加 `0.35` 权重。
+   - **三阶段**：优先直接补入明确援引的对方条文（得分系数 `0.85`）；若未达上限（`DEFAULT_MAX_EXTRA = 3`），在 1 跳关联制度内复用一阶段查询向量做受限补充召回（得分系数 `0.75`），并对被图谱印证的一阶段切片增加 `0.10 / (60 + 图谱名次)`。
 3. **`graph-hybrid-rerank`**：在 `graph-hybrid` 基础上强制启用条文级 Cross-Encoder 精排（默认候选放大倍数取自 `RerankSettings`，上限 30 条，单条文截断 1500 字）。
 4. **`pdf-block-visual`（可选，需配置 Visual Service）**：`PdfBlockParser` 按 PDF 文本块切分并保留坐标，双写 `TextIndexer` 与 `VisualIndexer`，由 `VisualHybridRetriever` 执行向量 + 关键词 + 页面视觉三路融合。
 5. **`page-image-visual`（可选，需配置 Visual Service）**：`PageImageParser` 将文档渲染为页图存 S3，`StoredPageIndexer` 写入 ColPali 128d 多向量，由 `VisualOnlyRetriever` 做纯图像 MaxSim 检索并返回页图。
@@ -120,7 +120,8 @@ FinOracle 是面向金融合规场景的知识问答与条文溯源工作台，�
 - **`HttpReranker`（`app/rag/retrieval/rerank.py`）**：按 `RERANK_BASE_URL` 自动适配两种协议——DashScope 原生精排接口（如 `gte-rerank-v2`）与标准 `/rerank` JSON 接口（兼容本地 BGE-Reranker / TEI / vLLM / SiliconFlow / Jina / Cohere）；精排异常时由 `services/search.py` 捕获并优雅降级为精排前顺序。
 - **时效性加权与可见性复核（`app/services/search.py`）**：
   - 检索前在短事务内获取可见的已发布 `version_ids`（默认过滤 `repealed`），检索期间不占用数据库连接。
-  - 按版本时效状态加权：`effective: 1.15`、`unknown: 1.0`、`not_yet_effective: 0.92`、`amended: 0.90`、`repealed: 0.75`。
+  - 按版本时效状态加权：`effective: 1.03`、`unknown: 1.0`、`not_yet_effective: 0.92`、`amended: 0.90`、`repealed: 0.75`。
+  - 默认语义与关键词各取最多 30 项，按各路 `1/(60+名次)` 求和。精排成功时改以精排分为基数，再做时效加权。最终按内部 `score` 降序，同分按 `chunk_id` 升序；图谱补入另有限幅、直接援引保留槽。排定后另算单条 `confidence.score`，不按展示分重排。
   - 补全切片与制度元数据时二次限定 `published` 状态，防止检索过程中刚下架的版本泄露。
 
 ### 5.3 两层 Redis 热点缓存（`app/cache/search_cache.py`）

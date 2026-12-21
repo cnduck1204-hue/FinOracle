@@ -1864,6 +1864,29 @@ dialog.admin-confirm .auth-footnote {
   color: var(--ink-muted);
 }
 
+.search-coverage {
+  font-size: 13px;
+  line-height: 1.65;
+  color: var(--ink-muted);
+  overflow-wrap: anywhere;
+}
+
+.search-coverage summary {
+  cursor: pointer;
+}
+
+.search-coverage summary:hover {
+  color: var(--ink);
+}
+
+.search-coverage p {
+  margin: 4px 0 0;
+}
+
+.search-coverage .search-gap {
+  color: var(--warn-ink);
+}
+
 .search-list {
   list-style: none;
   margin: 0;
@@ -5153,6 +5176,107 @@ button.lib-tag-pill.active {
   gap: 3px;
 }
 
+.verification-pending {
+  color: var(--ink-muted);
+  font-size: 12px;
+}
+
+.confidence-details.confidence-panel {
+  margin: 0 0 14px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--ink);
+  background: var(--surface);
+}
+
+.confidence-panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-bottom: 10px;
+  margin-bottom: 4px;
+  border-bottom: 1px solid var(--border);
+  color: var(--ink);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+.confidence-panel-status {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ink-muted);
+  white-space: nowrap;
+}
+
+.confidence-panel-status.is-needs_review,
+.confidence-panel-status.is-insufficient {
+  color: var(--warn-ink);
+}
+
+.confidence-panel-status.is-linked {
+  color: var(--good-ink);
+}
+
+.confidence-details ul.confidence-check-list {
+  list-style: none;
+  padding-left: 0;
+  gap: 0;
+}
+
+.confidence-check-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 7px 0;
+  border-bottom: 1px dashed var(--border);
+  font-size: 12.5px;
+}
+
+.confidence-check-row:last-child {
+  border-bottom: none;
+}
+
+.confidence-check-dim {
+  color: var(--ink-muted);
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.confidence-check-val {
+  display: inline-flex;
+  align-items: flex-start;
+  justify-content: flex-end;
+  gap: 6px;
+  min-width: 0;
+  text-align: right;
+  font-weight: 500;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.confidence-check-val svg {
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+
+.confidence-check-row.is-pass .confidence-check-val {
+  color: var(--good-ink);
+}
+
+.confidence-check-row.is-warn .confidence-check-val {
+  color: var(--warn-ink);
+}
+
+.confidence-check-row.is-conflict .confidence-check-val {
+  color: var(--bad-ink);
+}
+
+.confidence-check-row.is-info .confidence-check-val {
+  color: var(--ink-secondary);
+}
+
 .lib-facet-row > * {
   flex-shrink: 0;
 }
@@ -5414,6 +5538,95 @@ button.lib-tag-pill.active {
 .chat-widget-hint {
   font-size: var(--text-xs);
   color: var(--ink-muted);
+}
+
+/* Server-verified answers reuse the source text, not a second copy of the figures. */
+.chat-article-metrics {
+  container-type: inline-size;
+}
+
+.chat-article-metrics .chat-article-source {
+  margin: 0 0 6px;
+  color: var(--ink-secondary);
+  font-size: var(--text-sm);
+}
+
+.chat-article-metrics .chat-widget-metrics {
+  margin: 12px 0 6px;
+  padding: 0;
+  background: transparent;
+  border: 0;
+}
+
+.chat-article-metrics .chat-widget-metrics-grid {
+  grid-template-columns: 1fr;
+  gap: 0;
+  border-block: 1px solid var(--ink);
+}
+
+.chat-article-metrics .chat-metric-card {
+  flex-direction: row;
+  justify-content: space-between;
+  align-items: center;
+  padding: 10px 4px;
+  border: 0;
+  overflow-wrap: anywhere;
+}
+
+.chat-article-metrics .chat-metric-card + .chat-metric-card {
+  border-top: 1px solid var(--line);
+}
+
+.chat-article-metrics .chat-metric-label {
+  color: var(--ink-secondary);
+  font-size: var(--text-md);
+}
+
+@container (min-width: 640px) {
+  .chat-article-metrics .chat-widget-metrics-grid {
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(0, 1fr);
+    grid-template-columns: none;
+  }
+
+  .chat-article-metrics .chat-metric-card {
+    flex-direction: column;
+    align-items: flex-start;
+    padding: 14px;
+  }
+
+  .chat-article-metrics .chat-metric-card + .chat-metric-card {
+    border-top: 0;
+    border-left: 1px solid var(--line);
+  }
+
+  .chat-article-metrics .chat-metric-value {
+    font-size: var(--text-2xl);
+  }
+}
+
+.chat-decision > p:first-child {
+  font-size: var(--text-lg);
+  line-height: 1.6;
+}
+
+.chat-decision tbody td:nth-child(2),
+.chat-decision tbody td:nth-child(3) {
+  text-align: right;
+  font-family: var(--font-numeric);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.chat-decision tbody td:nth-child(2) {
+  font-weight: 600;
+  background: var(--surface-subtle);
+}
+
+@media print {
+  .chat-article-toggle {
+    display: none;
+  }
 }
 
 /* 1. Metric Cards */

@@ -1,9 +1,11 @@
 import type {
+  ChatAnswerCheck,
   ChatCitation,
   ChatEvidenceReview,
   ChatOutcome,
   ChatStepState,
   ChatStreamUpdate,
+  ChatVerifiedSummary,
 } from './types'
 
 type ChatStreamMessage =
@@ -56,6 +58,60 @@ export function isChatEvidenceReview(
       state === 'insufficient') &&
     Array.isArray(notes) &&
     notes.every((item) => typeof item === 'string')
+  )
+}
+
+export function isIsoDate(value: unknown): value is string {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false
+  const [y, m, d] = value.split('-').map(Number)
+  const parsed = new Date(Date.UTC(y, m - 1, d))
+  return (
+    parsed.getUTCFullYear() === y &&
+    parsed.getUTCMonth() === m - 1 &&
+    parsed.getUTCDate() === d
+  )
+}
+
+const ANSWER_CHECK_STATES = new Set([
+  'verified',
+  'conflict',
+  'insufficient',
+  'unchecked',
+  'not_applicable',
+])
+
+export function isChatAnswerChecks(value: unknown): value is ChatAnswerCheck[] {
+  return (
+    Array.isArray(value) &&
+    value.every((item: unknown) => {
+      if (!item || typeof item !== 'object') return false
+      const check = item as Partial<ChatAnswerCheck>
+      return (
+        typeof check.subject === 'string' &&
+        check.subject.length > 0 &&
+        typeof check.state === 'string' &&
+        ANSWER_CHECK_STATES.has(check.state) &&
+        typeof check.detail === 'string' &&
+        Array.isArray(check.citations) &&
+        check.citations.every((n) => typeof n === 'number' && Number.isInteger(n) && n > 0)
+      )
+    })
+  )
+}
+
+// Optional rendering metadata must never prevent delivery of a valid text answer.
+export function isChatVerifiedSummary(value: unknown): value is ChatVerifiedSummary {
+  if (!value || typeof value !== 'object') return false
+  const { kind, title, metrics } = value as Partial<ChatVerifiedSummary>
+  const shortText = (s: unknown) =>
+    typeof s === 'string' && s.length <= 160 && !!s.trim() && !/[\r\n]/.test(s)
+  return (
+    (kind === 'article' || kind === 'decision' || kind === 'status') &&
+    shortText(title) &&
+    Array.isArray(metrics) &&
+    metrics.length <= 4 &&
+    metrics.every((pair) => Array.isArray(pair) && pair.length === 2 && pair.every(shortText)) &&
+    new Set(metrics.map(([label]) => label)).size === metrics.length
   )
 }
 
@@ -124,16 +180,19 @@ function parseMessage(event: string, data: string): ChatStreamMessage | undefine
           type: 'paragraph',
           text: payload.text,
           citations: payload.citations,
+          ...(isChatVerifiedSummary(payload.verified) && { verified: payload.verified }),
         }
       }
       break
     case 'done': {
-      const { status, answer, citations, turn_id, evidence_review } = payload
+      const { status, answer, citations, turn_id, as_of, checks, evidence_review } = payload
       if (
         (status === 'answered' || status === 'partial' || status === 'insufficient_evidence') &&
         typeof answer === 'string' &&
         hasCitationTargets(citations) &&
         (turn_id === undefined || (typeof turn_id === 'string' && turn_id)) &&
+        (as_of == null || isIsoDate(as_of)) &&
+        (checks == null || isChatAnswerChecks(checks)) &&
         (evidence_review == null || isChatEvidenceReview(evidence_review, citations))
       ) {
         return {
@@ -143,6 +202,9 @@ function parseMessage(event: string, data: string): ChatStreamMessage | undefine
             answer,
             citations,
             ...(turn_id && { turn_id }),
+            ...(isChatVerifiedSummary(payload.verified) && { verified: payload.verified }),
+            ...(as_of != null && { as_of }),
+            ...(checks != null && { checks }),
             ...(evidence_review != null && { evidence_review }),
           },
         }
@@ -173,6 +235,7 @@ export async function* readChatStream(
   let numbered: boolean | undefined
   let revision = 0
   let turnId: string | undefined
+  let paragraph: Extract<ChatStreamUpdate, { type: 'paragraph' }> | null | undefined
 
   try {
     while (true) {
@@ -216,6 +279,20 @@ export async function* readChatStream(
           const completedId = message.result.turn_id
           if ((numbered || completedId !== undefined) && completedId !== turnId) {
             throw new TypeError('SSE turn changed before completion')
+          }
+        }
+        // Only a single, unchanged checkpoint can describe the whole answer.
+        // A restored turn may send done alone, which carries its own summary.
+        if (message.type === 'paragraph') {
+          paragraph = paragraph === undefined ? message : null
+        } else if (message.type === 'done' && message.result.verified && paragraph !== undefined) {
+          if (
+            !paragraph ||
+            paragraph.text !== message.result.answer ||
+            JSON.stringify(paragraph.citations) !== JSON.stringify(message.result.citations) ||
+            JSON.stringify(paragraph.verified) !== JSON.stringify(message.result.verified)
+          ) {
+            delete message.result.verified
           }
         }
         signal.throwIfAborted()

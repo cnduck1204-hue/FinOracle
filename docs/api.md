@@ -90,6 +90,8 @@
 | `POST /search` | 在已发布制度中检索（`query`, 可选 `document_ids`, `top_k`, `pipeline`） |
 | `GET /search/images/{chunk_id}` | 读取页图检索结果对应的 PNG 图像 |
 
+`results` 按检索顺序返回。`score` 是内部排序键；`confidence.score` 是单条查询匹配度（0–100），两者不等同。全文检索直接显示匹配度和档位，可展开 `reasons`。`temporal_note` 提示登记时效；`coverage` 给出 `as_of`、制度数、版本数、去重命中数与可观察的 `gaps`，空列表不保证完整。不使用旧缓存里的整体 `confidence`。详见[检索排序与回归](finoracle-study/update.md)。
+
 ## 制度问答与会话
 
 | 接口 | 说明 |
@@ -100,6 +102,10 @@
 | `GET /chat/references/{kind}/{id}` | 打开条文或版本引用详情（`kind` 为 `chunk` / `version`，下架后返回 404） |
 
 `/chat/stream` 事件依次包含 `turn`、`model`、`tool`、`progress`、`answer_delta`、`paragraph`、`done`（或 `error`）。架构细节见 [LLM 架构](llm-architecture.md)。
+
+请求头 `X-Answer-Delivery: checkpointed` 只抑制未核验的 `answer_delta`，不影响进度、已提交的 `paragraph` 和终态。工作台默认不发送此请求头，模型正文可逐段增量预览，首个正式段落取代草稿。断线或失败以当前轮最近已提交的段落快照恢复，不把尚未提交的内容追加到账本。
+
+`paragraph`、`done` 和历史 `result` 可含 `verified`（`kind`、`title`、至多四组 `metrics` 标签/值对），只来自确定性核对路径。终态提供 `as_of` 和可选核对项 `checks`。仅在单一核验来源和整段文本、标题、数值、单位、引用及终态一致时将已核原文下限列表显示为指标；正文仍是复制和回退底本。问答中不呈现检索匹配分。
 
 聊天的 `done` 及会话历史中的 `result` 使用可选字段 `evidence_review`。它含 `state` 和字符串数组 `notes`。交付完整性仍由 `status` 表示，两者独立。客户端应以 `done.answer` 替换流式预览，并按 `citations[].number` 打开出处。
 

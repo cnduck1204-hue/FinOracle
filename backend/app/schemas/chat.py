@@ -152,6 +152,7 @@ class AnswerCheck(BaseModel):
 
 
 class ChatResponse(BaseModel):
+    as_of: date | None = Field(default=None, exclude_if=lambda v: v is None)
     checks: list[AnswerCheck] | None = Field(default=None, exclude_if=lambda v: v is None)
     verified: VerifiedSummary | None = Field(default=None, exclude_if=lambda v: v is None)
     status: ChatStatus

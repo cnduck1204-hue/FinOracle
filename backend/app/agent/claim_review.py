@@ -434,6 +434,35 @@ def mentions_outcome(subject: str, text: str) -> bool:
     return re.search(_OUTCOMES[subject], text) is not None
 
 
+# Complementary definitions describe two disjoint cases, not contradictory
+# verdicts about one entity. Exclude only the matched definitions; leave any
+# concrete verdicts in the same answer for the normal contradiction check.
+_CLASSIFICATION = re.compile(
+    r"(?:同时(?:符合|满足)(?:以下|上述|下列)?[一二三四五六七八九十\d]*项(?:监管)?(?:要求|条件|标准)"
+    r"|(?P<negative>不符合|不满足|未满足)(?:其中|上述|以上)?任(?:意|何)?一项(?:要求|条件|标准)?)"
+    r"的?[，,]?(?:即|才|则)?(?:属于|为|视为|认定为)"
+    r"(?P<metric>[\u4e00-\u9fff]{2,12}?)(?P<sign>不?达标)(?P<entity>公司|企业|机构)"
+)
+
+
+def _without_paired_definitions(text: str) -> str:
+    def key(match: re.Match) -> tuple[str, str]:
+        return match["metric"], match["entity"]
+
+    matched = [
+        m
+        for m in _CLASSIFICATION.finditer(text)
+        if bool(m["negative"]) == (m["sign"] == "不达标")
+    ]
+    paired = {key(m) for m in matched if m["negative"]} & {
+        key(m) for m in matched if not m["negative"]
+    }
+    if not paired:
+        return text
+    starts = {m.start() for m in matched if key(m) in paired}
+    return _CLASSIFICATION.sub(lambda m: "。" if m.start() in starts else m[0], text)
+
+
 def contradictions(text: str) -> set[str]:
     """Same explicit metric, no alternate period/scenario, opposite directions."""
     text = re.sub(r"[*# \t]", "", text)
@@ -442,6 +471,7 @@ def contradictions(text: str) -> set[str]:
         text,
     ):
         return set()
+    text = _without_paired_definitions(text)
     inconsistent = set()
     for subject, metric in _OUTCOMES.items():
         signs = re.findall(
@@ -451,6 +481,24 @@ def contradictions(text: str) -> set[str]:
         if len({sign.startswith(("不", "未")) for sign in signs}) > 1:
             inconsistent.add(subject)
     return inconsistent
+
+
+_EXCLUDES_EQUALITY = re.compile(
+    r"(?:不得低于|不低于|不少于|至少|≥|>=)\d+(?:\.\d+)?%"
+    r"(?:\((?:最低(?:要求|线|门槛)[,:]?)?|,但?)不(?:含|包括)(?:等于|等号|本数)"
+)
+
+
+def conflicting_boundary(text: str) -> bool:
+    """Only a direct exclusion attached to an inclusive percentage floor."""
+    plain = "".join(unicodedata.normalize("NFKC", text).replace("**", "").split())
+    return any(
+        _EXCLUDES_EQUALITY.search(clause)
+        and not re.search(
+            '误称|错误|反例|并非|不是|不应|不能说|不正确|[“”「」"]', clause
+        )
+        for clause in re.split(r"[。;!?]", plain)
+    )
 
 
 def strict_boundary(claim: str, content: str) -> bool:
