@@ -71,10 +71,6 @@ Set-Location backend
 
 ---
 
-## 三、历史演进与配套报告
+## 三、历史测例
 
-- 历史版本测例保留用于追溯：`finoracle_bench.jsonl`（v1 基线 60 题）、`finoracle_v2_suite.jsonl`（v2 50 题）、`finoracle_v3_stress.jsonl`（v3 红队 40 题）。
-- 对应评测与修复报告：
-  - [`docs/evaluation-report.md`](../../docs/evaluation-report.md)（v1 基线与答辩指标）
-  - [`docs/evaluation-report-v2.md`](../../docs/evaluation-report-v2.md)（v2 评测与 P0 修复前后对比）
-  - [`docs/evaluation-report-v3-stress.md`](../../docs/evaluation-report-v3-stress.md)（v3 红队排雷与修复前后对比）
+- 历史版本测例保留用于追溯与单元测试：`finoracle_bench.jsonl`（v1 基线 60 题）、`finoracle_v2_suite.jsonl`（v2 50 题）、`finoracle_v3_stress.jsonl`（v3 红队 40 题）、`finoracle_pareto.jsonl`（交付与规则测试回归）。

@@ -23,14 +23,19 @@
 
 | 接口 | 说明 |
 | --- | --- |
-| `GET /library/documents` | 分页浏览已发布制度（支持搜索、分类、标签、时效筛选与分面统计） |
-| `GET /library/documents/{document_id}` | 读取已发布制度详情及当前发布版本 |
-| `GET /library/documents/{document_id}/chunks` | 分页阅读已发布版本的条文切片 |
-| `GET /library/documents/{document_id}/file` | 流式读取已发布版本原件或预览 PDF |
-| `GET` / `POST /favorites/folders` | 查询收藏夹树 / 创建收藏夹 |
+| `GET /library/facets` | 查询已发布制度的分类与标签分面统计 |
+| `GET /library` | 分页浏览已发布制度（支持搜索、分类、标签与时效筛选） |
+| `GET /library/{document_id}` | 读取已发布制度详情及当前发布版本 |
+| `GET /library/{document_id}/chunks` | 分页阅读已发布版本的条文切片 |
+| `GET /library/{document_id}/versions` | 查询制度的可阅读版本列表 |
+| `GET /library/{document_id}/diff` | 对比同一制度不同版本的条文差异 |
+| `GET /favorites/tree` | 查询收藏夹树 |
+| `GET /favorites/lookup` | 查询目标对象是否已收藏 |
+| `POST /favorites/folders` | 创建收藏夹 |
 | `PATCH` / `DELETE /favorites/folders/{folder_id}` | 重命名、移动或删除收藏夹 |
 | `GET` / `POST /favorites` | 分页查询收藏列表 / 新增收藏 |
 | `PATCH` / `DELETE /favorites/{favorite_id}` | 更新收藏备注/目录/标签或取消收藏 |
+| `POST /favorites/batch-delete` / `POST /favorites/batch-move` | 批量删除或移动文件夹与收藏项 |
 
 ## 制度关系图
 
@@ -54,11 +59,22 @@
 | `GET /admin/graph/summary` | 关系总数，按复核状态、方法、类型分组的数量，未连接制度的数量，以及需关注（自动生成、置信度低于 70、未复核）的数量 |
 | `GET /admin/graph/duplicates` | 规范化后名称相同的已发布制度分组。多半是同一份文件被导入了多次：引用方无法确定指的是哪一份，关系因此连不上。只列出，不删除；摘要里的 `duplicate_groups` 是组数 |
 | `GET /admin/graph/relations` | 分页查看全部关系（含未发布版本发出的）。支持 `q`、`relation_type`、`method`、`review_status`、`max_confidence`、`unresolved`；待复核且置信度低的排在前面 |
-| `PATCH /admin/graph/relations/{id}` | 确认、驳回或恢复（`review_status`），改关系类型（`relation_type`），改连目标制度（`target_document_id`，`null` 为解除）。改类型或目标而未指定状态时视为确认 |
+| `POST /admin/graph/relations/confirm-all` | 批量确认符合条件的待复核关系 |
+| `PATCH /admin/graph/relations/{relation_id}` | 确认、驳回或恢复（`review_status`），改关系类型（`relation_type`），改连目标制度（`target_document_id`，`null` 为解除）。改类型或目标而未指定状态时视为确认 |
 | `POST /admin/graph/relations` | 手工添加关系（`source_document_id`、`target_document_id`、`relation_type`）。来源制度须有已发布版本；已存在同一对制度的关系时 409 |
-| `DELETE /admin/graph/relations/{id}` | 删除手工添加的关系；自动识别的关系只能驳回（409） |
+| `DELETE /admin/graph/relations/{relation_id}` | 删除手工添加的关系；自动识别的关系只能驳回（409） |
 
 确认、驳回、改动与手工添加的结论在重新解析或重建关系时保留；驳回的关系留作墓碑，不会被重建重新识别出来。
+
+## 增量采集（管理员）
+
+| 接口 | 说明 |
+| --- | --- |
+| `GET` / `POST /admin/crawler/sources` | 查询采集源列表 / 新建采集源 |
+| `PATCH` / `DELETE /admin/crawler/sources/{source_id}` | 编辑采集源配置或启停 / 删除采集源（保留已入库制度） |
+| `POST /admin/crawler/sources/{source_id}/run` | 手动触发一次增量同步（202） |
+| `GET /admin/crawler/runs` | 分页查询同步运行历史（支持 `source_id`、`status`、`page`、`page_size`） |
+| `GET /admin/crawler/runs/{run_id}` | 查询单次同步详情及明细条目 |
 
 ## 文档入库与版本管理（管理员）
 
@@ -68,18 +84,21 @@
 | --- | --- |
 | `POST /admin/documents/parse` | 同步解析预览（`multipart/form-data`，不入库，最大 50 MB） |
 | `POST /admin/imports` | 上传文件并创建导入任务（新建制度传 `title`，追加版本传 `document_id`） |
-| `GET /admin/imports` / `GET /admin/imports/{job_id}` | 分页查询或查看导入任务进度与错误 |
+| `GET /admin/imports` / `GET /admin/imports/tasks` / `GET /admin/imports/{job_id}` | 分页查询导入任务、任务汇总或查看任务进度与错误 |
 | `POST /admin/imports/{job_id}/retry` | 重试 `failed` 状态的导入任务 |
 | `GET /admin/documents` | 分页查询制度列表（支持 `q`、`published`、`category`、`tag`） |
 | `GET` / `PATCH` / `DELETE /admin/documents/{document_id}` | 查看、更新制度元信息，或删除整份制度及其全部版本（无进行中任务时可用，204） |
 | `GET /admin/documents/{document_id}/versions` | 查看制度的全部版本（从新到旧） |
+| `POST /admin/versions/publish-all` | 一键发布全部已就绪（`ready` 且无进行中任务）的版本 |
 | `GET` / `PATCH` / `DELETE /admin/versions/{version_id}` | 查询版本、更新元信息或删除未发布/非归档草稿版本 |
 | `GET /admin/versions/{version_id}/chunks` | 分页读取版本切片 |
+| `PATCH /admin/versions/{version_id}/chunks/{chunk_id}` | 修改指定切片内容 |
 | `GET /admin/versions/{version_id}/file` | 流式读取原件（`variant=original`）或转换后的 PDF（`variant=pdf`） |
 | `POST /admin/versions/{version_id}/reparse` | 重新解析（`parsed` / `ready` / `failed`） |
 | `POST /admin/versions/{version_id}/approve` | 批准向量化（`parsed` / `archived`） |
 | `POST /admin/versions/{version_id}/publish` | 发布 `ready` 版本（原发布版本自动归档） |
 | `POST /admin/versions/{version_id}/withdraw` | 下架 `published` 版本为 `archived` |
+| `GET /admin/versions/{version_id}/pipelines` | 查看版本各检索方案的索引状态 |
 | `GET` / `POST /admin/versions/{version_id}/pipelines/{name}` | 查看或触发附加检索方案索引 |
 
 ## 条文检索
@@ -90,12 +109,13 @@
 | `POST /search` | 在已发布制度中检索（`query`, 可选 `document_ids`, `top_k`, `pipeline`） |
 | `GET /search/images/{chunk_id}` | 读取页图检索结果对应的 PNG 图像 |
 
-`results` 按检索顺序返回。`score` 是内部排序键；`confidence.score` 是单条查询匹配度（0–100），两者不等同。全文检索直接显示匹配度和档位，可展开 `reasons`。`temporal_note` 提示登记时效；`coverage` 给出 `as_of`、制度数、版本数、去重命中数与可观察的 `gaps`，空列表不保证完整。不使用旧缓存里的整体 `confidence`。详见[检索排序与回归](finoracle-study/update.md)。
+`results` 按检索顺序返回。`score` 是内部排序键；`confidence.score` 是单条查询匹配度（0–100），两者不等同。全文检索直接显示匹配度和档位，可展开 `reasons`。`temporal_note` 提示登记时效；`coverage` 给出 `as_of`、制度数、版本数、去重命中数与可观察的 `gaps`，空列表不保证完整。不使用旧缓存里的整体 `confidence`。
 
 ## 制度问答与会话
 
 | 接口 | 说明 |
 | --- | --- |
+| `POST /chat/attachments` | 上传并解析问答临时附件 |
 | `POST /chat/stream` | SSE 流式问答（`question`, 可选 `session_id`, `document_ids`, `request_id`） |
 | `GET` / `POST /chat/sessions` | 查询会话列表（支持 `q`、`pinned`、`archived` 与游标分页）/ 新建会话 |
 | `GET` / `PATCH` / `DELETE /chat/sessions/{session_id}` | 查看轮次详情、重命名/置顶/归档或删除会话 |
@@ -105,7 +125,7 @@
 
 请求头 `X-Answer-Delivery: checkpointed` 只抑制未核验的 `answer_delta`，不影响进度、已提交的 `paragraph` 和终态。工作台改用 `X-Answer-Delivery: preview-v2`，与不带头的旧客户端一样实时接收 `answer_delta`。模型草稿不激活引用和组件，首个正式段落取代草稿。断线或失败以当前轮最近已提交的段落快照恢复，不把尚未提交的内容追加到账本。
 
-`paragraph`、`done` 和历史 `result` 可含 `verified`（`kind`、`title`、至多四组 `metrics` 标签/值对），只来自确定性核对路径。终态可提供 `as_of` 和核对项 `checks`。仅 `preview-v2` 下，确定性路径的首个完整单段在检查点写成功后可同级附带 `as_of`、`status: "answered"`、`checks`、`evidence_review`（无警告 `linked`）。字段必须与同次构造的整答一致，检查逐项为 `verified` 且能回指本段引用。它不是会话完成事件，`done` 仍须等待最终事务成功；中断快照为 `partial`，不带这些核验明细。无此头、未知值或可选字段不全不得提前增强。工作台仅用符合结构的整条原文呈现下限或条件清单；正文是复制和回退底本。问答不呈现检索匹配分。见[回放与兼容性](finoracle-study/v2/stream.md)。
+`paragraph`、`done` 和历史 `result` 可含 `verified`（`kind`、`title`、至多四组 `metrics` 标签/值对），只来自确定性核对路径。终态可提供 `as_of` 和核对项 `checks`。仅 `preview-v2` 下，确定性路径的首个完整单段在检查点写成功后可同级附带 `as_of`、`status: "answered"`、`checks`、`evidence_review`（无警告 `linked`）。字段必须与同次构造的整答一致，检查逐项为 `verified` 且能回指本段引用。它不是会话完成事件，`done` 仍须等待最终事务成功；中断快照为 `partial`，不带这些核验明细。无此头、未知值或可选字段不全不得提前增强。工作台仅用符合结构的整条原文呈现下限或条件清单；正文是复制和回退底本。问答不呈现检索匹配分。
 
 聊天的 `done` 及会话历史中的 `result` 使用可选字段 `evidence_review`。它含 `state` 和字符串数组 `notes`。交付完整性仍由 `status` 表示，两者独立。客户端应以 `done.answer` 替换流式预览，并按 `citations[].number` 打开出处。
 

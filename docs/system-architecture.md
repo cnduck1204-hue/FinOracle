@@ -79,7 +79,7 @@ FinOracle 是面向金融合规场景的知识问答与条文溯源工作台，�
 - **`dsh` 容器（`:8091`）**：基于 `@deepseek-ai/dsh` 封装 `finoracle-bridge`，仅监听 Compose 内网并校验 `FINORACLE_DSH_TOKEN`（常量时间比较）。每次请求按 `turn_id` 创建独立的内存态运行会话，禁用 JSONL 落盘与自动压缩；`read_only` 根文件系统 + `tmpfs` 保证无状态，重启后由 MySQL 恢复业务历史。
 - **NDJSON 帧协议**：FastAPI 通过 `app/agent/dsh.py` 向 `dsh` 发起流式 POST，逐行读取 NDJSON 帧（正文增量、模型步骤、工具调用请求 `type: "tool"`），处理 409 冲突重试（最多 6 次）、单轮总超时（`CHAT_TIMEOUT_SECONDS`）与客户端取消信号透传，限制每轮最多 `MAX_MODEL_CALLS = 8` 次模型调用。
 
-### 4.2 会话上下文与 6 个原生制度工具
+### 4.2 会话上下文与 8 个原生制度工具
 - **上下文裁剪（`app/agent/context.py`）**：从 MySQL `chat_sessions` / `chat_session_events` 提取当前会话最近至多 12 轮已交付问答，注入前按当前制度发布状态与请求 `document_ids` 过滤不可见轮次；历史文本作为参考资料而非系统指令注入。
 - **工具网关 `ChatTools`（`app/agent/tools.py`）**：对模型发起的工具调用执行 Pydantic 严格校验（`extra="forbid"`）、重复调用去重（`ALREADY_SEARCHED`）与预算控制（`MAX_TOOL_EXECUTIONS = 6`），并通过 `TurnEvidence` 为每条返回依据签发本轮不透明证据标记（`[[e...]]`），不向模型暴露内部切片 ID：
 
@@ -89,7 +89,9 @@ FinOracle 是面向金融合规场景的知识问答与条文溯源工作台，�
 | `get_article` | `agent/articles.py` | 按制度 ID/标题/文号定位发布版，按规范化条号顺序读取条文切片 |
 | `get_document_status` | `agent/regulations.py` | 查询发布版的文号、时效状态（`effective`/`repealed` 等）、生效与核验日期 |
 | `get_related_documents` | `agent/relations.py` | 查询条文写明或管理员确认的废止、修订、依据、引用关系（排除 `semantic` 推断），最多返回 6 条并附证据标记 |
-| `compare_document_versions` | `agent/version_diff.py` → `services/version_diff.py` | 对比同一制度的当前发布版与历史归档版条文差异，返回新增/删除/修订摘要 |
+| `compare_document_versions` | `agent/version_diff.py` → `services/version_diff.py` | 对比同一制度的新旧版本条文差异，返回新增/删除/修订摘要 |
+| `calculate_regulatory_ratio` | `agent/calculator.py` | 测算资本充足率、偿付能力、资产分类下限或法定期限，返回计算结果与条文依据 |
+| `get_document_outline` | `agent/outline.py` | 获取章节目录和代表性条文，优先保留关注主题 |
 | `reuse_answer_evidence` | `agent/tools.py` | 总结或改写历史答复时，按 `turn_id` 复核原引用当前可见性并重新签发本轮标记 |
 
 ### 4.3 流式过滤、交付守卫与断流恢复
@@ -177,7 +179,7 @@ uploaded ──▶ parsing ──▶ parsed ──(批准/自动批准)──▶
 - **调度与同步（`worker/crawl.py` & `services/crawler_sync.py` & `services/crawler_admin.py`）**：`CrawlScheduler` 定期扫描到期的 `crawl_sources` 或响应管理员手动触发，记录采集任务运行态与明细统计。
 - **安全抓取（`app/crawler/fetch.py`）**：内置 SSRF 防护，强制校验目标 URL 的协议、域名白名单（`allowed_hosts`）与 DNS 解析后的私网 IP 阻断（`allow_private_ips` 默认关闭）。
 - **多源适配与广度优先引擎（`app/crawler/adapters.py` & `app/crawler/engine.py`）**：
-  - 内置 **国家金融监督管理总局（NFRA）** Solr 规章库分页 POST JSON 适配、**中国证监会（CSRC）** 政策栏目与检索接口适配、**中国政府网（gov.cn）** 检索接口与正文转 Markdown 适配，以及通用 BFS 链接抓取（支持 URL 正则、标题包含/排除正则与最大任务数限制）。
+  - 内置 **国家金融监督管理总局（`nfra`）** Solr 规章库分页 POST JSON 适配、**中国证监会（`csrc`）** 政策栏目与检索接口适配、**中国政府网（`gov_cn`）** 检索接口与正文转 Markdown 适配、**中国人民银行（`pbc`）** 条法司列表与 `#zoom` 正文/附件适配、**国家外汇管理局（`safe`）** 列表与 `#content` 正文适配、**国家法律法规数据库（`flk`）** 检索与签名 PDF 下载适配、**深交所（`szse`）** 链接提取适配，以及通用 BFS 链接抓取（`generic`，支持 URL 正则、标题包含/排除正则与最大任务数限制）。
   - 通过 `url_digest`（规范化 URL 的 SHA-256）与文件正文 SHA-256 双重去重；新发现原件直接写入 S3，并在同事务创建 `document_versions` 与 `import_jobs(parse)`，无缝接入异步入库流水线。
 
 ---

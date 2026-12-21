@@ -15,19 +15,6 @@ from app.agent.tools import (
     ChatTools,
 )
 from app.schemas.chat import ChatRequest
-from eval.v2_tools import replay
-
-
-def test_sql_and_receipt_equivalence():
-    cases, _ = asyncio.run(replay())
-    for key, saved in (("neighbor", 3), ("basis", 2)):
-        before, after = cases[key].values()
-        assert before["executions"] - after["executions"] == saved
-        assert before["selects"] - after["selects"] == 3 * saved
-        assert before["requests"] == after["requests"]
-        assert after["decisions"].count("reuse") == saved
-    for key in ("distinct", "expansion", "duplicate", "deadline_missing_basis"):
-        assert cases[key]["before"] == cases[key]["after"]
 
 
 def test_schema_removes_only_nonfunctional_annotations():

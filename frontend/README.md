@@ -6,9 +6,10 @@ React 19 + TypeScript + Vite 构建的金融制度研究与合规溯源工作台
 
 - **智能问答（`/chat`）**：首页即问答工作台，访客可先输入问题，触发需账号的操作时弹窗登录或注册。支持流式回答、停止生成、条文原文侧栏核对、单标签页草稿保存，以及侧栏会话置顶、重命名、搜索、归档与分页（`/history`）。
 - **全文检索（`/search`）**：面向登录用户的已发布制度检索与来源查看。
-- **制度库（`/library`）**：按分类、标签、时效与关键词浏览已发布制度，查看正文切片与原件预览；管理员可直接跳转版本管理或发起导入。
+- **制度库（`/library`）**：按分类、标签、时效与关键词浏览已发布制度，查看正文切片与原件预览；支持列表与关系图视图切换，管理员可直接跳转版本管理或发起导入。
+- **关系图谱（`/graph`）**：全库制度引用、依据、修订与废止关系总览，附高频枢纽与未收录制度清单。
 - **我的收藏（`/favorites`）**：多级收藏夹管理，支持收藏制度、条文切片与问答轮次，附备注与自定义标签。
-- **账号与管理**：个人资料查询与修改（`/account`）；管理员可使用文档导入（`/admin/imports/new`）、导入任务与解析校验（`/admin/imports`、`/admin/imports/:jobId`）、版本管理（`/admin/documents/:id/versions`）及用户管理（`/admin/users`）。
+- **账号与管理**：个人资料查询与修改（`/account`）；管理员可使用文档导入（`/admin/imports/new`）、导入任务与解析校验（`/admin/imports`、`/admin/imports/:jobId`）、版本管理（`/admin/documents/:id/versions`）、关系复核（`/admin/graph`）、增量采集（`/admin/crawler`）及用户管理（`/admin/users`）。
 
 ## 本地开发
 
@@ -45,6 +46,6 @@ npm run test:e2e
 - `src/auth/`：登录恢复、单标签页租约与账号状态上下文
 - `src/components/`：布局外壳、认证弹窗、问答渲染、会话目录、收藏弹窗与入库表单
 - `src/pages/`：问答、检索、制度库、收藏、账号与管理页面
-- `src/styles/`：按 `tokens.css`、`base.css`、`layout.css`、`motion.css`、`pages.css` 分层维护
+- `src/styles/`：按 `tokens.css`、`base.css`、`layout.css`、`motion.css`、`graph.css`、`pages.css` 分层维护
 
 Access Token 仅存内存，Refresh Token 存当前标签页 `sessionStorage` 并通过 Web Locks 保持单标签页持有；并发 401 复用同一次刷新 Promise 并最多重试一次。

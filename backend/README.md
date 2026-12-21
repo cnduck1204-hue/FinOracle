@@ -56,14 +56,16 @@ uv run python scripts/parse_document.py <文件> --output result.json
 
 ## 代码组织
 
-- `app/api/`：路由、鉴权依赖与请求绑定
-- `app/services/`：认证、用户管理、制度库、个人收藏、文档入库/发布、检索与会话服务
+- `app/api/`、`app/middleware/`：路由、鉴权依赖、请求绑定与请求上下文中间件
+- `app/core/`、`app/schemas/`：配置、日志、异常处理与 Pydantic 请求/响应模型
+- `app/services/`：认证、用户管理、制度库、个人收藏、文档入库/发布、版本对比、检索、图谱与采集服务
 - `app/repositories/`、`app/models/`、`app/db/`：SQLAlchemy 表模型与数据访问
-- `app/security/`、`app/cache/`：Argon2、JWT 与 Redis 原子会话（命名空间 `finoracle:v2:auth:*`）
+- `app/graph/`、`app/crawler/`：制度关系规则/LLM 抽取与监管网站增量采集引擎
+- `app/security/`、`app/cache/`：Argon2、JWT 与 Redis 会话/检索两层缓存
 - `app/storage/`：S3 对象存储封装与对象键规则
-- `app/rag/`：`parsing/`（解析/OCR/清洗/切片）、`indexing/`（向量化与 Milvus）、`retrieval/`（混合/视觉检索）与 `pipelines/`
-- `app/agent/`：问答提示词、制度工具、引用校验与 `dsh` 桥接客户端
-- `app/worker/`：基于 `FOR UPDATE SKIP LOCKED` 与租约续期的后台任务执行器
+- `app/rag/`：`parsing/`（解析/OCR/清洗/切片）、`indexing/`（向量化与 Milvus）、`retrieval/`（混合/视觉检索与精排）与 `pipelines/`
+- `app/agent/`：问答提示词、8 个制度工具、引用核验与 `dsh` 桥接客户端
+- `app/worker/`：基于 `FOR UPDATE SKIP LOCKED` 与租约续期的后台任务与采集调度执行器
 
 ## 验证
 
