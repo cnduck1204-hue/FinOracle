@@ -30,7 +30,7 @@ logger = logging.getLogger(__name__)
 _KB_VERSION_KEY = "finoracle:v1:rag:kb_version"
 _EMBED_PREFIX = "finoracle:v1:rag:embed:"
 _SEARCH_PREFIX = "finoracle:v1:rag:search:"
-_MATCH_VERSION = "match-v3"
+_MATCH_VERSION = "match-v4"
 _LOOP_CLIENTS: WeakKeyDictionary[asyncio.AbstractEventLoop, Redis] = WeakKeyDictionary()
 
 

@@ -30,6 +30,9 @@ _AMBIGUOUS_YEAR = re.compile(
 )
 _ATTACHMENT = re.compile(rf"附件({CHINESE_NUMERAL})")
 _FORMULA_GAP = re.compile(r"公式(?:如下|为)?[:：]\s*$")
+_BARE_REGULATION = re.compile(
+    r"(?:^|[\s，,、；;：:])([\u4e00-\u9fff]{4,40}(?:监督管理办法|暂行办法|管理办法|实施细则|监管规定|实施办法|条例|准则|规则))(?=$|[\s，,、；;的]|中|第)"
+)
 _HISTORY = re.compile(r"历史|原版|旧版|已废止|废止前|试行版")
 _EXCEPTION = re.compile(r"例外|除外|豁免|不适用|免除|但书")
 _EXCEPTION_CLAUSE = re.compile(r"但是|不受[^,;。]{1,18}限制")
@@ -272,7 +275,18 @@ def compute_hit_confidence(
     q = _text(query)
     title, _ = identity = _identity(result)
     body = _text(result.content)
-    targets = _targets(q)
+    # Bind an unquoted regulation immediately preceding a locator just like
+    # a quoted one. Keep the original query for lexical scoring.
+    locator_query = q
+    if "第" in q and "《" not in q:
+        raw = normalize("NFKC", query).strip()
+        for match in reversed(list(_BARE_REGULATION.finditer(raw))):
+            suffix = _text(raw[match.end(1):]).removeprefix("的")
+            if _ARTICLE.match(suffix):
+                name = re.sub(r"^(?:请)?(?:查询|查找|查阅|根据|依据|查)", "", match[1])
+                raw = raw[:match.start(1)] + f"《{name}》" + raw[match.end(1):]
+        locator_query = _text(raw)
+    targets = _targets(locator_query)
     reasons: list[str] = []
     value = _signals(result, reasons)
     matched = [target for target in targets if _matches(target, identity)]
@@ -305,6 +319,14 @@ def compute_hit_confidence(
     elif title and title in q:
         value = min(100, value + 4)
         reasons.insert(0, "制度名称匹配")
+    elif not targets:
+        raw_norm = normalize("NFKC", query).strip()
+        bare_titles = [
+            _text(m) for m in _BARE_REGULATION.findall(raw_norm) if len(m) >= 6
+        ]
+        if bare_titles and not any(bt in title or bt in body for bt in bare_titles):
+            value = min(value, 65)
+            reasons.insert(0, "未定位到所提制度名称，请核对是否已入库")
     if not targets and q and not _FORMULA_GAP.search(body) and not wrong_edition:
         # Multiple explicit search terms can locate different aspects of one
         # provision. Count each once; never reward repeated terms/occurrences.

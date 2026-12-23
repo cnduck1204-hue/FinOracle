@@ -74,6 +74,7 @@ class Document(Base):
     __table_args__ = (
         UniqueConstraint("external_id", name="uq_documents_external_id"),
         Index("ix_documents_category", "category"),
+        Index("ix_documents_title", "title"),
     )
 
     id: Mapped[UUID] = mapped_column(
@@ -205,6 +206,7 @@ class DocumentChunk(Base):
             ondelete="CASCADE",
         ),
         Index("ix_document_chunks_version_document", "version_id", "document_id"),
+        Index("ix_document_chunks_article", "article"),
     )
 
     id: Mapped[int] = mapped_column(_BIGINT_ID, primary_key=True, autoincrement=True)

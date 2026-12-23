@@ -62,6 +62,17 @@ function isTurn(value) {
         && typeof item.question === 'string' && Array.isArray(item.references)))
 }
 
+function compactEvidenceRow(row) {
+  if (!row || typeof row !== 'object') return row
+  const out = {}
+  for (const [k, v] of Object.entries(row)) {
+    if (v === null) continue
+    if (k === 'heading' && (!v || v === row.article)) continue
+    out[k] = v
+  }
+  return out
+}
+
 // Only project the model's copy. The API keeps the complete tool receipt for
 // verification, rendering and replay. Never coalesce different source versions.
 export function modelToolResult(name, result) {
@@ -84,7 +95,7 @@ export function modelToolResult(name, result) {
   return {
     ...result,
     source_for_all_evidence: { document_id, version_id },
-    evidence: rows.map(({ document_id, version_id, ...row }) => row),
+    evidence: rows.map(({ document_id, version_id, ...row }) => compactEvidenceRow(row)),
   }
 }
 
@@ -253,7 +264,7 @@ export function apply(ctx) {
       res.flushHeaders()
       // Each ephemeral runtime session sees only the approved business history and this turn's tool results.
       handle = await ctx.agents.create({
-        agentOptions: { ...modelRoute, maxTokens: 2048 },
+        agentOptions: { ...modelRoute, maxTokens: 4096 },
         signal: cancellation.signal,
         setup: (agentCtx) => configureAgent(agentCtx, data.contract, turn),
         sessionId: data.turn_id,
@@ -271,7 +282,10 @@ export function apply(ctx) {
       clocks.run({ timing, elapsed }, () => agent.followup(userInput(data.turn_id, content)))
       await agent.whenIdle()
       if (turn.reason === 'completed') finish({ type: 'done', text: turn.text })
-      else finish({ type: 'error', code: 'TURN_INCOMPLETE' })
+      else if (turn.reason === 'max-tokens' && turn.hasFinalMessage && !turn.interrupted && turn.text.trim()) {
+        // Only the API can decide whether a completed, cited prefix is salvageable.
+        finish({ type: 'done', truncated: true, text: turn.text })
+      } else finish({ type: 'error', code: 'TURN_INCOMPLETE' })
     } catch (error) {
       if (!cancellation.signal.aborted) {
         console.error('FinOracle dsh turn failed', error?.name)

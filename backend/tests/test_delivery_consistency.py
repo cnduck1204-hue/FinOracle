@@ -115,3 +115,48 @@ def test_card_cannot_swap_named_floors_with_same_set_of_numbers(first, second):
     )
     ok = answer(body + "@\n\n" + valid, source)
     assert valid in ok.answer and not ok.checks
+
+
+@pytest.mark.parametrize(
+    "value,accepted", [("37.5%", True), ("38%", False), ("≥37.5%", False)]
+)
+def test_recomputed_rate_card_is_bound_to_metric_and_cited_rule(value, accepted):
+    ref = reference(1, "试算规定", "第三条", "第三条 回款率=回款额÷应收款，最低为60%。")
+    draft = (
+        "第三条规定回款率最低为60%。@\n\n- **回款率 = 3 ÷ 8 = 37.5%**，低于60%。\n\n"
+    )
+    question = "回款额3万元，应收款8万元，计算回款率"
+    result = run(question, draft + metrics(("回款率", value)), [ref])
+    assert ("ui:metric-cards" in result.answer) == accepted
+    assert (
+        "ui:metric-cards"
+        not in run(question, draft + metrics(("其他比率", value)), [ref]).answer
+    )
+    assert (
+        "ui:metric-cards"
+        not in run(
+            "回款额2万元，应收款8万元", draft + metrics(("回款率", value)), [ref]
+        ).answer
+    )
+
+
+def test_auto_summary_uses_source_formulas_and_unambiguous_units():
+    ref = reference(
+        1,
+        "周转办法",
+        "第五条",
+        "第五条 回款率=回款额÷应收款。现金占比率=(现金+存款)÷总额，最低为60%。",
+    )
+    draft = "依据第五条。@\n\n- 回款率=3万元÷8万元=37.5%\n- 现金占比率=(2万元+3万元)÷10万元=5万元÷10万元=50%"
+    question = "回款额3万元，应收款8万元，现金2万元，存款3万元，总额10万元。"
+    assert "ui:metric-cards" in run(question, draft, [ref]).answer
+    for invalid in (
+        question.replace("存款3万元", "存款3亿元"),
+        question + "总额20万元",
+        question.replace("应收款8万元", "应收款10万元"),
+    ):
+        assert "ui:metric-cards" not in run(invalid, draft, [ref]).answer
+    assert (
+        "ui:metric-cards"
+        not in run(question, draft.replace("5万元÷", "4万元÷"), [ref]).answer
+    )

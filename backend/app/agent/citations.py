@@ -1,3 +1,4 @@
+import re
 from collections.abc import Callable
 from datetime import date
 from uuid import UUID
@@ -155,6 +156,8 @@ def _version_statement(
         "时效待核验" if version.validity_status == "unknown" else f"时效登记为{state}"
     )
     text = f"{prefix}{title}在库内{statement}。"
+    if version.published_date:
+        text += f"登记公布日为 {version.published_date}。"
     if version.effective_date:
         if version.validity_status == "not_yet_effective":
             if version.effective_date <= today:
@@ -162,7 +165,10 @@ def _version_statement(
             else:
                 text += f"预计生效日为 {version.effective_date}（尚未生效，非现行有效规定）。"
         elif version.effective_date > today:
-            text += f"登记生效日为 {version.effective_date}（晚于当前日期，与登记状态存在冲突，不可作为现行有效依据，待核验）。"
+            if version.validity_status == "unknown":
+                text += f"登记生效日为 {version.effective_date}（晚于当前日期，尚未生效，时效待核验，不可作为现行有效依据）。"
+            else:
+                text += f"登记生效日为 {version.effective_date}（晚于当前日期，与登记状态存在冲突，不可作为现行有效依据，待核验）。"
         else:
             text += f"登记生效日为 {version.effective_date}。"
     elif version.validity_status == "not_yet_effective":
@@ -178,8 +184,11 @@ def _version_statement(
     return text
 
 
+_OCR_PAGE_FOOTER = re.compile(r"(?m)^[ \t]*[-—–][ \t]*\d{1,4}[ \t]*[-—–][ \t]*\n?")
+
+
 def _article_excerpt(source: ChatReference) -> str:
-    excerpt = source.content.strip()
+    excerpt = _OCR_PAGE_FOOTER.sub("", source.content.strip()).strip()
     if len(excerpt) > 240:
         excerpt = excerpt[:240] + "…"
     return f"《{source.document.title}》{source.article or source.heading}原文摘录「{excerpt}」"
@@ -252,8 +261,7 @@ class CitationBuilder:
             self.partial = True
             return None
         has_status_version = any(
-            isinstance(ref, str)
-            and self.context.version_evidence[ref].kind == "status"
+            isinstance(ref, str) and self.context.version_evidence[ref].kind == "status"
             for ref in references.values()
         )
         new_citations = []

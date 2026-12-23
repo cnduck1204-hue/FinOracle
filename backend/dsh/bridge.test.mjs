@@ -37,6 +37,7 @@ const contract = {
 }
 
 test('dsh streams reply deltas, executes tools, and uses the saved conversation projection', async (t) => {
+  let truncate = false
   const requests = []
   const provider = createServer(async (req, res) => {
     const body = JSON.parse(await read(req))
@@ -61,7 +62,7 @@ test('dsh streams reply deltas, executes tools, and uses the saved conversation 
       res.write(frame({ role: 'assistant', content: '这里是尚未交付的' }, null))
       res.write(frame({ content: '模型候选。[[e123]]' }, null))
     }
-    res.end(frame({}, tool ? 'tool_calls' : 'stop') + 'data: [DONE]\n\n')
+    res.end(frame({}, tool ? 'tool_calls' : truncate ? 'length' : 'stop') + 'data: [DONE]\n\n')
   })
   provider.listen(0, '127.0.0.1')
   await once(provider, 'listening')
@@ -168,13 +169,19 @@ test('dsh streams reply deltas, executes tools, and uses the saved conversation 
   for (const request of requests.slice(start)) {
     assert.deepEqual(request.thinking, { type: 'enabled' })
     assert.equal(request.reasoning_effort, 'low')
-    assert.equal(request.max_tokens, 2048)
+    assert.ok(request.max_tokens > 2048 && request.max_tokens <= 4096)
   }
   assert.ok(requests.at(-1).messages.some(m => m.reasoning_content === 'private-test-reasoning'))
   assert.ok(!JSON.stringify(result).includes('private-test-reasoning'))
   await turn(second.url, randomUUID(), '简单条文查询')
   assert.deepEqual(requests.at(-1).thinking, { type: 'disabled' })
   assert.ok(!JSON.stringify(requests.at(-1)).includes('private-test-reasoning'))
+
+  truncate = true
+  const cut = await turn(second.url, randomUUID(), '输出上限')
+  assert.equal(cut.at(-1).type, 'done')
+  assert.equal(cut.at(-1).truncated, true)
+  truncate = false
 
   // A turn rejected at the request budget still has an attributable partial trace.
   const limitedId = randomUUID()

@@ -16,6 +16,7 @@ from pydantic import BaseModel
 from app.db.base import business_today
 
 BANK = "商业银行资本管理办法"
+COMPANY_LAW = "中华人民共和国公司法"
 RISK = "商业银行金融资产风险分类办法"
 INSURANCE = "保险公司偿付能力管理规定"
 FUND = "中华人民共和国证券投资基金法"
@@ -66,6 +67,17 @@ _EDITIONS = {
             "第二十六条": "22cdd4dbea40b6b92b4ec130d621e0905c3ce6c9dffa7029b728127b1f0a4395",
             "第二十七条": "a918345636171275e31815e59c75bf305652121f0692d274397c9daed46ee6f2",
             "第三十条": "ca718277f2603448cd7d5e034e3370009c33a58febb1380852f97acde22113ab",
+            "第五十五条": "f0a2b07e8491c9f3ae2e60ccdc136669c97183f8bcaaf8b65d7c1b04d33a2acc",
+            "第六十五条": "a1b8b4d9742e074f88114e873e5fba1f7fbe2368c380a211129170416993443d",
+            "第七十条": "992b63364496f3dafc6535178d46d7461db1dbb62c48d99dc18311f965f6aba5",
+        },
+    ),
+    COMPANY_LAW: (
+        "2023年修订",
+        "2024-07-01",
+        {
+            "第二百一十条": "cc51ac8929930e06fe24d5aacc6f68459d190b3944041bcf2cd84b0781402246",
+            "第二百一十四条": "2cee0409ce17872f8bf848529d9bb621b63ace42b4442ffcdee73c2f4d41e8fa",
         },
     ),
     RISK: (

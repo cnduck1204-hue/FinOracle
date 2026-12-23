@@ -11,13 +11,16 @@ from collections.abc import Iterator
 from datetime import date
 
 import httpx
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.concurrency import run_in_threadpool
 
+from app.agent.articles import _article_search_variants, article_label
 from app.agent.turn_trace import record_search
 from app.cache.search_cache import SearchCache, get_search_cache
 from app.core.config import get_rerank_settings
 from app.core.exceptions import AppException
+from app.models.document import Document, DocumentChunk
 from app.rag import DEFAULT_INGEST
 from app.rag.pipelines import (
     GRAPH_HYBRID_PIPELINE,
@@ -28,10 +31,12 @@ from app.rag.pipelines import (
 from app.rag.retrieval.coverage import broad_query, expand_section
 from app.rag.retrieval.hybrid import (
     RetrievalTrace,
+    RetrievedChunk,
     bind_retrieval_trace,
     reset_retrieval_trace,
 )
 from app.rag.retrieval.rerank import RerankerProvider, get_reranker
+from app.rag.retrieval.terminology import expand_financial_query, fuse_query_hits
 from app.repositories.documents import (
     DocumentChunkRepository,
     DocumentVersionRepository,
@@ -199,6 +204,9 @@ async def search(
         and payload.top_k >= 5
         and broad_query(payload.query)
     )
+    expanded_query = (
+        None if ingest != DEFAULT_INGEST else expand_financial_query(payload.query)
+    )
     cache_key: str | None = None
     embed_model_id = getattr(
         getattr(pipeline.retrieval, "embedding", None), "model_id", None
@@ -210,9 +218,14 @@ async def search(
     if active_cache is not None and active_cache.enabled and version_ids:
         cache_started = time.perf_counter()
         kb_version = await active_cache.get_kb_version()
+        cache_pipeline = pipeline.name
+        if expand:
+            cache_pipeline += ":section-v1"
+        if expanded_query:
+            cache_pipeline += ":term-v1"
         cache_key = active_cache.search_key(
             kb_version,
-            pipeline=f"{pipeline.name}:section-v1" if expand else pipeline.name,
+            pipeline=cache_pipeline,
             query=payload.query,
             version_ids=version_ids,
             top_k=payload.top_k,
@@ -264,10 +277,68 @@ async def search(
                 seed_chunk_ids, allowed_version_ids
             )
 
+    direct = []
+    locator = re.fullmatch(
+        r"(?:《([^《》]+)》|([^《》]+?))\s*(第[0-9０-９零〇一二两三四五六七八九十百千]+条(?:之[0-9一二三四五六七八九十]+)?)",
+        payload.query.strip(),
+    )
+    if (
+        locator
+        and version_ids
+        and ingest == DEFAULT_INGEST
+        and (label := article_label(locator[3]))
+    ):
+        direct_started = time.perf_counter()
+        raw_title = (locator[1] or locator[2]).strip()
+        title_candidates = list(
+            dict.fromkeys(
+                [raw_title]
+                + (
+                    [f"中华人民共和国{raw_title}"]
+                    if not raw_title.startswith("中华人民共和国")
+                    else []
+                )
+            )
+        )
+        variants = _article_search_variants(label)
+        async with session.begin():
+            base_stmt = (
+                select(
+                    DocumentChunk.id,
+                    DocumentChunk.article,
+                    DocumentChunk.version_id,
+                    DocumentChunk.ordinal,
+                )
+                .join(Document, Document.id == DocumentChunk.document_id)
+                .where(
+                    Document.title.in_(title_candidates),
+                    DocumentChunk.version_id.in_(version_ids),
+                    DocumentChunk.ingest == ingest,
+                )
+                .order_by(DocumentChunk.ordinal)
+            )
+            rows = (
+                await session.execute(
+                    base_stmt.where(DocumentChunk.article.in_(variants))
+                )
+            ).all()
+            if not rows:
+                rows = (await session.execute(base_stmt)).all()
+        trace.finish("mysql_direct", direct_started)
+        matches = [r for r in rows if article_label(r.article or "") == label]
+        if len({r.version_id for r in matches}) == 1:
+            direct = [
+                RetrievedChunk(chunk_id=r.id, score=1 / (60 + rank), keyword_rank=rank)
+                for rank, r in enumerate(matches[: payload.top_k], 1)
+            ]
+            use_rerank = False
+            expand = False
     retrieval_started = time.perf_counter()
     trace_token = bind_retrieval_trace(trace)
+    if direct:
+        expanded_query = None
     try:
-        hits = await pipeline.retrieval.retrieve(
+        hits = direct or await pipeline.retrieval.retrieve(
             payload.query,
             version_ids=version_ids,
             limit=fetch_limit,
@@ -275,6 +346,20 @@ async def search(
             graph_lookup=graph_lookup,
             search_cache=active_cache,
         )
+        if expanded_query and not direct:
+            syn_started = time.perf_counter()
+            syn_hits = await pipeline.retrieval.retrieve(
+                expanded_query,
+                version_ids=version_ids,
+                limit=fetch_limit,
+                page_units=page_units,
+                graph_lookup=None,
+                search_cache=active_cache,
+            )
+            trace.finish("terminology_expand", syn_started)
+            # Only blend synonym-expanded hits into a larger candidate pool so
+            # exact/top hits from the original query stay anchored near the top.
+            hits = fuse_query_hits(hits, syn_hits, limit=fetch_limit)
     except AppException as error:
         if error.code not in _DEPENDENCY_FAILURES:
             raise
@@ -322,7 +407,7 @@ async def search(
             ]
             try:
                 reranked = await active_reranker.rerank(
-                    payload.query, passages, top_n=payload.top_k
+                    expanded_query or payload.query, passages, top_n=payload.top_k
                 )
                 for rank, item in enumerate(reranked, start=1):
                     rerank_map[item.index] = (rank, item.score)

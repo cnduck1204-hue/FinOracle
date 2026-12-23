@@ -510,3 +510,94 @@ def test_metadata_strips_glued_title_tail_before_doc_code():
 
     header = "国务院办公厅关于加强监管防范风险\n促进私募投资基金高质量发展的指导意见国办函〔2026〕54 号"
     assert _extract_document_number(header) == "国办函〔2026〕54号"
+
+
+def test_exact_locator_scoped_and_normalized(search):
+    for q in ["证券公司风险处置条例 第6条", "《证券公司风险处置条例》第六条"]:
+        data = search.client.post(URL, json={"query": q, "top_k": 1}).json()
+        assert data["results"][0]["chunk_id"] == search.ids.current_chunks[1]
+        scoped = search.client.post(
+            URL, json={"query": q, "document_ids": [str(search.ids.payment.id)]}
+        ).json()
+        assert not any(
+            x["chunk_id"] in search.ids.current_chunks for x in scoped["results"]
+        )
+
+
+def test_version_diff_matches_edition_years_in_note_and_flags_multiple_archived(
+    tmp_path,
+):
+    from datetime import date
+    from uuid import uuid4
+
+    from app.agent.context import ChatContext
+    from app.agent.version_diff import CompareVersionsArguments, compare_versions_tool
+    from app.models.document import Document, DocumentChunk, DocumentVersion
+    from app.rag import DEFAULT_INGEST
+    from tests.worker_support import run_with_database
+
+    async def scenario(env):
+        doc_id = uuid4()
+        async with env.sessions() as session, session.begin():
+            session.add(Document(id=doc_id, title="测试办法"))
+            await session.flush()
+            for idx, (status, note, pub, text) in enumerate(
+                [
+                    (
+                        "published",
+                        "2025年修订版",
+                        date(2025, 3, 1),
+                        "第一条 新版正文。",
+                    ),
+                    ("archived", "旧版（2021年发布）", None, "第一条 旧版A。"),
+                    ("archived", "补充归档（2021年修订）", None, "第一条 旧版B。"),
+                ]
+            ):
+                ver = DocumentVersion(
+                    id=uuid4(),
+                    document_id=doc_id,
+                    file_name=f"v{idx}.md",
+                    file_type="md",
+                    size_bytes=10,
+                    sha256=str(idx) * 64,
+                    object_key=f"k{idx}",
+                    status=status,
+                    version_note=note,
+                    published_date=pub,
+                    validity_status="effective"
+                    if status == "published"
+                    else "repealed",
+                    chunk_count=1,
+                    parse_options={},
+                )
+                session.add(ver)
+                await session.flush()
+                session.add(
+                    DocumentChunk(
+                        version_id=ver.id,
+                        document_id=doc_id,
+                        ingest=DEFAULT_INGEST,
+                        ordinal=1,
+                        chapter="",
+                        section="",
+                        article="第一条",
+                        heading="",
+                        part=1,
+                        part_count=1,
+                        content=text,
+                        content_sha256=f"{idx}a" * 32,
+                        sources=[],
+                    )
+                )
+        async with env.sessions() as session:
+            res = await compare_versions_tool(
+                CompareVersionsArguments(document="测试办法"),
+                None,
+                session,
+                ChatContext(),
+                edition_years={"2021"},
+            )
+            assert res["error"] == "DOCUMENT_AMBIGUOUS"
+            assert len(res["versions"]) == 2
+
+    run_with_database(tmp_path, scenario)

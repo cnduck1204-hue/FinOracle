@@ -17,6 +17,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agent.articles import ArticleArguments, get_basis_articles
 from app.agent.context import ChatContext
+from app.agent.financial_calculators import (
+    ALM_DOC,
+    COMPANY_LAW,
+    calculate_insurance_alm,
+    calculate_statutory_reserve,
+)
 
 
 class CalculateArguments(BaseModel):
@@ -27,7 +33,11 @@ class CalculateArguments(BaseModel):
         "solvency",
         "overdue_classification",
         "deadline",
-    ] = Field(description="依次为银行资本充足率、保险偿付能力、逾期及信用减值风险分类下限、法定期限")
+        "insurance_alm",
+        "statutory_reserve",
+    ] = Field(
+        description="依次为银行资本充足率、保险偿付能力、逾期及信用减值风险分类下限、法定期限、保险资产负债管理指标、公司法法定公积金提取/转增"
+    )
     # 商业银行资本充足率参数
     cet1_capital: float | None = Field(default=None, ge=0, description="核心一级资本净额")
     tier1_capital: float | None = Field(default=None, ge=0, description="一级资本净额")
@@ -70,6 +80,26 @@ class CalculateArguments(BaseModel):
         max_length=16,
         description="起算日期 YYYY-MM-DD（如业务关系结束日 2026-06-15）",
     )
+    # 保险资产负债管理参数（insurance_alm）
+    insurer_type: Literal["property", "life"] | None = Field(
+        default=None, description="property 财产保险公司 / life 人身保险公司"
+    )
+    stable_funds: Decimal | None = Field(default=None, ge=0, description="沉淀资金")
+    mid_long_assets: Decimal | None = Field(default=None, gt=0, description="中长期资产")
+    insurance_service_revenue: Decimal | None = Field(default=None, description="保险服务收入")
+    comprehensive_investment_income: Decimal | None = Field(default=None, description="综合投资收益")
+    comprehensive_cost: Decimal | None = Field(default=None, gt=0, description="综合成本")
+    inflow_rate_sensitivity: Decimal | None = Field(default=None, description="现金流流入利率敏感度(%)")
+    outflow_rate_sensitivity: Decimal | None = Field(default=None, gt=0, description="现金流流出利率敏感度(%)")
+    liability_funding_cost: Decimal | None = Field(default=None, gt=0, description="负债资金成本")
+    net_investment_income: Decimal | None = Field(default=None, description="净投资收益")
+    liability_guaranteed_cost: Decimal | None = Field(default=None, gt=0, description="负债保证成本")
+    # 法定公积金参数（statutory_reserve）
+    after_tax_profit: Decimal | None = Field(default=None, description="当年税后利润")
+    prior_loss: Decimal = Field(default=Decimal(0), ge=0, description="以前年度累计未弥补亏损")
+    registered_capital: Decimal | None = Field(default=None, gt=0, description="公司注册资本")
+    current_reserve: Decimal | None = Field(default=None, ge=0, description="期初/当前法定公积金余额")
+    convert_to_capital: bool = Field(default=False, description="true 为测算转增注册资本最高额")
     unit: str = Field(default="亿元", max_length=16, description="金额单位")
 
     @field_validator("core_capital", "actual_capital", "minimum_capital", "expected_loss_pct")
@@ -436,6 +466,38 @@ def calculate_regulatory_ratio(args: CalculateArguments) -> dict:
         return _calculate_solvency(args)
     if args.kind == "overdue_classification":
         return _calculate_overdue_classification(args)
+    if args.kind == "insurance_alm":
+        if not args.insurer_type:
+            return {"error": "INVALID_TOOL_ARGUMENTS", "message": "请指定 insurer_type（property 或 life）"}
+        res = calculate_insurance_alm(
+            insurer_type=args.insurer_type,
+            unit=args.unit,
+            stable_funds=args.stable_funds,
+            mid_long_assets=args.mid_long_assets,
+            insurance_service_revenue=args.insurance_service_revenue,
+            comprehensive_investment_income=args.comprehensive_investment_income,
+            comprehensive_cost=args.comprehensive_cost,
+            inflow_rate_sensitivity=args.inflow_rate_sensitivity,
+            outflow_rate_sensitivity=args.outflow_rate_sensitivity,
+            liability_funding_cost=args.liability_funding_cost,
+            net_investment_income=args.net_investment_income,
+            liability_guaranteed_cost=args.liability_guaranteed_cost,
+        )
+        res.pop("lines", None)
+        res.pop("card_items", None)
+        return res
+    if args.kind == "statutory_reserve":
+        res = calculate_statutory_reserve(
+            after_tax_profit=args.after_tax_profit,
+            prior_loss=args.prior_loss,
+            registered_capital=args.registered_capital,
+            current_reserve=args.current_reserve,
+            convert_to_capital=args.convert_to_capital,
+            unit=args.unit,
+        )
+        res.pop("lines", None)
+        res.pop("card_items", None)
+        return res
     return _calculate_deadline(args)
 
 
@@ -458,6 +520,12 @@ def _basis_articles_for(args: CalculateArguments) -> list[tuple[str, str]]:
             ("商业银行金融资产风险分类办法", "第十二条"),
             ("商业银行金融资产风险分类办法", "第十三条"),
         ]
+    if args.kind == "insurance_alm":
+        art = "第二十九条" if args.insurer_type == "property" else "第三十条"
+        return [(ALM_DOC, art)]
+    if args.kind == "statutory_reserve":
+        art = "第二百一十四条" if args.convert_to_capital else "第二百一十条"
+        return [(COMPANY_LAW, art)]
     if args.kind == "deadline" and args.deadline_type == "periodic_report":
         return [("上市公司信息披露管理办法", "第十三条")]
     if args.kind == "deadline" and args.deadline_type == "aml_retention":

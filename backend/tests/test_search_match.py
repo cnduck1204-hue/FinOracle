@@ -386,3 +386,16 @@ def test_act_name_normalization_keeps_edition_and_instrument_distinct():
     for q in ["《商业银行法（试行）》第一条", "《商业银行法实施条例》第一条"]:
         other = response(row, query=q)
         assert other.coverage.gaps and other.results[0].confidence.level == "low"
+
+
+@pytest.mark.parametrize("separator", ["", " ", "的"])
+def test_unquoted_wrong_regulation_cannot_borrow_an_article(separator):
+    candidate = hit()
+    candidate.document.title = "商业银行资本管理办法"
+    for name, expected in [
+        ("虚构银行资本管理办法", "low"),
+        ("商业银行资本管理办法", "high"),
+        ("请查询商业银行资本管理办法", "high"),
+    ]:
+        query = f"{name}{separator}第一条 资本充足率"
+        assert compute_hit_confidence(candidate, query=query, as_of=DAY).level == expected

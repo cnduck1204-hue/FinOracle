@@ -7,6 +7,7 @@ from time import perf_counter
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.agent import capital_review, financial_calculators
 from app.agent.articles import ArticleArguments, article_label, get_basis_articles
 from app.agent.citations import (
     CitationBuilder,
@@ -14,11 +15,13 @@ from app.agent.citations import (
     insufficient,
     review_evidence,
 )
+from app.agent.claim_review import Review
 from app.agent.context import ChatContext
-from app.agent.delivery import TurnEvidence
+from app.agent.delivery import TurnEvidence, _deliver_review
 from app.agent.regulations import StatusArguments, get_document_status
 from app.agent.regulatory_decisions import RegulatoryCase, parse_case
 from app.agent.regulatory_evidence import verified_basis
+from app.agent.version_diff import CompareVersionsArguments, compare_versions_tool
 from app.schemas.chat import (
     AnswerCheck,
     ChatParagraph,
@@ -68,6 +71,13 @@ _Exact = ArticleArguments | _LiteralList | StatusArguments
 
 
 def exact_request(question: str) -> _Exact | None:
+    # Accept literal title + article locators without book-title punctuation.
+    bare = re.fullmatch(
+        rf"([一-龥]{{4,100}}(?:办法|条例|规定|细则|规则|准则|指引|通知|意见|法))\s*({_LABEL})(原文|全文|内容)?[？?。]?",
+        question,
+    )
+    if bare and not bare[1].startswith(("查", "请", "根据", "关于", "依据")):
+        question = f"《{bare[1]}》{bare[2]}{bare[3] or ''}"
     if match := _ARTICLE.fullmatch(question):
         if len(match[1]) > 150:
             return None
@@ -126,6 +136,294 @@ def _quoted_floors(
     return metrics if len(dict(metrics)) == len(metrics) else []
 
 
+_EDITION = r"(?:\d{4}年?(?:修订|发布|修正|施行|旧|新)?版|新版|旧版|现行版|归档版|历史版)(?:[（(][^（）()]{1,24}[）)])?"
+_COMPARE = re.compile(
+    rf"(?:请)?(?:比较|对比|对照){_TITLE}(?P<versions>新旧版|{_EDITION}(?:和|与|、|及){_EDITION})"
+    rf"[,，]?在?(?P<articles>{_LABEL}(?:(?:和|与|、|及){_LABEL}){{0,7}})"
+    r"(?:上)?(?:的)?(?:有什么变化|有何变化|变化|差异|区别|原文)?[？?。]?"
+)
+
+
+async def _article_comparison(
+    request: ChatRequest,
+    session: AsyncSession,
+    context: ChatContext,
+    match: re.Match[str],
+) -> tuple[list[ChatParagraph], ChatResponse]:
+    """Serve a closed comparison from scoped version receipts, without a model draft."""
+    years = set(re.findall(r"(\d{4})(?=年|版)", match["versions"]))
+    result = await compare_versions_tool(
+        CompareVersionsArguments(document=match[1]),
+        request.document_ids,
+        session,
+        context,
+        question=match["articles"],
+        edition_years=years,
+    )
+    if (
+        result.get("error")
+        or not result.get("version_evidence_id")
+        or result.get("base_document") != result.get("document")
+    ):
+        return [], insufficient()
+    versions = [result[key] for key in ("base_version", "target_version")]
+    dates = [v["published_date"] or v["version_note"] or "" for v in versions]
+    if not years.issubset({d[:4] for d in dates}) or not all(dates):
+        return [], insufficient()
+    if any(re.search(r"[<>\[\]`|\n]", part) for part in (*dates, result["document"])):
+        return [], insufficient()
+    evidence = TurnEvidence()
+    data = evidence.record(result)
+    ref = data["version_evidence_id"]
+    summary = data["summary"]
+    lines = [
+        f"《{data['document']}》按条号对照，旧版（{dates[0]}）共 {summary['total_base']} 条，新版（{dates[1]}）共 {summary['total_target']} 条。条号相同不代表内容对应。[[{ref}]]"
+    ]
+    checks = []
+    for change in data["changes"]:
+        label = change["article"]
+        kind = {
+            "added": "新版新增该条号",
+            "removed": "新版删除该条号",
+            "modified": "内容有变化",
+            "unchanged": "内容未变",
+        }[change["change_type"]]
+        lines.append(f"### {label} · {kind}")
+        for field, edition in (("base_content", "旧版"), ("target_content", "新版")):
+            if field not in change:
+                continue
+            body = " ".join(change[field].split())
+            if re.search(r"[<>\[\]`]", body):
+                return [], insufficient()
+            body = body.replace("|", "\\|")
+            if change.get(field + "_truncated"):
+                body += "…（节选）"
+            marker = (
+                change.get("evidence_id", ref) if field == "target_content" else ref
+            )
+            lines.append(f"**{edition}** {body}[[{marker}]]")
+    for article in data["missing_articles"]:
+        detail = f"未在两版中定位到{article}，无法对照。"
+        lines.append(detail)
+        checks.append((article, "insufficient", detail, ()))
+    citations = CitationBuilder(context, session, request.document_ids)
+    sources = await citations.load_sources(set(evidence.by_alias.values()))
+    if evidence.by_alias[ref] not in sources:
+        return [], insufficient()
+    return _deliver_review(
+        Review("\n\n".join(lines), checks), evidence, citations, sources, context
+    )
+
+
+_DATE_NAME = r"《([^《》]{2,150})》(?:[（(](\d{4}年第\d+号令?)[）)])?"
+_DATE_TERM = r"(?:公布|发布|颁布|修订|修正|施行|生效)(?:日期|时间|日)?"
+_DATE_CLAUSE = (
+    rf"(?:在?(?:知识)?库(?:里|中)?(?:记录|登记)?的?)?"
+    rf"(?:(?:有没有|是否(?:已)?)(?:登记|记录|标注)(?:了)?|)"
+    rf"(?:{_DATE_TERM}(?:[、及和与/]{_DATE_TERM})*(?:[、及和与](?:当前)?(?:库内)?(?:时效|有效性)(?:登记)?(?:状态)?)?|(?:当前)?(?:库内)?(?:时效|有效性)(?:登记)?(?:状态)?)"
+    r"(?:各|分别)?(?:是什么|是哪天|是多少|是何时|何时|如何|吗|没有|为空)?[？?。]?"
+)
+_DATE_QUERY = re.compile(
+    rf"(?:截至(\d{{4}}年\d{{1,2}}月\d{{1,2}}日)[，,]?)?{_PREFIX}{_DATE_NAME}(?:(?:与|和|、|及){_DATE_NAME}){{0,3}}的?"
+    rf"(?:{_DATE_CLAUSE}){{1,4}}"
+)
+
+
+async def _quick_calc_review(
+    request: ChatRequest,
+    session: AsyncSession,
+    context: ChatContext,
+    kind: str,
+    params: dict,
+) -> tuple[list[ChatParagraph], ChatResponse]:
+    if kind == "insurance_alm":
+        art = "第二十九条" if params["insurer_type"] == "property" else "第三十条"
+        basis_reqs = [
+            ArticleArguments(document=financial_calculators.ALM_DOC, article=art)
+        ]
+        require_current = False
+    elif kind == "statutory_reserve":
+        art = "第二百一十四条" if params.get("convert_to_capital") else "第二百一十条"
+        basis_reqs = [
+            ArticleArguments(document=financial_calculators.COMPANY_LAW, article=art)
+        ]
+        require_current = True
+    else:
+        basis_reqs = [
+            ArticleArguments(document=capital_review.BANK, article=a)
+            for a in financial_calculators.RWA_ARTICLES
+        ]
+        require_current = True
+    rows = await get_basis_articles(basis_reqs, request.document_ids, session, context)
+    evidence = TurnEvidence()
+    for row in rows:
+        if row.get("error") or row.get("truncated"):
+            return [], insufficient()
+        evidence.record(row)
+    builder = CitationBuilder(context, session, request.document_ids)
+    loaded = await builder.load_sources(set(evidence.by_original))
+    for ref, alias in evidence.by_original.items():
+        src = loaded.get(ref)
+        prior = evidence.sources[alias]
+        if (
+            not src
+            or isinstance(src, ChatVersionReference)
+            or str(src.version.id) != prior["version_id"]
+            or str(src.document.id) != prior["document_id"]
+            or src.document.title != prior["document"]
+            or src.content.strip() != prior["content"]
+            or src.article != prior["article"]
+            or (require_current and not _current(src, context))
+        ):
+            return [], insufficient()
+    if kind == "insurance_alm":
+        rendered = financial_calculators.render_alm_review(
+            params, evidence.sources, context.as_of
+        )
+    elif kind == "statutory_reserve":
+        rendered = financial_calculators.render_statutory_reserve_review(
+            params, evidence.sources, context.as_of
+        )
+    else:
+        rendered = financial_calculators.render_rwa_review(
+            params, evidence.sources, context.as_of
+        )
+    if not rendered:
+        return [], insufficient()
+    text, check_specs, summary = rendered
+    paragraphs, response = _deliver_review(
+        Review(text, check_specs), evidence, builder, loaded, context
+    )
+    if paragraphs and summary:
+        paragraphs[0].verified = summary
+        response.verified = summary
+        paragraphs[0].with_review(response)
+    return paragraphs, response
+
+
+async def _quick_metrics(
+    request: ChatRequest,
+    session: AsyncSession,
+    context: ChatContext,
+    amounts,
+    dates: list[tuple[str, str]],
+) -> tuple[list[ChatParagraph], ChatResponse]:
+    evidence = TurnEvidence()
+    if amounts:
+        rows = await get_basis_articles(
+            [
+                ArticleArguments(document=capital_review.BANK, article=a)
+                for a in capital_review.RATIO_ARTICLES
+            ],
+            request.document_ids,
+            session,
+            context,
+        )
+        for row in rows:
+            if row.get("error") or row.get("truncated"):
+                return [], insufficient()
+            evidence.record(row)
+    else:
+        for title, number in dates:
+            row = await get_document_status(
+                StatusArguments(document=title), request.document_ids, session, context
+            )
+            items = row.get("evidence", [])
+            if (
+                not items
+                or items[0]["document"] != title
+                or (
+                    number
+                    and number.removesuffix("令")
+                    not in (items[0].get("document_number") or "")
+                )
+            ):
+                return [], insufficient()
+            evidence.record({"evidence": items[:1]})
+    builder = CitationBuilder(context, session, request.document_ids)
+    loaded = await builder.load_sources(set(evidence.by_original))
+    for ref, alias in evidence.by_original.items():
+        src = loaded.get(ref)
+        prior = evidence.sources[alias]
+        if (
+            not src
+            or str(src.version.id) != prior["version_id"]
+            or str(src.document.id) != prior["document_id"]
+        ):
+            return [], insufficient()
+        if src.document.title != prior["document"]:
+            return [], insufficient()
+        if not amounts and any(
+            prior.get(k) != v
+            for k, v in src.version.model_dump(mode="json", exclude={"id"}).items()
+        ):
+            return [], insufficient()
+        if amounts and (
+            not _current(src, context)
+            or src.content.strip() != prior["content"]
+            or src.article != prior["article"]
+            or src.version.version_note != prior["version"]
+            or str(src.version.effective_date) != prior["effective_date"]
+        ):
+            return [], insufficient()
+    if amounts:
+        trial = capital_review.joint_ratios(
+            request.question, amounts, evidence.sources, context.as_of
+        )
+        if not trial:
+            return [], insufficient()
+        text, metrics = trial
+        review = Review(
+            text,
+            [
+                (
+                    "算式及门槛",
+                    "verified",
+                    "按题设分项复算，未核实报表真实性。",
+                    tuple(evidence.sources),
+                )
+            ],
+        )
+        paragraphs, response = _deliver_review(
+            review, evidence, builder, loaded, context
+        )
+        if paragraphs and metrics:
+            summary = VerifiedSummary(
+                kind="decision", title="按输入金额分项试算", metrics=metrics
+            )
+            paragraphs[0].verified = summary
+            response.verified = summary
+            paragraphs[0].with_review(response)
+        return paragraphs, response
+
+    def render_dates(numbers, versions):
+        lines = []
+        for marker, key in evidence.by_alias.items():
+            version = loaded[key].version
+            stmt = versions[marker]
+            if not version.published_date:
+                stmt += "登记公布日未登记。"
+            if not version.effective_date:
+                stmt += "库内未登记生效日期（为空）。"
+            elif version.effective_date <= context.as_of:
+                stmt += f"截至 {context.as_of.isoformat()} 已过登记施行日期。"
+            lines.append(f"{stmt}[{numbers[marker]}]")
+        return "\n\n".join(lines)
+
+    paragraph = builder.render(
+        render_dates, evidence.by_alias, loaded, preserve_structure=True
+    )
+    if not paragraph:
+        return [], insufficient()
+    return [paragraph], ChatResponse(
+        status="answered",
+        answer=paragraph.text,
+        citations=paragraph.citations,
+        as_of=context.as_of,
+        evidence_review=review_evidence(paragraph.citations, [], as_of=context.as_of),
+    )
+
+
 async def verified_lookup(
     request: ChatRequest,
     session: AsyncSession,
@@ -133,6 +431,131 @@ async def verified_lookup(
     trace: dict,
     budget: int,
 ) -> AsyncIterator[ChatToolStep | ChatParagraph | ChatResponse]:
+    amounts = capital_review.ratio_inputs(request.question)
+    clean = "".join(request.question.split())
+    date_match = _DATE_QUERY.fullmatch(clean)
+    dates = (
+        re.findall(_DATE_NAME, clean)
+        if date_match
+        and date_match[1] in (None, context.as_of.strftime("%Y年%m月%d日"))
+        else []
+    )
+    if (amounts and budget >= len(capital_review.RATIO_ARTICLES)) or (
+        dates and budget >= len(dates)
+    ):
+        start = perf_counter()
+        step = ChatToolStep(
+            id="lookup",
+            state="running",
+            tool="calculate_regulatory_ratio" if amounts else "get_document_status",
+            target=capital_review.BANK if amounts else "、".join(t for t, _ in dates),
+        )
+        yield step
+        paragraphs, response = await _quick_metrics(
+            request, session, context, amounts, dates
+        )
+        elapsed = round((perf_counter() - start) * 1000, 2)
+        trace.update(
+            route="verified_lookup",
+            model_calls=0,
+            tool_calls=1,
+            budget=budget,
+            total_ms=elapsed,
+        )
+        trace["tools"].append(dict(name=step.tool, elapsed_ms=elapsed))
+        yield step.model_copy(
+            update={
+                "state": "completed" if paragraphs else "failed",
+                "summary": "已核对原文" if paragraphs else "依据不足",
+            }
+        )
+        for paragraph in paragraphs:
+            yield paragraph
+        yield response
+        return
+    for calc_kind, target_name, parser, min_budget in (
+        (
+            "insurance_alm",
+            financial_calculators.ALM_DOC,
+            financial_calculators.parse_alm_question,
+            1,
+        ),
+        (
+            "statutory_reserve",
+            financial_calculators.COMPANY_LAW,
+            financial_calculators.parse_statutory_reserve_question,
+            1,
+        ),
+        (
+            "rwa_weight",
+            capital_review.BANK,
+            financial_calculators.parse_rwa_question,
+            len(financial_calculators.RWA_ARTICLES),
+        ),
+    ):
+        if budget >= min_budget and (params := parser(request.question)):
+            start = perf_counter()
+            step = ChatToolStep(
+                id="calc",
+                state="running",
+                tool="calculate_regulatory_ratio",
+                target=target_name,
+            )
+            yield step
+            paragraphs, response = await _quick_calc_review(
+                request, session, context, calc_kind, params
+            )
+            elapsed = round((perf_counter() - start) * 1000, 2)
+            trace.update(
+                route="verified_lookup",
+                model_calls=0,
+                tool_calls=1,
+                budget=budget,
+                total_ms=elapsed,
+            )
+            trace["tools"].append(dict(name=step.tool, elapsed_ms=elapsed))
+            yield step.model_copy(
+                update={
+                    "state": "completed" if paragraphs else "failed",
+                    "summary": "已按原文精确测算" if paragraphs else "依据不足",
+                }
+            )
+            for paragraph in paragraphs:
+                yield paragraph
+            yield response
+            return
+    comparison = _COMPARE.fullmatch(re.sub(r"\s+", "", request.question))
+    if budget and comparison:
+        start = perf_counter()
+        step = ChatToolStep(
+            id="diff",
+            state="running",
+            tool="compare_document_versions",
+            target=comparison[1],
+        )
+        yield step
+        paragraphs, response = await _article_comparison(
+            request, session, context, comparison
+        )
+        elapsed = round((perf_counter() - start) * 1000, 2)
+        trace.update(
+            route="verified_lookup",
+            model_calls=0,
+            tool_calls=1,
+            budget=budget,
+            total_ms=elapsed,
+        )
+        trace["tools"].append(dict(name=step.tool, elapsed_ms=elapsed))
+        yield step.model_copy(
+            update={
+                "state": "completed" if paragraphs else "failed",
+                "summary": "已核对版本条文" if paragraphs else "无法确认所选版本",
+            }
+        )
+        for paragraph in paragraphs:
+            yield paragraph
+        yield response
+        return
     exact = exact_request(request.question)
     case = None if exact else parse_case(request.question)
     if not exact and not case:

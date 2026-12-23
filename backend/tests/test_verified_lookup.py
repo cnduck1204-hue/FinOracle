@@ -148,7 +148,13 @@ def test_leverage_uses_reviewed_articles_and_refuses_changed_evidence(published)
         version.version_note = "2023年发布"
         db.query(DocumentChunk).filter_by(version_id=version.id).delete()
         for chunk in parsed.chunks:
-            if chunk.article not in {"第五条", "第六条", "第三十条"}:
+            if chunk.article not in {
+                "第五条",
+                "第六条",
+                "第二十六条",
+                "第二十七条",
+                "第三十条",
+            }:
                 continue
             db.add(
                 DocumentChunk(
@@ -164,6 +170,18 @@ def test_leverage_uses_reviewed_articles_and_refuses_changed_evidence(published)
                 )
             )
         db.commit()
+    for capital, expected in (("9亿元", "9.00%"), ("80000万元", "8.00%")):
+        question = f"商业银行一级资本净额{capital}，风险加权资产100亿元，核心一级资本净额7亿元，调整后表内外资产余额200亿元，总资本净额12亿元。计算杠杆率和各级资本充足率"
+        wire = published.client.post(
+            URL,
+            json={"question": question},
+            headers={"X-Answer-Delivery": "preview-v2"},
+        ).text
+        result = event_payload(wire, "done")
+        assert result["status"] == "answered" and len(result["citations"]) == 4
+        assert expected in result["answer"] and "12.00%" in result["answer"]
+        assert "event: model" not in wire
+        assert event_payload(wire, "paragraph")["checks"] == result["checks"]
     cases = ROOT / "backend/eval/finoracle_pareto.jsonl"
     question = next(
         item["question"]
@@ -298,3 +316,21 @@ def test_staged_formula_can_be_quoted_and_opened_but_empty_formula_cannot(
             assert result["citations"][0]["chunk_id"] == chunk_id
             ref = published.client.get(f"/api/v1/chat/references/chunk/{chunk_id}")
             assert ref.json()["content"] == content
+
+
+def test_metadata_and_bare_article_without_model(published):
+    for question, expected in [
+        ("证券公司风险处置条例 第6条原文", "专项检查"),
+        ("《证券公司风险处置条例》的公布日期和生效日期分别是什么？", "2023-07-20"),
+        (
+            "《证券公司风险处置条例》在知识库里记录的公布/修订日期是什么？有没有登记生效日期和时效状态？",
+            "2023-07-20",
+        ),
+        (
+            "《证券公司风险处置条例》是否登记了生效日期？公布日期是什么？库内时效状态是什么？",
+            "2023-07-20",
+        ),
+    ]:
+        wire = published.client.post(URL, json={"question": question}).text
+        assert expected in event_payload(wire, "done")["answer"]
+        assert "event: model" not in wire

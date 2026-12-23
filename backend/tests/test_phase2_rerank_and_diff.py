@@ -535,6 +535,44 @@ def test_version_diff_service_and_agent_tool(tmp_path):
             ("第四条", "added"),
         ]
 
+        async with env.sessions() as session:
+            selected = await compare_versions_tool(
+                CompareVersionsArguments(document="上市公司信息披露管理办法", limit=2),
+                None,
+                session,
+                ChatContext(),
+                question="比较第1条、第三条与第99条",
+            )
+        assert [(c["article"], c["change_type"]) for c in selected["changes"]] == [
+            ("第一条", "unchanged"),
+            ("第三条", "removed"),
+        ]
+        assert [c["article"] for c in selected["widget"]["items"]] == ["第三条"]
+        assert selected["changes"][1]["base_content"]
+        assert selected["missing_articles"] == ["第99条"]
+
+        from app.agent.verified_lookup import verified_lookup
+        from app.schemas.chat import ChatRequest
+
+        async with env.sessions() as session:
+            events = [
+                event
+                async for event in verified_lookup(
+                    ChatRequest(
+                        question="对比《上市公司信息披露管理办法》新旧版第1条、第三条和第4条的变化"
+                    ),
+                    session,
+                    ChatContext(),
+                    {"tools": []},
+                    1,
+                )
+            ]
+        answer = events[-1]
+        assert answer.status == "answered"
+        assert "内容未变" in answer.answer and "新版删除该条号" in answer.answer
+        assert "新版新增该条号" in answer.answer
+        assert answer.citations
+
         # Agent 工具调用验证
         ctx = ChatContext()
         async with env.sessions() as session:

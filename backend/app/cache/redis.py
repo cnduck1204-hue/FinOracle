@@ -2,11 +2,11 @@ from redis.asyncio import Redis
 from redis.asyncio.retry import Retry
 from redis.backoff import NoBackoff
 
-from app.core.config import Settings, get_settings
+from app.core.config import RedisSettings
 
 
-def create_redis_client(cfg: Settings | None = None) -> Redis:
-    target = cfg or get_settings()
+def create_redis_client(cfg: RedisSettings | None = None) -> Redis:
+    target = cfg or RedisSettings()
     return Redis(
         host=target.redis_host,
         port=target.redis_port,
@@ -19,8 +19,7 @@ def create_redis_client(cfg: Settings | None = None) -> Redis:
     )
 
 
-settings = get_settings()
-redis_client = create_redis_client(settings)
+redis_client = create_redis_client()
 
 
 async def get_redis() -> Redis:

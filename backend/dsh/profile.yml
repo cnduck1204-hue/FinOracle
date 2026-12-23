@@ -59,7 +59,7 @@
             models:
               - id: !!js "process.env.CHAT_MODEL || 'deepseek-flash'"
                 contextWindow: !!js "Number(process.env.CHAT_DSH_CONTEXT_WINDOW || 32768)"
-                maxTokens: 2048
+                maxTokens: 4096
                 reasoningEfforts:
                   'off': 'off'
                   low: low

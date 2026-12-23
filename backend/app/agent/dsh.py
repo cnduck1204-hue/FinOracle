@@ -3,6 +3,7 @@ import json
 import logging
 import re
 import time
+import traceback
 import unicodedata
 from collections.abc import AsyncIterator, Sequence
 from contextlib import AsyncExitStack, aclosing
@@ -19,6 +20,7 @@ from app.agent.delivery import (
     deliver,
     pending_ui_card_kind,
     split_draft_stream,
+    truncated_delivery,
 )
 from app.agent.tools import (
     TOOL_DEFINITIONS,
@@ -91,7 +93,9 @@ _EXCEPTION = re.compile(
 
 def needs_deliberation(question: str) -> bool:
     text = "".join(unicodedata.normalize("NFKC", question).split())
-    return bool(_EXCEPTION.search(text) or (_EXPOSURE.search(text) and _DECISION.search(text)))
+    return bool(
+        _EXCEPTION.search(text) or (_EXPOSURE.search(text) and _DECISION.search(text))
+    )
 
 
 def chat_unavailable() -> AppException:
@@ -177,12 +181,16 @@ async def run_updates(
                 if isinstance(update, ChatResponse):
                     return
     except (TimeoutError, httpx.HTTPError, ValueError, TypeError, KeyError) as error:
+        # Identify the failing stage without logging the prompt, model output or exceptions containing them.
+        origin = traceback.extract_tb(error.__traceback__)[-1]
         logger.warning(
-            "chat_dsh_failed turn_id=%s reason=%s agent_model_calls=%d tool_calls=%d",
+            "chat_dsh_failed turn_id=%s reason=%s agent_model_calls=%d tool_calls=%d origin=%s:%d",
             turn.id,
             type(error).__name__,
             model_calls,
             tool_calls,
+            origin.name,
+            origin.lineno,
             extra={"request_id": request_id},
         )
         raise chat_unavailable() from error
@@ -453,7 +461,12 @@ async def _run_turn(
                     yield ChatCardPlaceholder(kind=next_card_kind)
             elif event == "done":
                 clock["review_start"] = turn.elapsed_ms()
-                paragraphs, response = await deliver(
+                finish = deliver
+                if frame.get("truncated") is True:
+                    trace["output_truncated"] = True
+                    logger.warning("chat_output_limit turn_id=%s", turn.id)
+                    finish = truncated_delivery
+                paragraphs, response = await finish(
                     frame["text"],
                     request,
                     context,

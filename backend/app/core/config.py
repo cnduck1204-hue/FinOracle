@@ -35,7 +35,15 @@ class DatabaseSettings(BaseSettings):
     model_config = _ENV_SOURCE
 
 
-class Settings(DatabaseSettings):
+class RedisSettings(BaseSettings):
+    redis_host: str = "127.0.0.1"
+    redis_port: int = 6379
+    redis_db: int = 0
+
+    model_config = _ENV_SOURCE
+
+
+class Settings(DatabaseSettings, RedisSettings):
     """FinOracle 应用配置"""
 
     app_name: str = "FinOracle API"
@@ -44,10 +52,6 @@ class Settings(DatabaseSettings):
     api_v1_prefix: str = "/api/v1"
 
     openapi_enabled: bool = True
-
-    redis_host: str = "127.0.0.1"
-    redis_port: int = 6379
-    redis_db: int = 0
 
     login_max_failures: int = Field(default=5, ge=1)
     login_lock_seconds: int = Field(default=900, ge=1)
@@ -223,7 +227,7 @@ class ChatSettings(BaseSettings):
     chat_dsh_url: AnyHttpUrl = AnyHttpUrl("http://127.0.0.1:8091")
     chat_dsh_token: SecretStr | None = Field(default=None, repr=False)
     chat_search_pipeline: str = Field(default="graph-hybrid", max_length=64)
-    chat_max_tool_executions: int = Field(default=6, ge=1, le=12)
+    chat_max_tool_executions: int = Field(default=8, ge=1, le=12)
     chat_max_model_calls: int = Field(default=8, ge=2, le=16)
 
     model_config = SettingsConfigDict(**_ENV_SOURCE, env_ignore_empty=True)

@@ -38,6 +38,7 @@ def test_comparison_reserves_old_text_and_reuses_complete_neighbors(
                 db,
                 SimpleNamespace(all=list),
                 {},
+                max_tool_executions=6,
             )
 
             async def call(tool, **kwargs):
@@ -80,7 +81,11 @@ def test_single_version_search_keeps_full_budget(monkeypatch):
         search = AsyncMock(return_value=SimpleNamespace(results=[]))
         monkeypatch.setattr(tools, "search", search)
         executor = ChatTools(
-            ChatRequest(question="现行披露要求？"), None, SimpleNamespace(all=list), {}
+            ChatRequest(question="现行披露要求？"),
+            None,
+            SimpleNamespace(all=list),
+            {},
+            max_tool_executions=6,
         )
         ctx = ChatContext()
         for i in range(7):
@@ -155,7 +160,13 @@ def test_ambiguous_or_truncated_neighbors_never_reused(tmp_path):
                 row.article = row.content.split()[0]
                 row.chapter = "第一章"
         async with env.sessions() as db:
-            executor = ChatTools(ChatRequest(question="比较新旧规则"), db, None, {})
+            executor = ChatTools(
+                ChatRequest(question="比较新旧规则"),
+                db,
+                None,
+                {},
+                max_tool_executions=6,
+            )
             ctx = ChatContext()
 
             async def lookup(article, related=False):

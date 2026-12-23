@@ -1,11 +1,6 @@
 # DeepSeek Harness 问答运行时
 
-`dsh` 是 FinOracle 的问答运行时，随默认 Compose 环境启动。从仓库根目录运行初始化命令，在 `backend/.env` 填写 `DEEPSEEK_API_KEY` 和 `DASHSCOPE_API_KEY`，再启动服务。
-
-```sh
-python3 backend/scripts/init_env.py
-docker compose --env-file backend/.env up --build -d --wait
-```
+`dsh` 随默认 Compose 环境启动。初始化密钥和启动服务的步骤见[快速启动](../../README.md#快速启动)。
 
 | 配置 | 用途 |
 | --- | --- |

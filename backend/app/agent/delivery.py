@@ -12,6 +12,12 @@ from uuid import uuid4
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.agent.answer_guards import (
+    filter_tool_objects,
+    named_ratios,
+    ratio_results,
+    source_ratios,
+)
 from app.agent.articles import article_label
 from app.agent.calculation_facts import (
     CalculationFact,
@@ -253,7 +259,9 @@ def split_draft_stream(
                 chunks.append(
                     hide_aliases(
                         _HTML_SPAN_TAG.sub(
-                            "", prefix_pending + remaining[first_header.start() : first_header.end()]
+                            "",
+                            prefix_pending
+                            + remaining[first_header.start() : first_header.end()],
                         )
                     )
                 )
@@ -301,7 +309,10 @@ def split_stream_text(text: str) -> tuple[str, str]:
     else:
         tail = OPEN_MARKUP.search(text)
     visible = text[: tail.start()] if tail else text
-    return hide_aliases(_HTML_SPAN_TAG.sub("", visible)), tail[0] if tail else ""
+    visible, pending = filter_tool_objects(visible, streaming=True)
+    return hide_aliases(_HTML_SPAN_TAG.sub("", visible)), pending + (
+        tail[0] if tail else ""
+    )
 
 
 @dataclass
@@ -313,6 +324,7 @@ class TurnEvidence:
     calculation_cards: list[tuple[str, dict]] = field(default_factory=list)
     blocked_calculation_card_keys: set[tuple[str, str]] = field(default_factory=set)
     question_values: set[tuple[Decimal, str]] = field(default_factory=set)
+    derived_rates: set[tuple[str, Decimal]] = field(default_factory=set)
     has_diff: bool = False
     queried: bool = False
     tool_notes: list[str] = field(default_factory=list)
@@ -744,10 +756,74 @@ def _auto_calculation_card(
         # Keep the same sanitized wording as _calculation_card() so unverified
         # labels or notes never leak onto the auto-appended span card.
         return kind, sanitize_deadline_span(card), "span"
-    logger.info(
-        "chat_delivery_calc_card_skipped kind=%s reason=requires_review", kind
-    )
+    logger.info("chat_delivery_calc_card_skipped kind=%s reason=requires_review", kind)
     return None
+
+
+def _repair_quote_marker(text: str, evidence: TurnEvidence) -> str:
+    # Never infer a citation from a number or from a similar-looking title.
+    markers = list(_MARKER.finditer(text))
+    if len(markers) != 1:
+        return text
+    marker = markers[0]
+    src = evidence.sources.get(marker[1], {})
+    if not src.get("version_id") or not src.get("content"):
+        return text
+    claim = text[: marker.start()].strip()
+    labels = {article_label(a) for a in _ARTICLE.findall(claim)}
+    if len(labels) > 1:
+        return text
+
+    def normalize(t: str) -> str:
+        return re.sub(r"[\s*，,。；;、：:]", "", t)
+
+    titles = _DOCUMENT_TITLE.findall(claim)
+    if titles and any(t != src.get("document") for t in titles):
+        return text
+    body = _DOCUMENT_TITLE.sub("", _ARTICLE.sub("", claim)).removeprefix("规定")
+    quote = normalize(body)
+    if len(quote) < 16:
+        return text
+    # A paraphrase between two independently quoted clauses must not erase
+    # their shared attribution. Require both anchors in the same order.
+    clauses = [normalize(c) for c in re.split(r"[。；]", body) if normalize(c)]
+
+    def supports(other: dict) -> bool:
+        content = normalize(other.get("content") or "")
+        if quote in content:
+            return True
+        if len(clauses) != 2 or min(map(len, clauses)) < 20:
+            return False
+        # Only allow omissions between verbatim clauses, never substitutions.
+        # Every remaining phrase must occur, in order, in the source.
+        first = clauses[0]
+        if first not in content:
+            return False
+        tail = content.partition(first)[2]
+        pieces = re.split(r"[，,。；;]", re.split(r"[。；]", body)[1])
+        for phrase in pieces:
+            fragment = normalize(phrase)
+            if not fragment:
+                continue
+            for part in re.split(r"(?<=应)(?=.{5,})", fragment):
+                if len(part) < 4 or part not in tail:
+                    return False
+                tail = tail.partition(part)[2]
+        return True
+
+    if supports(src):
+        return text
+    matches = [
+        alias
+        for alias, other in evidence.sources.items()
+        if other.get("version_id") == src["version_id"]
+        and other.get("document_id") == src.get("document_id")
+        and (not labels or article_label(other.get("article") or "") in labels)
+        and supports(other)
+    ]
+    if len(matches) == 1:
+        return text[: marker.start(1)] + matches[0] + text[marker.end(1) :]
+    return text
 
 
 def _candidate_blocks(
@@ -791,6 +867,13 @@ def _candidate_blocks(
             continue
         markers = []
 
+        if "{" in markdown:
+            markdown, _ = filter_tool_objects(markdown, streaming=False)
+            if not markdown.strip() or re.fullmatch(
+                r"(?is)\s*(?:`{3,}|~{3,})(?:json)?\s*(?:`{3,}|~{3,})?\s*", markdown
+            ):
+                continue
+
         def remove_markers(prose: str) -> str:
             markers.extend(_MARKER.findall(prose))
             return _MARKER.sub("", prose)
@@ -802,6 +885,7 @@ def _candidate_blocks(
         elif "`" in markdown:
             markdown = _INLINE_CODE.sub(lambda m: hide_aliases(m[0]), markdown)
         markdown = _prose(markdown, _normalize_markers)
+        markdown = _prose(markdown, lambda t: _repair_quote_marker(t, evidence))
         has_body = bool(_prose(markdown, remove_markers).strip())
         raw_ids = tuple(dict.fromkeys(markers))
         valid_ids = tuple(m for m in raw_ids if m in evidence.sources)
@@ -885,8 +969,19 @@ _NEW_RULE_CLAIM = re.compile(
 
 _MARKER_GROUP = re.compile(rf"(?:{_MARKER.pattern}[ \t]*)+")
 _DOCUMENT_TITLE = re.compile(r"《([^《》\n]+)》")
+_NEGATED_REPEALED_CLAIM = re.compile(
+    r"(?:未(?:标注|标明|登记|写明|认定|确认)(?:该制度|其|为)?|并非|不是|非|尚未)"
+    r"[^。；，,\n]{0,10}(?:已(?:经)?(?:废止|失效)|已被废止)"
+)
+_NEGATED_STATUS_ASSERTION = re.compile(
+    r"(?:未(?:标注|标明|登记|写明|认定|确认)(?:该制度|其|为)?|并非|不是|非|不可作为|不能作为|不代表|不算|不再)"
+    r"[^。；，,\n]{0,10}(?:现行有效|仍然有效|继续有效)"
+)
+_CASE_RESTATE_PREFIX = re.compile(
+    r"(?:仅|已|达|共|约|逾期|拖欠|本行|该行|该公司|本公司|该笔|本笔|本次)(?:为|是|:|：)?\s*$"
+)
 _QUANTITY = re.compile(
-    r"(?<![\d.])(\d+(?:\.\d+)?)\s*(%|个百分点|亿元|万元|元|天|工作日|日内|个月)"
+    r"(?<![\d.])(\d{1,3}(?:,\d{3})*(?:\.\d+)?|\d+(?:\.\d+)?)\s*(%|个百分点|亿元|万元|元|天|工作日|日内|个月)"
 )
 
 
@@ -915,18 +1010,29 @@ def _title_key(title: str) -> str:
     return compact(unicodedata.normalize("NFKC", title))
 
 
+def _has_affirmative_status_assertion(
+    claim: str, *, include_still_valid: bool = True
+) -> bool:
+    scrubbed = _NEGATED_STATUS_ASSERTION.sub("", claim.replace("尚未生效", ""))
+    return bool(
+        _STATUS_ASSERTION.search(scrubbed)
+        or (include_still_valid and "仍有效" in scrubbed)
+    )
+
+
+def _has_affirmative_repealed_claim(claim: str) -> bool:
+    return bool(_REPEALED_CLAIM.search(_NEGATED_REPEALED_CLAIM.sub("", claim)))
+
+
 def _version_conflict(claim: str, source: dict) -> bool:
     claim = unicodedata.normalize("NFKC", claim).replace("**", "")
     status = source.get("validity_status")
     return bool(
         not source.get("requested_version_found")
         or source.get("date_status_conflict")
-        or (_REPEALED_CLAIM.search(claim) and status != "repealed")
+        or (_has_affirmative_repealed_claim(claim) and status != "repealed")
         or ("尚未生效" in claim and status != "not_yet_effective")
-        or (
-            (_STATUS_ASSERTION.search(claim) or "仍有效" in claim)
-            and status != "effective"
-        )
+        or (_has_affirmative_status_assertion(claim) and status != "effective")
         or (
             _EFFECTIVE_DATE_CLAIM.search(claim)
             and not _matches_effective_date_metadata(claim, [source])
@@ -965,13 +1071,11 @@ def _version_prose_consistent(block: CandidateBlock, evidence: TurnEvidence) -> 
         ):
             return False
         statuses = {source.get("validity_status") for source in versions}
-        if _REPEALED_CLAIM.search(claim) and statuses != {"repealed"}:
+        if _has_affirmative_repealed_claim(claim) and statuses != {"repealed"}:
             return False
         if "尚未生效" in claim and statuses != {"not_yet_effective"}:
             return False
-        if (
-            _STATUS_ASSERTION.search(claim.replace("尚未生效", "")) or "仍有效" in claim
-        ) and statuses != {"effective"}:
+        if _has_affirmative_status_assertion(claim) and statuses != {"effective"}:
             return False
         if _EFFECTIVE_DATE_CLAIM.search(claim) and not _matches_effective_date_metadata(
             claim, versions
@@ -1034,9 +1138,9 @@ def _validity_supported(claim: str, sources: list[dict]) -> bool:
     statuses = {s.get("validity_status") for s in sources}
     if "尚未生效" in claim and "not_yet_effective" not in statuses:
         return False
-    if _STATUS_ASSERTION.search(claim.replace("尚未生效", "")):
+    if _has_affirmative_status_assertion(claim, include_still_valid=False):
         return False
-    if _REPEALED_CLAIM.search(claim) and "repealed" not in statuses:
+    if _has_affirmative_repealed_claim(claim) and "repealed" not in statuses:
         return False
     if _EFFECTIVE_DATE_CLAIM.search(claim):
         return _matches_effective_date_metadata(claim, sources) or all(
@@ -1133,7 +1237,9 @@ _STATUTORY_VALUE_PREFIX = re.compile(
     r"上限|下限|最低(?:要求|比例)?|监管(?:要求|底线|标准)?|法定(?:要求|标准|下限|上限)?|"
     r"规定|要求|除外|阈值|标准)(?:为|是|:|：|[（(])?\s*$"
 )
-_FLOOR_PREFIX = re.compile(r"(?:最低(?:资本)?(?:要求|比例)|不得低于)[^。；，,、\n]{0,12}$")
+_FLOOR_PREFIX = re.compile(
+    r"(?:最低(?:资本)?(?:要求|比例)|不得低于)[^。；，,、\n]{0,12}$"
+)
 
 
 def _is_case_value_context(prefix: str) -> bool:
@@ -1141,7 +1247,11 @@ def _is_case_value_context(prefix: str) -> bool:
     clause = _SENTENCE_SPLIT.split(prefix)[-1]
     if _STATUTORY_VALUE_PREFIX.search(clause):
         return False
-    return bool(_CASE_VALUE_CONTEXT.search(clause) or _CASE_ENTITY_REF.search(clause))
+    return bool(
+        _CASE_VALUE_CONTEXT.search(clause)
+        or _CASE_ENTITY_REF.search(clause)
+        or _CASE_RESTATE_PREFIX.search(clause)
+    )
 
 
 def _turn_other_quantities(
@@ -1192,6 +1302,7 @@ def _source_warnings(
     facts: tuple[CalculationFact, ...] = (),
     question_values: set[tuple[Decimal, str]] | None = None,
     turn_sources: dict[str, dict] | None = None,
+    derived_rates: set[tuple[str, Decimal]] | None = None,
 ) -> Iterator[str]:
     claim = unicodedata.normalize("NFKC", claim)
     content = "\n".join(s.get("content") or "" for s in sources)
@@ -1273,12 +1384,28 @@ def _source_warnings(
     if claim_quantities:
         quantities: dict[str, set[Decimal]] = {}
         for value, unit in _QUANTITY.findall(_normalized_content()):
-            quantities.setdefault(unit, set()).add(Decimal(value))
+            quantities.setdefault(unit, set()).add(Decimal(value.replace(",", "")))
         other_quantities: dict[str, set[Decimal]] | None = None
+        derived = ratio_results(claim, question_values or set())
         for match in claim_quantities:
             value, unit = match.groups()
-            number = Decimal(value)
+            number = Decimal(value.replace(",", ""))
             calculated = matches_calculation(claim, match, facts)
+            if calculated is None and unit == "%":
+                prefix = claim[: match.start()].replace("*", "").rstrip()
+                if match.span() in derived and not _FLOOR_PREFIX.search(prefix):
+                    continue
+                # Restatements must name the same metric immediately before the value.
+                if derived_rates and not re.search(
+                    r"法定|最低|监管|要求|规定|标准|底线",
+                    _SENTENCE_SPLIT.split(prefix)[-1],
+                ):
+                    metric = re.search(
+                        r"([一-龥]{1,20}率)(?:为|是|=|:)?$",
+                        prefix.rsplit("的是", 1)[-1],
+                    )
+                    if metric and (metric[1], number) in derived_rates:
+                        continue
             # A case value is evidence for a restatement of the question only.
             # It must not validate an asserted rule, or override conflicting tools.
             if (
@@ -1306,9 +1433,19 @@ def _source_warnings(
                         # elsewhere in this turn's evidence.
                         yield f"“{value}{unit}”未匹配引用或测算结果（见于本轮其他已取依据），请核对引用标记。"
                         continue
+                    clause_before = _SENTENCE_SPLIT.split(claim[: match.start()])[-1]
+                    explicit_reserve_sum = bool(
+                        re.search(
+                            r"(?:含|加|加上)储备|储备资本后|含缓冲|缓冲后",
+                            clause_before,
+                        )
+                    )
                     if (
                         unit == "%"
-                        and not _FLOOR_PREFIX.search(claim[: match.start()])
+                        and (
+                            explicit_reserve_sum
+                            or not _FLOOR_PREFIX.search(claim[: match.start()])
+                        )
                         and (
                             (
                                 other_quantities.get("%")
@@ -1363,6 +1500,71 @@ def _cited_rates(
         and source.get("content")
         and not source.get("truncated")
     }
+
+
+def _computed_metric_card(
+    block: CandidateBlock | None,
+    paragraphs: list[ChatParagraph],
+    evidence: TurnEvidence,
+    fresh: dict[str, dict],
+    cited: set[str],
+    question: str,
+) -> ChatParagraph | None:
+    """Rebuild from delivered arithmetic and cited formulas, never copy model verdicts."""
+    derived: dict[str, set[Decimal]] = {}
+    for paragraph in paragraphs:
+        if not _FENCE.match(paragraph.text):
+            for name, value in named_ratios(
+                unicodedata.normalize("NFKC", paragraph.text), evidence.question_values
+            ):
+                derived.setdefault(name, set()).add(value)
+    formulas = {
+        m: source_ratios(fresh[m]["content"], question)
+        for m in cited
+        if m in fresh and fresh[m].get("content") and not fresh[m].get("truncated")
+    }
+    if block is None:
+        items = [
+            {"label": name, "value": f"{next(iter(values))}%"}
+            for name, values in derived.items()
+            if len(values) == 1
+        ]
+        if len(items) < 2:
+            return None
+    else:
+        items = _widget_payload(block.markdown, strict=True).get("items")
+    if not isinstance(items, list) or not 1 <= len(items) <= 4:
+        return None
+    rows = []
+    for item in items:
+        if not isinstance(item, dict) or not all(
+            isinstance(item.get(k), str) for k in ("label", "value")
+        ):
+            return None
+        label = _MARKER.sub("", item["label"]).strip()
+        value = unicodedata.normalize("NFKC", _MARKER.sub("", item["value"])).strip()
+        if not re.fullmatch(r"\d{1,14}(?:\.\d{1,8})?\s*%", value):
+            return None
+        rate = Decimal(value[:-1])
+        if derived.get(label) != {rate}:
+            return None
+        refs = (
+            (_MARKER.findall("\n".join(_iter_json_strings(item))) or block.evidence_ids)
+            if block
+            else ()
+        )
+        supporting = [
+            m
+            for m, rates in formulas.items()
+            if label in rates and (not refs or m in refs)
+        ]
+        if len(supporting) != 1 or abs(
+            formulas[supporting[0]][label] - Fraction(rate)
+        ) > Fraction(1, 200):
+            return None
+        rows.append({"label": label, "value": value})
+    payload = json.dumps({"title": "按题设金额试算", "items": rows}, ensure_ascii=False)
+    return ChatParagraph(text=f"```ui:metric-cards\n{payload}\n```", citations=[])
 
 
 def _unbound_metric_rates(
@@ -1543,6 +1745,7 @@ def _audit_warnings(
             facts=facts,
             question_values=evidence.question_values,
             turn_sources=evidence.sources,
+            derived_rates=evidence.derived_rates,
         ):
             notes.append(f"{refs} {warning}" if refs else warning)
     return list(dict.fromkeys(notes))
@@ -1816,6 +2019,246 @@ def _deliver_review(
     )
 
 
+async def _supplement_missing_articles(
+    blocks: list[CandidateBlock],
+    request: ChatRequest,
+    context: ChatContext,
+    evidence: TurnEvidence,
+    fresh: dict[str, dict],
+    sources: dict,
+    citations: CitationBuilder,
+    session: AsyncSession,
+    *,
+    max_supplements: int = 3,
+) -> tuple[list[CandidateBlock], dict[str, dict], dict]:
+    """Deterministically fetch cited-doc adjacent articles omitted from tool calls.
+
+    Strictly scoped to the exact (document_id, version_id) already cited in a
+    single-document block; all claims are still fully verified against the
+    fetched live clause text afterwards.
+    """
+    from app.agent.articles import ArticleArguments, get_basis_articles
+
+    wanted: list[tuple[int, str, str, str, str]] = []
+    seen_req: set[tuple[str, str]] = set()
+    for idx, block in enumerate(blocks):
+        if block.is_ui_widget or not block.evidence_ids:
+            continue
+        doc_keys = {
+            (
+                fresh[m]["document_id"],
+                fresh[m]["version_id"],
+                fresh[m]["document"],
+            )
+            for m in block.evidence_ids
+            if m in fresh
+            and fresh[m].get("document_id")
+            and fresh[m].get("version_id")
+            and not fresh[m].get("diff_articles")
+        }
+        if len(doc_keys) != 1:
+            continue
+        doc_id, ver_id, doc_title = next(iter(doc_keys))
+        title_key = _title_key(doc_title)
+        known = {
+            article_label((fresh.get(m) or {}).get("article") or "")
+            for m in block.evidence_ids
+            if (fresh.get(m) or {}).get("article")
+        }
+        for m in block.evidence_ids:
+            body = (fresh.get(m) or {}).get("content") or ""
+            if body:
+                known.update(
+                    article_label(ref)
+                    for ref in _ARTICLE.findall(unicodedata.normalize("NFKC", body))
+                )
+        existing_by_label = {
+            article_label(s.get("article") or ""): alias
+            for alias, s in fresh.items()
+            if s.get("document_id") == doc_id
+            and s.get("version_id") == ver_id
+            and s.get("article")
+        }
+        for claim, _markers in _claims(block):
+            norm_claim = unicodedata.normalize("NFKC", claim)
+            mentioned_titles = {
+                _title_key(t) for t in _DOCUMENT_TITLE.findall(norm_claim)
+            }
+            if mentioned_titles and any(
+                tk != title_key
+                and not (
+                    tk.endswith("法")
+                    and len(tk) >= 3
+                    and "中华人民共和国" + tk == title_key
+                )
+                for tk in mentioned_titles
+            ):
+                continue
+            for match in _ARTICLE.finditer(norm_claim):
+                if _is_negated_article_mention(norm_claim, match):
+                    continue
+                label = article_label(match[0])
+                if not label or label in known:
+                    continue
+                if label in existing_by_label:
+                    wanted.append((idx, doc_id, ver_id, doc_title, label))
+                    continue
+                req_key = (doc_title, label)
+                wanted.append((idx, doc_id, ver_id, doc_title, label))
+                if req_key not in seen_req:
+                    if len(seen_req) >= max_supplements:
+                        break
+                    seen_req.add(req_key)
+    if not wanted:
+        return blocks, fresh, sources
+
+    fetched_by_key: dict[tuple[str, str], tuple[str, dict]] = {}
+    for alias, src in fresh.items():
+        if src.get("document_id") and src.get("version_id") and src.get("article"):
+            fetched_by_key.setdefault(
+                (src["document_id"], article_label(src["article"])), (alias, src)
+            )
+    new_ref_ids: set = set()
+    if seen_req:
+        req_list = [
+            ArticleArguments(document=title, article=label) for title, label in seen_req
+        ]
+        rows = await get_basis_articles(
+            req_list, request.document_ids, session, context
+        )
+        for row in rows:
+            if row.get("error") or not row.get("evidence"):
+                continue
+            item = row["evidence"][0]
+            if item.get("truncated"):
+                continue
+            visible = evidence.record(row)
+            vis_items = visible.get("evidence") or []
+            if not vis_items:
+                continue
+            alias = vis_items[0]["id"]
+            orig_ref = evidence.by_alias.get(alias)
+            if orig_ref is None:
+                continue
+            new_ref_ids.add(orig_ref)
+            fetched_by_key[
+                (item["document_id"], article_label(item.get("article") or ""))
+            ] = (
+                alias,
+                evidence.sources[alias],
+            )
+    if new_ref_ids:
+        loaded_new = await citations.load_sources(new_ref_ids)
+        sources = {**sources, **loaded_new}
+        fresh = fresh.copy()
+        for ref, src in loaded_new.items():
+            if alias := evidence.by_original.get(ref):
+                if isinstance(src, ChatVersionReference):
+                    continue
+                target = evidence.sources[alias].copy()
+                version = src.version
+                target.update(
+                    document_id=str(src.document.id),
+                    version_id=str(version.id),
+                    version=version.version_note,
+                    expiry_date=version.expiry_date,
+                    document=src.document.title,
+                    document_number=version.document_number,
+                    validity_status=version.validity_status,
+                    effective_date=version.effective_date,
+                    article=src.article,
+                    content=src.content,
+                )
+                evidence.sources[alias] = target
+                fresh[alias] = target
+
+    additions_by_block: dict[int, list[str]] = {}
+    for idx, doc_id, ver_id, _doc_title, label in wanted:
+        entry = fetched_by_key.get((doc_id, label))
+        if not entry:
+            continue
+        alias, target = entry
+        if (
+            alias not in fresh
+            or fresh[alias].get("document_id") != doc_id
+            or fresh[alias].get("version_id") != ver_id
+        ):
+            continue
+        if alias not in blocks[idx].evidence_ids:
+            additions_by_block.setdefault(idx, [])
+            if alias not in additions_by_block[idx]:
+                additions_by_block[idx].append(alias)
+
+    if not additions_by_block:
+        return blocks, fresh, sources
+
+    updated_blocks = list(blocks)
+    for idx, extra in additions_by_block.items():
+        blk = updated_blocks[idx]
+        matches = list(_MARKER.finditer(blk.markdown))
+        suffix = "".join(f"[[{a}]]" for a in extra)
+        if matches:
+            pos = matches[-1].end()
+            markdown = blk.markdown[:pos] + suffix + blk.markdown[pos:]
+        else:
+            markdown = blk.markdown + suffix
+        updated_blocks[idx] = CandidateBlock(
+            markdown=markdown,
+            evidence_ids=(*blk.evidence_ids, *extra),
+            cleaned_markers=blk.cleaned_markers,
+        )
+    return updated_blocks, fresh, sources
+
+
+def _check_comparison_widget_articles(
+    blocks: list[CandidateBlock],
+    fresh: dict[str, dict],
+    checks: list[AnswerCheck],
+    warnings: list[str],
+) -> None:
+    """Flag ungrounded article labels inside uncited ui:comparison cards."""
+    if not fresh:
+        return
+    known = {
+        article_label(label)
+        for s in fresh.values()
+        for label in (s.get("article") or "", *s.get("diff_articles", ()))
+        if label
+    }
+    for s in fresh.values():
+        body = s.get("content") or ""
+        if body:
+            known.update(
+                article_label(ref)
+                for ref in _ARTICLE.findall(unicodedata.normalize("NFKC", body))
+            )
+    seen_warn: set[str] = set()
+    for block in blocks:
+        if not block.is_ui_widget or block.evidence_ids:
+            continue
+        kind = block.markdown.splitlines()[0].strip().lstrip("`~").strip().lower()
+        if kind != "ui:comparison":
+            continue
+        payload = _widget_payload(block.markdown)
+        text = unicodedata.normalize("NFKC", "\n".join(_iter_json_strings(payload)))
+        for match in _ARTICLE.finditer(text):
+            if _is_negated_article_mention(text, match):
+                continue
+            label = article_label(match[0])
+            if label and label not in known and label not in seen_warn:
+                seen_warn.add(label)
+                detail = f"对比卡片中“{match[0]}”未匹配本轮所引条文，请核对条号。"
+                warnings.append(detail)
+                checks.append(
+                    AnswerCheck(
+                        subject="卡片条号",
+                        state="conflict",
+                        citations=[],
+                        detail=detail,
+                    )
+                )
+
+
 async def deliver(
     text: str,
     request: ChatRequest,
@@ -1826,11 +2269,20 @@ async def deliver(
     dropped_ui: list[str] = []
     blocks, missing = _candidate_blocks(text, evidence, dropped_ui=dropped_ui)
     evidence.question_values = {
-        (Decimal(value), unit)
+        (Decimal(value.replace(",", "")), unit)
         for value, unit in _QUANTITY.findall(
             unicodedata.normalize("NFKC", request.question)
         )
     }
+    evidence.derived_rates = set()
+    for block in blocks:
+        if not block.is_ui_widget and not _FENCE.match(block.markdown):
+            evidence.derived_rates.update(
+                named_ratios(
+                    unicodedata.normalize("NFKC", block.markdown),
+                    evidence.question_values,
+                )
+            )
     citations = CitationBuilder(context, session, request.document_ids)
     matched_version_ids = {
         entry.version_id
@@ -1892,11 +2344,20 @@ async def deliver(
                 validity_status=version.validity_status,
                 effective_date=version.effective_date,
                 date_status_conflict=target.get("date_status_conflict")
-                or bool(
-                    (version.effective_date and version.effective_date > context.as_of)
-                    or (version.expiry_date and version.expiry_date <= context.as_of)
-                )
-                and version.validity_status == "effective",
+                or (
+                    bool(
+                        (
+                            version.effective_date
+                            and version.effective_date > context.as_of
+                            and version.validity_status != "unknown"
+                        )
+                        or (
+                            version.expiry_date
+                            and version.expiry_date <= context.as_of
+                            and version.validity_status != "repealed"
+                        )
+                    )
+                ),
             )
             if not target.get("diff_articles"):
                 target["document_number"] = version.document_number
@@ -1909,6 +2370,11 @@ async def deliver(
                 if changed
                 else target
             )
+
+    if session is not None and not request.attachment_ids and sources:
+        blocks, fresh, sources = await _supplement_missing_articles(
+            blocks, request, context, evidence, fresh, sources, citations, session
+        )
 
     review = None
     if not request.attachment_ids:
@@ -1939,6 +2405,7 @@ async def deliver(
         "\n".join(_MARKER.sub("", b.markdown) for b in blocks if not b.is_ui_widget)
     )
     verified_cards: set[str] = set()
+    pending_metrics = []
     cited_rates = None
     rejected_card = False
     soft_warnings = evidence.tool_notes.copy()
@@ -1956,14 +2423,7 @@ async def deliver(
                 if cited_rates is None:
                     cited_rates = _cited_rates(blocks, fresh)
                 if _unbound_metric_rates(block, cited_rates, fresh):
-                    logger.info(
-                        "chat_delivery_ui_widget_rejected kind=%s reason=unbound_metric_rates",
-                        kind,
-                    )
-                    note = "指标卡中的百分比未能与本轮带引用的正文及原文对应，未展示该卡片。"
-                    soft_warnings.append(note)
-                    paragraphs.append(ChatParagraph(text=note, citations=[]))
-                    rejected_card = True
+                    pending_metrics.append(block)
                     continue
             if kind in ("ui:calculator", "ui:deadline"):
                 card = _calculation_card(
@@ -2048,6 +2508,38 @@ async def deliver(
             paragraphs.append(card)
     if not paragraphs:
         return [], insufficient()
+    _check_comparison_widget_articles(blocks, fresh, checks, soft_warnings)
+    # Require a live, cited formula and a matching delivered equation for
+    # each row. Unrelated missing evidence still leaves the answer partial.
+    if (
+        not pending_metrics
+        and len(evidence.derived_rates) >= 2
+        and not evidence.calculation_cards
+        and not any(p.text.startswith("```ui:metric-cards") for p in paragraphs)
+    ):
+        pending_metrics.append(None)
+    for pending in pending_metrics:
+        refs = {
+            evidence.by_original[key]
+            for key in citations.citations
+            if key in evidence.by_original
+        }
+        if not any(check.state == "conflict" for check in checks):
+            rebuilt = _computed_metric_card(
+                pending, paragraphs, evidence, fresh, refs, request.question
+            )
+            if rebuilt:
+                paragraphs.append(rebuilt)
+                continue
+        if pending is None:
+            continue
+        logger.info(
+            "chat_delivery_ui_widget_rejected kind=ui:metric-cards reason=unbound_metric_rates"
+        )
+        note = "指标卡中的百分比未能与本轮带引用的正文及原文对应，未展示该卡片。"
+        soft_warnings.append(note)
+        paragraphs.append(ChatParagraph(text=note, citations=[]))
+        rejected_card = True
     # Auto-append a unique, basis-complete calculator or retention-span card when
     # the model followed the prompt and omitted the UI fence. Skip if any card
     # or fence failed validation, citations are partial, or a conflict exists.
@@ -2058,9 +2550,7 @@ async def deliver(
     ):
         if selected := _auto_calculation_card(evidence):
             kind, card, calc_kind = selected
-            if not any(
-                p.text.lstrip().startswith(f"```{kind}\n") for p in paragraphs
-            ):
+            if not any(p.text.lstrip().startswith(f"```{kind}\n") for p in paragraphs):
                 widget = f"```{kind}\n{json.dumps(card, ensure_ascii=False)}\n```"
                 verified_cards.add(widget)
                 paragraphs.append(ChatParagraph(text=widget, citations=[]))
@@ -2154,3 +2644,36 @@ async def deliver(
         citations=delivered_citations,
         evidence_review=review,
     )
+
+
+async def truncated_delivery(
+    text: str,
+    request: ChatRequest,
+    context: ChatContext,
+    evidence: TurnEvidence,
+    session: AsyncSession,
+) -> tuple[list[ChatParagraph], ChatResponse]:
+    """Only salvage complete, cited prose before an unfinished optional UI block."""
+    note = "生成内容达到输出上限，已省略截断部分。请缩小问题范围后重试。"
+    paragraphs = []
+    response = ChatResponse(
+        status="partial", answer="", citations=[], as_of=context.as_of
+    )
+    if (
+        isinstance(text, str)
+        and len(text) <= 16_000
+        and not _CONTROL_CHAR.search(text)
+        and not _TOOL_TAG.search(text)
+    ):
+        dropped: list[str] = []
+        _markdown_blocks(text, dropped_ui=dropped)
+        if dropped:
+            evidence.tool_notes.append(note)
+            reviewed, result = await deliver(text, request, context, evidence, session)
+            if result.citations:
+                paragraphs, response = reviewed, result
+    paragraphs.append(ChatParagraph(text=note, citations=[]))
+    response = response.model_copy(
+        update={"answer": "\n\n".join(p.text for p in paragraphs), "status": "partial"}
+    )
+    return paragraphs, response

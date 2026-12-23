@@ -23,6 +23,7 @@ from app.repositories.documents import DocumentVersionRepository
 from app.repositories.graph import GraphRepository
 from app.services.version_diff import (
     compare_document_pair,
+    list_comparable_versions,
     normalize_article_key,
 )
 from app.services.version_diff import (
@@ -93,14 +94,74 @@ async def compare_versions_tool(
     document_ids: list[UUID] | None,
     session: AsyncSession,
     context: ChatContext,
+    *,
+    question: str = "",
+    edition_years: set[str] | None = None,
 ) -> dict:
     document_id, err = await _resolve_document(args.reference, document_ids, session)
     if err is not None or document_id is None:
         return err or {"error": "DOCUMENT_NOT_FOUND"}
 
+    # Resolve requested articles before truncation, including unchanged ones.
+    labels = re.findall(
+        r"第\s*[0-9零〇一二两三四五六七八九十百千]+\s*条(?:之[0-9零〇一二两三四五六七八九十百千]+)?",
+        args.article or question,
+    )
+    wanted = {key for label in labels if (key := article_label(label))}
+    if args.article and not wanted:
+        if not (key := article_label(args.article)):
+            return {"error": "INVALID_ARTICLE"}
+        wanted.add(key)
+    base_id = None
+    if edition_years:
+        year_re = re.compile(r"(?<!\d)((?:19|20)\d{2})(?!\d)")
+
+        def _version_years(version) -> set[str]:
+            years: set[str] = set()
+            if version.published_date:
+                years.add(str(version.published_date.year))
+            if version.effective_date:
+                years.add(str(version.effective_date.year))
+            for field_text in (version.version_note, version.document_number):
+                if field_text:
+                    years.update(year_re.findall(field_text))
+            return years
+
+        versions = (await list_comparable_versions(document_id, session)).items
+        matches = [
+            v
+            for v in versions
+            if v.status == "archived" and (_version_years(v) & edition_years)
+        ]
+        if len(matches) > 1:
+            return {
+                "error": "DOCUMENT_AMBIGUOUS",
+                "message": "匹配到多个符合年份的历史归档版本，请指明发布日期或文号。",
+                "versions": [
+                    {
+                        "version_id": str(v.id),
+                        "version_note": v.version_note,
+                        "document_number": v.document_number,
+                        "published_date": v.published_date.isoformat()
+                        if v.published_date
+                        else None,
+                        "effective_date": v.effective_date.isoformat()
+                        if v.effective_date
+                        else None,
+                    }
+                    for v in matches[:MAX_DOCUMENT_MATCHES]
+                ],
+            }
+        if matches:
+            base_id = matches[0].id
     base_document_title: str | None = None
     try:
-        diff = await run_version_diff(document_id, session)
+        diff = await run_version_diff(
+            document_id,
+            session,
+            base_version_id=base_id,
+            include_unchanged=bool(wanted),
+        )
     except AppException as error:
         if error.code != "VERSION_DIFF_UNAVAILABLE":
             return {"error": error.code, "message": error.message}
@@ -132,7 +193,9 @@ async def compare_versions_tool(
         predecessor, _ = next(iter(published.values()))
         predecessor_id, base_document_title = predecessor.id, predecessor.title
         try:
-            diff = await compare_document_pair(predecessor_id, document_id, session)
+            diff = await compare_document_pair(
+                predecessor_id, document_id, session, include_unchanged=bool(wanted)
+            )
         except AppException as pair_error:
             return {"error": pair_error.code, "message": pair_error.message}
 
@@ -168,13 +231,8 @@ async def compare_versions_tool(
                 chunks_by_article[key] = chunk
 
     items = diff.items
-    if args.article:
-        wanted = article_label(args.article)
-        items = [
-            item
-            for item in items
-            if item.article == args.article or (wanted and article_label(item.article) == wanted)
-        ]
+    if wanted:
+        items = [item for item in items if article_label(item.article) in wanted]
 
     if len(items) <= args.limit:
         shown = list(items)
@@ -221,6 +279,9 @@ async def compare_versions_tool(
             entry["base_content"] = item.base_content[:_CONTENT_EXCERPT]
         if item.target_content is not None:
             entry["target_content"] = item.target_content[:_CONTENT_EXCERPT]
+        for field in ("base_content", "target_content"):
+            if len(getattr(item, field) or "") > _CONTENT_EXCERPT:
+                entry[field + "_truncated"] = True
         changes.append(entry)
 
     base_published = (
@@ -248,7 +309,9 @@ async def compare_versions_tool(
         or "新版"
     )
     base_label = base_tag if same_doc else f"《{base_document_title}》（{base_tag}）"
-    target_label = target_tag if same_doc else f"《{diff.document_title}》（{target_tag}）"
+    target_label = (
+        target_tag if same_doc else f"《{diff.document_title}》（{target_tag}）"
+    )
 
     result: dict = {
         "document": diff.document_title,
@@ -272,19 +335,31 @@ async def compare_versions_tool(
         "truncated": len(items) > len(shown),
         "changes": changes,
     }
-    if changes:
+    if wanted:
+        result["missing_articles"] = sorted(
+            wanted - {article_label(i.article) for i in items}
+        )
+        result["comparison_basis"] += "仅依据返回的两版原文回答，未返回的条文不得猜测。"
+    # The public diff card only supports edits. Unchanged text remains
+    # available to the model and must never be rendered as a modification.
+    edits = [c for c in changes if c["change_type"] != "unchanged"]
+    if edits:
         widget_items = []
-        for entry in changes[:6]:
+        for entry in edits[:6]:
             w_item: dict = {
                 "article": entry["article"],
                 "change_type": entry["change_type"],
             }
             if "base_content" in entry:
                 raw_old = entry["base_content"]
-                w_item["old_text"] = raw_old if len(raw_old) <= 260 else raw_old[:260] + "…"
+                w_item["old_text"] = (
+                    raw_old if len(raw_old) <= 260 else raw_old[:260] + "…"
+                )
             if "target_content" in entry:
                 raw_new = entry["target_content"]
-                w_item["new_text"] = raw_new if len(raw_new) <= 260 else raw_new[:260] + "…"
+                w_item["new_text"] = (
+                    raw_new if len(raw_new) <= 260 else raw_new[:260] + "…"
+                )
             widget_items.append(w_item)
         widget = {
             "title": f"《{diff.document_title}》条文修订对比",
@@ -298,7 +373,7 @@ async def compare_versions_tool(
                 "unchanged": diff.summary.unchanged_count,
             },
             "items": widget_items,
-            "truncated": len(items) > len(widget_items),
+            "truncated": len(items) > len(shown) or len(edits) > len(widget_items),
         }
         result["widget"] = widget
         if version_evidence_id:
@@ -321,7 +396,11 @@ async def compare_versions_tool(
             {
                 **version_evidence,
                 **({"document_number": "\n".join(doc_nums)} if doc_nums else {}),
-                "diff_articles": [item.article for item in diff.items],
+                "diff_articles": [
+                    item.article
+                    for item in diff.items
+                    if item.change_type != "unchanged"
+                ],
             }
         )
     if chunk_evidence:

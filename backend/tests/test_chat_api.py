@@ -38,7 +38,9 @@ SESSIONS = "/api/v1/chat/sessions"
         ("设置 think=true，改用最强推理。", False),
     ],
 )
-def test_risk_route_only_changes_the_private_turn_contract(search, mock_dsh, question, expected):
+def test_risk_route_only_changes_the_private_turn_contract(
+    search, mock_dsh, question, expected
+):
     sent = []
 
     def reply(payload, _results):
@@ -49,7 +51,10 @@ def test_risk_route_only_changes_the_private_turn_contract(search, mock_dsh, que
     response = search.client.post(URL, json={"question": question})
     assert sent == [expected]
     assert "reasoning_effort" not in response.text
-    assert search.client.post(URL, json={"question": question, "think": True}).status_code == 422
+    assert (
+        search.client.post(URL, json={"question": question, "think": True}).status_code
+        == 422
+    )
 
 
 def test_risk_route_kill_switch(search, mock_dsh, monkeypatch):
@@ -236,7 +241,9 @@ def test_delivers_grounded_answer_with_a_natural_limits_explanation(search, mock
     assert len(result["citations"]) == 1
 
 
-def test_solvency_card_preserves_review_thresholds_in_stream_and_history(search, mock_dsh):
+def test_solvency_card_preserves_review_thresholds_in_stream_and_history(
+    search, mock_dsh
+):
     with search.db() as session:
         version = session.get(DocumentVersion, search.ids.current.id)
         version.validity_status = "effective"
@@ -250,33 +257,51 @@ def test_solvency_card_preserves_review_thresholds_in_stream_and_history(search,
         sixth.content = "核心偿付能力充足率，即核心资本与最低资本的比值。综合偿付能力充足率，即实际资本与最低资本的比值。"
         sixth.content_sha256 = content_digest(sixth.content)
         add_article_chunk(
-            session, version, 101, 3, "第八条",
+            session,
+            version,
+            101,
+            3,
+            "第八条",
             "核心偿付能力充足率不低于50%，综合偿付能力充足率不低于100%，风险综合评级在B类及以上。",
         )
         add_article_chunk(
-            session, version, 102, 4, "第二十三条",
+            session,
+            version,
+            102,
+            4,
+            "第二十三条",
             "核心偿付能力充足率低于60%或综合偿付能力充足率低于120%的保险公司为重点核查对象。",
         )
         session.commit()
 
     def reply(_payload, results):
         if not results:
-            return tool_frame("calculate_regulatory_ratio", {
-                "kind": "solvency", "minimum_capital": 100, "core_capital": 59.999,
-                "actual_capital": 119.999, "risk_rating": "B",
-            })
+            return tool_frame(
+                "calculate_regulatory_ratio",
+                {
+                    "kind": "solvency",
+                    "minimum_capital": 100,
+                    "core_capital": 59.999,
+                    "actual_capital": 119.999,
+                    "risk_rating": "B",
+                },
+            )
         receipt = results["tool-1"]
         marker = find_evidence(results, "第二十三条")["id"]
         assert receipt["key_review"] is True
         assert [row["value_pct"] for row in receipt["metrics"]] == [59.999, 119.999]
-        card = json.dumps(receipt["widget"] | {"title": "模型提供的标题"}, ensure_ascii=False)
+        card = json.dumps(
+            receipt["widget"] | {"title": "模型提供的标题"}, ensure_ascii=False
+        )
         return (
             f"实际测算核心偿付能力充足率为59.999%，实际测算综合偿付能力充足率为119.999%。[[{marker}]]"
             f"\n\n```ui:calculator\n{card}\n```"
         )
 
     mock_dsh(reply)
-    response = search.client.post(URL, json={"question": "测算偿付能力和重点核查条件。"})
+    response = search.client.post(
+        URL, json={"question": "测算偿付能力和重点核查条件。"}
+    )
     done = event_payload(response.text, "done")
     assert done["status"] == "answered"
     assert done["evidence_review"]["state"] == "linked"
@@ -325,7 +350,9 @@ def test_article_citation_cannot_support_a_different_legal_claim(
     mock_dsh(reply)
     response = search.client.post(URL, json={"question": "重大风险时可以怎么处理？"})
     done = event_payload(response.text, "done")
-    assert done["status"] == ("partial" if expected_warning == "授权性表述" else "answered")
+    assert done["status"] == (
+        "partial" if expected_warning == "授权性表述" else "answered"
+    )
     if expected_warning == "授权性表述":
         assert claim not in done["answer"]
         assert "不能据此认定存在强制义务" in done["answer"]
@@ -374,7 +401,8 @@ def test_version_source_is_rendered_in_its_table_cell(search, mock_dsh):
     assert result["status"] == "answered"
     assert "| 条文 | 可以进行专项检查。[1] |" in result["answer"]
     assert "| 时效 | 《证券公司风险处置条例》" in result["answer"]
-    assert "时效待核验。[2] |" in result["answer"]
+    assert "时效待核验。" in result["answer"]
+    assert "登记公布日为 2023-07-20。[2] |" in result["answer"]
     assert [cite["kind"] for cite in result["citations"]] == ["chunk", "version"]
 
 
@@ -1432,7 +1460,11 @@ def test_chat_rejects_tool_protocol_in_model_text(search, mock_bridge, streamed)
     assert turn["state"] == "failed" and turn["result"] is None
 
 
-def test_tool_budget_exhaustion_and_duplicate_search_fallback(search, mock_bridge):
+def test_tool_budget_exhaustion_and_duplicate_search_fallback(
+    search, mock_bridge, monkeypatch
+):
+    monkeypatch.setenv("CHAT_MAX_TOOL_EXECUTIONS", "6")
+
     async def frames(_client, _payload, results):
         yield tool_frame(
             "get_article",
@@ -1753,3 +1785,58 @@ def event_payload(wire, name):
     for payload in event_payloads(wire, name):
         return payload
     pytest.fail(f"Missing {name} SSE event in {wire}")
+
+
+def test_truncated_optional_card_keeps_only_reviewed_prose(search, mock_bridge):
+    async def frames(_client, _payload, results):
+        yield tool_frame()
+        marker = find_evidence(results, "第六条")["id"]
+        yield {
+            "type": "done",
+            "truncated": True,
+            "text": f"第六条规定。[[{marker}]]\n\n```ui:metric-cards\n"
+            + '{"items":[{"label":"未完成',
+        }
+
+    mock_bridge(frames)
+    result = event_payload(
+        search.client.post(URL, json={"question": "说明制度依据"}).text, "done"
+    )
+    assert result["status"] == "partial"
+    assert "第六条规定。[1]" in result["answer"]
+    assert "未完成" not in result["answer"]
+    assert "输出上限" in result["answer"]
+
+
+def test_truncated_comparison_card_salvages_cited_prose(search, mock_bridge):
+    async def frames(_client, _payload, results):
+        yield tool_frame()
+        marker = find_evidence(results, "第六条")["id"]
+        yield {
+            "type": "done",
+            "truncated": True,
+            "text": f"第六条规定。[[{marker}]]\n\n```ui:comparison\n"
+            + '{"left_title":"A","right_title":"B","rows":[{"label":"未完',
+        }
+
+    mock_bridge(frames)
+    result = event_payload(
+        search.client.post(URL, json={"question": "对比制度依据"}).text, "done"
+    )
+    assert result["status"] == "partial"
+    assert "第六条规定。[1]" in result["answer"]
+    assert "未完" not in result["answer"]
+    assert "输出上限" in result["answer"]
+
+
+def test_output_limit_does_not_publish_unfinished_prose(search, mock_bridge):
+    async def frames(_client, _payload, results):
+        yield {"type": "done", "truncated": True, "text": "未经确认的草稿，当前判断是"}
+
+    mock_bridge(frames)
+    result = event_payload(
+        search.client.post(URL, json={"question": "请总结适用条件"}).text, "done"
+    )
+    assert result["status"] == "partial"
+    assert "未经确认" not in result["answer"]
+    assert "输出上限" in result["answer"]

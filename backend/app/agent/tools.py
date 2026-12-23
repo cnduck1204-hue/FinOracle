@@ -27,7 +27,7 @@ from app.schemas.chat import ChatChunkCitation, ChatRequest, ChatTurn
 from app.schemas.search import QueryText, SearchRequest
 from app.services.search import search
 
-MAX_TOOL_EXECUTIONS = 6
+MAX_TOOL_EXECUTIONS = 8
 SEARCH_TOOL = "search_knowledge"
 ARTICLE_TOOL = "get_article"
 STATUS_TOOL = "get_document_status"
@@ -165,6 +165,8 @@ def tool_target(args: ToolArguments | None) -> str | None:
             "solvency": "偿付能力测算",
             "overdue_classification": "逾期风险分类判定",
             "deadline": "法定期限推算",
+            "insurance_alm": "保险资产负债管理指标测算",
+            "statutory_reserve": "法定公积金测算",
         }[args.kind]
     if isinstance(args, OutlineArguments):
         return f"{args.document} · {args.focus}" if args.focus else args.document
@@ -395,7 +397,11 @@ class ChatTools:
             )
         if isinstance(args, CompareVersionsArguments):
             return await compare_versions_tool(
-                args, self.request.document_ids, self.session, context
+                args,
+                self.request.document_ids,
+                self.session,
+                context,
+                question=self.request.question,
             )
         if isinstance(args, CalculateArguments):
             return await calculate_regulatory_ratio_with_basis(
