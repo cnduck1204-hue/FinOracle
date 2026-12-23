@@ -58,7 +58,7 @@ test('a guest can start typing on the home page and sign in without losing the q
       protectedRequests.push(entry.url())
   })
   await page.goto('/')
-  await expect(page.getByRole('heading', { name: '查制度，核出处' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: /查制度，\s*核出处/ })).toBeVisible()
   const dialog = page.getByRole('dialog', { name: '欢迎回来。' })
   await expect(dialog).toHaveCount(0)
   for (const name of ['全文检索', '查看全部']) {
@@ -192,7 +192,9 @@ for (const mobile of [false, true]) {
     await page.getByLabel('用户名', { exact: true }).fill(updated)
     await page.getByLabel('邮箱', { exact: true }).fill(`${updated}@example.com`)
     await page.getByRole('button', { name: '保存修改', exact: true }).click()
-    await expect(page.getByRole('status')).toContainText('个人资料已更新')
+    await expect(page.getByRole('region', { name: '个人资料' }).getByRole('status')).toContainText(
+      '个人资料已更新',
+    )
     await expect(page.getByText(`${updated}@example.com`, { exact: true })).toBeVisible()
     await expect(page.locator('.sidebar-footer strong')).toHaveText(updated)
     await page.reload()
@@ -275,8 +277,8 @@ test('mobile layouts, navigation and account operations have no horizontal overf
   )
   await page.getByRole('button', { name: '打开导航' }).click()
   await page.getByRole('link', { name: /制度库/ }).click()
-  await expect(page.getByRole('heading', { name: '制度库，正在准备。' })).toBeVisible()
-  await page.getByRole('link', { name: '打开我的账号', exact: true }).click()
+  await expect(page.getByRole('heading', { name: '制度库', exact: true })).toBeVisible()
+  await page.locator('a.mobile-account-link').click()
   await expect(page.getByText(`${name}@example.com`, { exact: true })).toBeVisible()
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(
     true,
@@ -297,7 +299,7 @@ test('a copied tab requests a separate login without revoking the original sessi
     window.open('/chat', '_blank')
   })
   const copied = await opened
-  await expect(copied.getByRole('heading', { name: '查制度，核出处' })).toBeVisible()
+  await expect(copied.getByRole('heading', { name: /查制度，\s*核出处/ })).toBeVisible()
   await expect(copied.getByText('此登录正在另一个标签页使用，请在本页重新登录。')).toBeVisible()
   await copied.getByRole('link', { name: '登录', exact: true }).click()
   await expect(copied.getByRole('dialog', { name: '欢迎回来。' })).toBeVisible()

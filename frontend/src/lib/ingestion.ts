@@ -157,9 +157,7 @@ export function versionPermissions(version: DocumentVersion): VersionPermissions
   }
 }
 
-export function canEditChunks(
-  version: Pick<DocumentVersion, 'status' | 'latest_job'>,
-): boolean {
+export function canEditChunks(version: Pick<DocumentVersion, 'status' | 'latest_job'>): boolean {
   const idle = !version.latest_job || !isJobActive(version.latest_job.status)
   return idle && (version.status === 'parsed' || version.status === 'ready')
 }

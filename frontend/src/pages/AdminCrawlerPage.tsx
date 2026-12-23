@@ -972,11 +972,7 @@ export function AdminCrawlerPage() {
                 >
                   国务院政策库（GOV.CN）
                 </button>
-                <button
-                  type="button"
-                  className="lib-chip"
-                  onClick={() => setForm(pbcPresetForm())}
-                >
+                <button type="button" className="lib-chip" onClick={() => setForm(pbcPresetForm())}>
                   中国人民银行（PBC）
                 </button>
                 <button
@@ -1028,11 +1024,7 @@ export function AdminCrawlerPage() {
                 >
                   PBC 规范性文件
                 </button>
-                <button
-                  type="button"
-                  className="lib-chip"
-                  onClick={() => setForm(flkPresetForm())}
-                >
+                <button type="button" className="lib-chip" onClick={() => setForm(flkPresetForm())}>
                   国家金融法律 (FLK)
                 </button>
                 <button

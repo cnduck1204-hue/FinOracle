@@ -108,7 +108,9 @@ it('renders completed items of Tier 2 structural cards progressively as unverifi
 
   // Charts stay as skeleton while incomplete, then render complete once closed
   // so trailing prose appears below an already-rendered chart instead of a skeleton.
-  const partialChart = render('前文。\n\n```ui:chart\n{"labels":["Q1","Q2"],"series":[{"name":"充足率","values":[61')
+  const partialChart = render(
+    '前文。\n\n```ui:chart\n{"labels":["Q1","Q2"],"series":[{"name":"充足率","values":[61',
+  )
   expect(partialChart).toContain('chat-card-skeleton')
   expect(partialChart).toContain('正在汇总数据并绘制图表…')
   expect(partialChart).not.toContain('chat-card-draft')

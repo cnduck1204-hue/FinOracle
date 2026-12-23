@@ -295,7 +295,10 @@ export const STREAMABLE_UI_KINDS = new Set([
 ])
 
 export function parsePartialWidgetBlock(language: string, raw: string): WidgetSpec | null {
-  const normalized = language.replace(/^language-/i, '').trim().toLowerCase()
+  const normalized = language
+    .replace(/^language-/i, '')
+    .trim()
+    .toLowerCase()
   if (!STREAMABLE_UI_KINDS.has(normalized)) return null
   const partial = extractPartialJsonObject(raw)
   if (!partial) return null
@@ -303,7 +306,10 @@ export function parsePartialWidgetBlock(language: string, raw: string): WidgetSp
 }
 
 export function cardSkeletonLabel(kind: string): string {
-  const normalized = kind.replace(/^language-/i, '').trim().toLowerCase()
+  const normalized = kind
+    .replace(/^language-/i, '')
+    .trim()
+    .toLowerCase()
   return CARD_SKELETON_LABELS[normalized] ?? '正在核对并生成可视化视图…'
 }
 

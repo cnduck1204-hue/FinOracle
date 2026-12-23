@@ -10,7 +10,16 @@ type ParseResult<T> = { ok: true; value: T } | { ok: false }
 const FAIL: ParseResult<never> = { ok: false }
 
 function isDelimiter(ch: string | undefined): boolean {
-  return ch === ',' || ch === '}' || ch === ']' || ch === ':' || ch === ' ' || ch === '\t' || ch === '\r' || ch === '\n'
+  return (
+    ch === ',' ||
+    ch === '}' ||
+    ch === ']' ||
+    ch === ':' ||
+    ch === ' ' ||
+    ch === '\t' ||
+    ch === '\r' ||
+    ch === '\n'
+  )
 }
 
 export function extractPartialJsonObject(raw: string): Record<string, unknown> | null {
@@ -163,9 +172,7 @@ export function extractPartialJsonObject(raw: string): Record<string, unknown> |
 
       const valueStart = pos
       const value =
-        trimmed[pos] === '[' && !requireClosed
-          ? parseArray(false)
-          : parseCompleteValue()
+        trimmed[pos] === '[' && !requireClosed ? parseArray(false) : parseCompleteValue()
       if (!value.ok) {
         pos = valueStart
         return requireClosed ? FAIL : { ok: true, value: obj }

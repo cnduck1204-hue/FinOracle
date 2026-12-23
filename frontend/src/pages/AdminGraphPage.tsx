@@ -559,12 +559,11 @@ export function AdminGraphPage() {
   const counts = summary.data
   const totalAutoCount = counts?.by_review.auto ?? 0
   const hasNarrowFilter = Boolean(q || type || quick === 'attention' || quick === 'unresolved')
-  const confirmScopeCount =
-    !hasNarrowFilter
-      ? totalAutoCount
-      : quick === 'attention' && !q && !type
-        ? (counts?.needs_attention ?? 0)
-        : null
+  const confirmScopeCount = !hasNarrowFilter
+    ? totalAutoCount
+    : quick === 'attention' && !q && !type
+      ? (counts?.needs_attention ?? 0)
+      : null
   const canConfirmAll =
     quick !== 'confirmed' &&
     quick !== 'rejected' &&

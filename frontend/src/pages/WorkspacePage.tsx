@@ -1427,7 +1427,9 @@ function Workspace({
                                   showPreview ? (
                                     <>
                                       {preview && <ChatPreview source={preview} />}
-                                      {pendingCardKind && <ChatCardSkeleton kind={pendingCardKind} />}
+                                      {pendingCardKind && (
+                                        <ChatCardSkeleton kind={pendingCardKind} />
+                                      )}
                                     </>
                                   ) : undefined
                                 }

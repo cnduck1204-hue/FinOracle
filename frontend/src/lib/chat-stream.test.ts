@@ -109,7 +109,12 @@ it('parses ephemeral card_placeholder frames safely and rejects invalid kinds', 
 })
 
 it('parses ephemeral tool_preview frames and rejects invalid kinds', async () => {
-  const spec = { kind: 'overdue_classification', unit: '天', buffer_pct: 0, inputs: { days: 95, technical: 0 } }
+  const spec = {
+    kind: 'overdue_classification',
+    unit: '天',
+    buffer_pct: 0,
+    inputs: { days: 95, technical: 0 },
+  }
   const stream = read(
     ['tool_preview', { tool_id: 't1', kind: 'ui:calculator', spec }],
     ['tool_preview', { tool_id: 't1', kind: 'ui:calculator', spec: null }],

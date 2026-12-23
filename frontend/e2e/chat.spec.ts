@@ -265,7 +265,9 @@ test('finds an old chat, reads older turns, and archives and restores it', async
   await main.getByRole('button', { name: summary.title, exact: true }).click()
   await expect(page).toHaveURL(/\/chat$/)
   await expect(question).toHaveValue('')
-  await expect(page.locator('.workspace-session-title').filter({ hasText: summary.title })).toBeVisible()
+  await expect(
+    page.locator('.workspace-session-title').filter({ hasText: summary.title }),
+  ).toBeVisible()
   await expect(page.getByText('第二条是什么')).toBeVisible()
   await page.getByRole('button', { name: '查看更早的问答' }).click()
   await expect(page.getByText('第一条是什么')).toBeVisible()
@@ -643,7 +645,9 @@ test('streams native reply text and restores the saved answer and execution afte
   await expect(question).toHaveValue('')
 })
 
-test('preserves solvency review thresholds on delivery, edits and history reload', async ({ page }) => {
+test('preserves solvency review thresholds on delivery, edits and history reload', async ({
+  page,
+}) => {
   const id = 'bb5c88bc-0495-4318-b9ea-cbb3f3e84573'
   const question = '测算偿付能力和重点核查条件。'
   const widget = {
@@ -656,7 +660,9 @@ test('preserves solvency review thresholds on delivery, edits and history reload
   const answer = `\`\`\`ui:calculator\n${JSON.stringify(widget)}\n\`\`\``
   const result = { status: 'answered', answer, citations: [] }
   const turn = { id: 'solvency-turn', state: 'completed', question, result, tool_steps: [] }
-  await page.route('**/api/v1/chat/sessions', (route) => route.fulfill({ status: 201, json: { id } }))
+  await page.route('**/api/v1/chat/sessions', (route) =>
+    route.fulfill({ status: 201, json: { id } }),
+  )
   await page.route(`**/api/v1/chat/sessions/${id}`, (route) =>
     route.fulfill({
       json: { id, title: question, turns: [turn], through_seq: 2, next_before_seq: null },
@@ -670,7 +676,9 @@ test('preserves solvency review thresholds on delivery, edits and history reload
         ['paragraph', { text: answer, citations: [] }],
         ['done', { turn_id: turn.id, ...result }],
       ]
-        .map(([event, data], i) => `id: ${i + 1}\nevent: ${event}\ndata: ${JSON.stringify(data)}\n\n`)
+        .map(
+          ([event, data], i) => `id: ${i + 1}\nevent: ${event}\ndata: ${JSON.stringify(data)}\n\n`,
+        )
         .join(''),
     }),
   )

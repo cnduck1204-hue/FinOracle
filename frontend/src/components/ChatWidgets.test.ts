@@ -213,11 +213,14 @@ describe('ChatWidgets parsing and calculation helpers', () => {
     [60.001, 120.001, 100, false],
     [1.8, 3.6, 3, false],
     [0, 0, 0, null],
-  ] as const)('checks review status separately for %s, %s / %s', (core, actual, minimum, review) => {
-    const result = computeSolvency({ core, actual, minimum }, 'B')
-    expect(result.keyReview).toBe(review)
-    if (minimum) expect(result.rows.every((row) => row.meetsMin)).toBe(true)
-  })
+  ] as const)(
+    'checks review status separately for %s, %s / %s',
+    (core, actual, minimum, review) => {
+      const result = computeSolvency({ core, actual, minimum }, 'B')
+      expect(result.keyReview).toBe(review)
+      if (minimum) expect(result.rows.every((row) => row.meetsMin)).toBe(true)
+    },
+  )
 
   it('matches the API for hundredth-rounding boundaries and exact binary ties', () => {
     const rounded = computeSolvency({ core: 60.005, actual: 120.005, minimum: 100 })
@@ -233,7 +236,10 @@ describe('ChatWidgets parsing and calculation helpers', () => {
       minimum: 9007199254740992,
     })
     expect(collapsed.keyReview).toBe(true)
-    expect(collapsed.rows.map((row) => row.display)).toEqual(['59.99999999999999', '119.99999999999999'])
+    expect(collapsed.rows.map((row) => row.display)).toEqual([
+      '59.99999999999999',
+      '119.99999999999999',
+    ])
     const scaled = computeSolvency({ core: 11.9998, actual: 23.9998, minimum: 20 })
     expect(scaled.rows.map((row) => row.display)).toEqual(['59.999', '119.999'])
     const spec = parseWidgetBlock(

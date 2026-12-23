@@ -16,12 +16,7 @@ import { Notice } from '../components/Notice'
 import { Select } from '../components/Select'
 import { errorMessage } from '../lib/api'
 import { formatDateTime } from '../lib/dates'
-import {
-  VERSION_STATUS_LABELS,
-  isJobActive,
-  isVersionBusy,
-  type Tone,
-} from '../lib/ingestion'
+import { VERSION_STATUS_LABELS, isJobActive, isVersionBusy, type Tone } from '../lib/ingestion'
 import type { ImportJob, ImportTask, VersionStatus } from '../lib/types'
 import { useResource } from '../lib/useResource'
 
@@ -205,7 +200,8 @@ export function AdminImportsPage() {
         setNotice('当前没有可发布的待发布版本。')
       } else {
         const parts = [`已一键发布 ${result.published_count} 个版本`]
-        if (result.skipped_count > 0) parts.push(`跳过 ${result.skipped_count} 个同制度旧待发布版本`)
+        if (result.skipped_count > 0)
+          parts.push(`跳过 ${result.skipped_count} 个同制度旧待发布版本`)
         if (result.failed_count > 0) parts.push(`${result.failed_count} 个发布失败`)
         setNotice(`${parts.join('，')}。`)
       }

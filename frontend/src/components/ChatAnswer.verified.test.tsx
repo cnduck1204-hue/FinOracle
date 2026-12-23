@@ -141,6 +141,8 @@ it('groups duplicate checks and repeated unmatched value notes without dropping 
   expect(checkRows[0].citations).toEqual([1, 2])
   const noteRows = rows.filter((r) => r.dimension === '核对提示')
   expect(noteRows).toHaveLength(1)
-  expect(noteRows[0].summary).toBe('“61%”、“55%”、“46%”未匹配引用或测算结果，请核对数值或推算依据。')
+  expect(noteRows[0].summary).toBe(
+    '“61%”、“55%”、“46%”未匹配引用或测算结果，请核对数值或推算依据。',
+  )
   expect(noteRows[0].citations).toEqual([1])
 })

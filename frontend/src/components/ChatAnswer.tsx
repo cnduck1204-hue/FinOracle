@@ -690,7 +690,10 @@ export function buildVerificationRows(
 
   const UNMATCHED_VALUE_NOTE =
     /^(?:\[(\d+)\]\s+)?“([^”]+)”(未匹配引用或测算结果，请核对数值或推算依据。)$/
-  const groupedValueNotes = new Map<string, { values: string[]; citations: number[]; suffix: string; row: VerificationRow }>()
+  const groupedValueNotes = new Map<
+    string,
+    { values: string[]; citations: number[]; suffix: string; row: VerificationRow }
+  >()
   for (const note of review?.notes ?? []) {
     if (refs.length > 0 && VALIDITY_NOTE_PATTERN.test(note)) continue
     if (checkDetails.has(note)) continue

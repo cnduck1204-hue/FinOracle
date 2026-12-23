@@ -111,8 +111,13 @@ test('groups import stages by version and keeps each failed job actionable', asy
     error_code: null,
     error_message: null,
   } satisfies Omit<ImportJob, 'id' | 'kind' | 'status'>
-  const parse = { ...baseJob, id: 'parse-job', kind: 'parse', status: 'succeeded' } as const
-  const index = {
+  const parse: ImportJob = {
+    ...baseJob,
+    id: 'parse-job',
+    kind: 'parse',
+    status: 'succeeded',
+  }
+  const index: ImportJob = {
     ...baseJob,
     id: 'index-job',
     kind: 'index',
@@ -120,13 +125,57 @@ test('groups import stages by version and keeps each failed job actionable', asy
     progress_current: 24,
     error_message: '索引暂不可用',
     created_at: '2026-11-20T00:01:00Z',
-  } as const
-  const otherVersion = { ...parse, id: 'other-job', version_id: 'version-two' }
+  }
+  const otherParse: ImportJob = { ...parse, id: 'other-job', version_id: 'version-two' }
   let indexJob: ImportJob = index
-  await page.route('**/api/v1/admin/imports?**', (route) => {
-    const kind = new URL(route.request().url()).searchParams.get('kind')
-    const items = [indexJob, otherVersion, parse].filter((job) => !kind || job.kind === kind)
-    return route.fulfill({ json: { items, total: items.length, page: 1, page_size: 20 } })
+  await page.route('**/api/v1/admin/imports/tasks?**', (route) => {
+    const status = new URL(route.request().url()).searchParams.get('status')
+    const failedTask = {
+      version_id: 'version-one',
+      document_id: baseJob.document_id,
+      document_title: baseJob.document_title,
+      file_name: baseJob.file_name,
+      version_status: indexJob.status === 'failed' ? 'failed' : 'indexing',
+      parse_status: 'completed',
+      published_at: null,
+      created_at: baseJob.created_at,
+      updated_at: indexJob.updated_at,
+      latest_job_id: indexJob.id,
+      parse_job: parse,
+      index_job: indexJob,
+      pipeline_jobs: [],
+      has_active_job: indexJob.status !== 'failed',
+      can_approve: false,
+      can_publish: false,
+      can_retry: indexJob.status === 'failed',
+      replaces_published: false,
+    }
+    const otherTask = {
+      version_id: 'version-two',
+      document_id: baseJob.document_id,
+      document_title: baseJob.document_title,
+      file_name: baseJob.file_name,
+      version_status: 'parsed',
+      parse_status: 'completed',
+      published_at: null,
+      created_at: baseJob.created_at,
+      updated_at: baseJob.updated_at,
+      latest_job_id: otherParse.id,
+      parse_job: otherParse,
+      index_job: null,
+      pipeline_jobs: [],
+      has_active_job: false,
+      can_approve: true,
+      can_publish: false,
+      can_retry: false,
+      replaces_published: false,
+    }
+    const items = [failedTask, otherTask].filter(
+      (task) => !status || task.version_status === status,
+    )
+    return route.fulfill({
+      json: { items, total: items.length, page: 1, page_size: 20, ready_count: 0 },
+    })
   })
   await page.route('**/api/v1/admin/imports/index-job/retry', (route) => {
     indexJob = { ...index, status: 'queued', progress_current: 0, error_message: null }
@@ -139,18 +188,18 @@ test('groups import stages by version and keeps each failed job actionable', asy
   const list = page.getByRole('list', { name: '导入任务列表' })
   await expect(list.getByText(baseJob.file_name, { exact: true })).toHaveCount(2)
   const grouped = list.locator(':scope > li').filter({ hasText: '索引暂不可用' })
-  await expect(grouped.getByRole('link', { name: '查看校验' })).toHaveCount(2)
-  await expect(grouped.getByRole('link', { name: '查看校验' }).first()).toHaveAttribute(
+  await expect(grouped.getByRole('link', { name: '查看校验' })).toHaveCount(1)
+  await expect(grouped.getByRole('link', { name: '查看校验' })).toHaveAttribute(
     'href',
-    '/admin/imports/parse-job',
+    '/admin/imports/index-job',
   )
   await expect(grouped.getByRole('progressbar').first()).toHaveAttribute('aria-valuenow', '100')
   await expect(grouped.getByRole('button', { name: '重试', exact: true })).toBeInViewport()
   await grouped.getByRole('button', { name: '重试', exact: true }).click()
   await expect(list.getByText('排队中', { exact: true })).toBeVisible()
-  await selectCustomOption(page, '任务类型', '建索引')
+  await selectCustomOption(page, '处理状态', '处理失败')
   await page.getByRole('button', { name: '查询', exact: true }).click()
-  await expect(list.getByRole('link', { name: '查看校验' })).toHaveCount(1)
+  await expect(list.getByRole('link', { name: '查看校验' })).toHaveCount(0)
 })
 
 for (const mobile of [false, true]) {
@@ -234,7 +283,7 @@ test('cancel, disable and re-enable synchronize details and reject old logins', 
     await expect(page.getByRole('heading', { name: '账号列表', exact: true })).toBeFocused()
     await expect(detail.getByText('已禁用', { exact: true })).toBeVisible()
     await userPage.reload()
-    await expect(userPage.getByRole('heading', { name: '查制度，核出处' })).toBeVisible()
+    await expect(userPage.getByRole('heading', { name: /查制度，\s*核出处/ })).toBeVisible()
     await expect(userPage.getByRole('link', { name: '登录', exact: true })).toBeVisible()
     await selectCustomOption(page, '账号状态', '已禁用')
     await page.getByRole('button', { name: '查询', exact: true }).click()
