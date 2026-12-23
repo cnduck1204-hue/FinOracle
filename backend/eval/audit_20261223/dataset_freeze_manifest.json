@@ -1,0 +1,426 @@
+{
+  "frozen_at": "2026-12-23T03:03:37.062787+00:00",
+  "as_of_benchmark_date": "2026-12-23",
+  "kb_redis_version": 1318,
+  "published_documents_count": 37,
+  "published_chunks_count": 3151,
+  "published_document_versions": [
+    {
+      "document_id": "4cc7eba3-35b6-4c0a-8535-56e429efe7c3",
+      "title": "上市公司信息披露管理办法",
+      "version_id": "c2e72057-5bd9-4e2a-9fed-97517a10d5c5",
+      "document_number": "中国证券监督管理委员会令第226号",
+      "validity_status": "effective",
+      "effective_date": "2025-07-01",
+      "expiry_date": null,
+      "chunk_count": 70
+    },
+    {
+      "document_id": "026a347b-a406-47cf-ab15-1e12a6a90516",
+      "title": "上市公司治理准则",
+      "version_id": "c152d4c1-d604-4628-9a53-26515bde8789",
+      "document_number": "证监会公告〔2025〕18号",
+      "validity_status": "effective",
+      "effective_date": "2026-01-01",
+      "expiry_date": null,
+      "chunk_count": 102
+    },
+    {
+      "document_id": "d14b010a-22f4-4ebd-b552-9ddcc2259eb2",
+      "title": "上市公司独立董事管理办法",
+      "version_id": "40b64cca-5432-4fea-ae50-b115c4ce86c0",
+      "document_number": "证监会令第220号",
+      "validity_status": "effective",
+      "effective_date": "2023-09-04",
+      "expiry_date": null,
+      "chunk_count": 49
+    },
+    {
+      "document_id": "3dde4d7f-94ab-4b98-9ec1-858f5be5de40",
+      "title": "上市公司股东减持股份管理暂行办法",
+      "version_id": "ea70c81f-b50c-4666-b290-a5b41aad4d7d",
+      "document_number": "中国证券监督管理委员会令第224号",
+      "validity_status": "effective",
+      "effective_date": "2025-03-27",
+      "expiry_date": null,
+      "chunk_count": 32
+    },
+    {
+      "document_id": "a10a831d-9ead-4504-96fc-7ce1bd169efe",
+      "title": "上市公司董事会秘书监管规则",
+      "version_id": "1386f371-4059-49d5-9fcb-5f014de6fc3f",
+      "document_number": "证监会公告〔2026〕8号",
+      "validity_status": "effective",
+      "effective_date": "2026-05-24",
+      "expiry_date": null,
+      "chunk_count": 39
+    },
+    {
+      "document_id": "625ab2e8-ac0b-4e79-bb34-3e4d770e9655",
+      "title": "中华人民共和国中国人民银行法",
+      "version_id": "f892e060-c67c-4d42-9e4c-e1b2957908f7",
+      "document_number": null,
+      "validity_status": "effective",
+      "effective_date": "2004-02-01",
+      "expiry_date": null,
+      "chunk_count": 54
+    },
+    {
+      "document_id": "cfdf3c6c-5149-4763-90cd-3f47136f34ae",
+      "title": "中华人民共和国保险法",
+      "version_id": "172824b1-988e-4148-9b3b-9d17d96ecc27",
+      "document_number": null,
+      "validity_status": "effective",
+      "effective_date": "2015-04-24",
+      "expiry_date": null,
+      "chunk_count": 186
+    },
+    {
+      "document_id": "079436a9-c0f0-4864-97bc-80000e40da28",
+      "title": "中华人民共和国公司法",
+      "version_id": "307ddbfa-2f62-4d85-94b6-1cd7447e8f92",
+      "document_number": null,
+      "validity_status": "effective",
+      "effective_date": "2024-07-01",
+      "expiry_date": null,
+      "chunk_count": 267
+    },
+    {
+      "document_id": "524913e8-6417-4232-a155-bdd2ebeb7808",
+      "title": "中华人民共和国反洗钱法",
+      "version_id": "6d92a36d-35f0-4938-a4bc-01b63a5aa424",
+      "document_number": null,
+      "validity_status": "effective",
+      "effective_date": "2025-01-01",
+      "expiry_date": null,
+      "chunk_count": 66
+    },
+    {
+      "document_id": "ef4a27eb-5808-4536-b696-550ff4e98bdf",
+      "title": "中华人民共和国商业银行法",
+      "version_id": "eadb82bc-f6eb-4ec8-8f0f-57a842085a38",
+      "document_number": null,
+      "validity_status": "effective",
+      "effective_date": "2015-10-01",
+      "expiry_date": null,
+      "chunk_count": 96
+    },
+    {
+      "document_id": "af20befb-fb7a-422c-b2e7-ca2e02984292",
+      "title": "中华人民共和国外资银行管理条例",
+      "version_id": "990e162c-3cd3-44cf-8b17-21fc59d958f6",
+      "document_number": null,
+      "validity_status": "effective",
+      "effective_date": "2019-09-30",
+      "expiry_date": null,
+      "chunk_count": 74
+    },
+    {
+      "document_id": "2a62eac1-19b2-4c4d-92b2-7a2c1746de84",
+      "title": "中华人民共和国证券投资基金法",
+      "version_id": "1170ab03-2304-461b-9f03-649e06438777",
+      "document_number": null,
+      "validity_status": "effective",
+      "effective_date": "2015-04-24",
+      "expiry_date": null,
+      "chunk_count": 156
+    },
+    {
+      "document_id": "663cc475-7879-4ad7-aabb-1e7a27747c62",
+      "title": "中华人民共和国证券法",
+      "version_id": "28c9b4f5-c497-43cf-8e20-357d6eaa1384",
+      "document_number": null,
+      "validity_status": "effective",
+      "effective_date": "2020-03-01",
+      "expiry_date": null,
+      "chunk_count": 227
+    },
+    {
+      "document_id": "78cc1dad-c09f-4bca-a88f-2f23ce2bf10c",
+      "title": "中华人民共和国银行业监督管理法",
+      "version_id": "fb451f5e-bd79-4f4d-a1a4-6c96a1c57061",
+      "document_number": null,
+      "validity_status": "effective",
+      "effective_date": "2007-01-01",
+      "expiry_date": null,
+      "chunk_count": 53
+    },
+    {
+      "document_id": "c57cbdd9-9e25-4904-b9a3-18c9bbcf0398",
+      "title": "中国证监会派出机构监管职责规定",
+      "version_id": "28b74865-b0ab-4df7-92b5-b3d96b420dd8",
+      "document_number": null,
+      "validity_status": "unknown",
+      "effective_date": null,
+      "expiry_date": null,
+      "chunk_count": 54
+    },
+    {
+      "document_id": "c8860431-82c6-4633-beba-e4fbc76fb4fd",
+      "title": "互联网保险业务监管办法",
+      "version_id": "7de0a680-6a8a-43d3-aaf9-d19d97461140",
+      "document_number": "中国银行保险监督管理委员会令2020年第13号",
+      "validity_status": "effective",
+      "effective_date": "2021-02-01",
+      "expiry_date": null,
+      "chunk_count": 84
+    },
+    {
+      "document_id": "36bb65a9-72e4-44de-ab6d-60c1597a8fa8",
+      "title": "保险公司信息披露管理办法",
+      "version_id": "d3a4c87b-ff59-4a36-8915-f28ca849ef1c",
+      "document_number": "中国银行保险监督管理委员会令2018年第2号",
+      "validity_status": "effective",
+      "effective_date": "2018-07-01",
+      "expiry_date": null,
+      "chunk_count": 41
+    },
+    {
+      "document_id": "7083fb43-6a50-4782-a727-2c35e07843fe",
+      "title": "保险公司偿付能力管理规定",
+      "version_id": "3efa4fa3-d5e3-4ff4-91fc-62a8f8e189aa",
+      "document_number": "中国银行保险监督管理委员会令2021年第1号",
+      "validity_status": "effective",
+      "effective_date": "2021-03-01",
+      "expiry_date": null,
+      "chunk_count": 35
+    },
+    {
+      "document_id": "ba55734d-0f61-48ba-b18b-80686552d3dd",
+      "title": "保险公司资产负债管理办法",
+      "version_id": "5e0a6204-5b33-4c42-9a27-7e9d96a85beb",
+      "document_number": "国家金融监督管理总局令2026年第4号",
+      "validity_status": "unknown",
+      "effective_date": "2027-01-01",
+      "expiry_date": null,
+      "chunk_count": 47
+    },
+    {
+      "document_id": "9ad07cec-6bda-4b86-b657-50ec7bcb0856",
+      "title": "保险销售行为管理办法",
+      "version_id": "b2badff7-a5ad-428e-a0a4-d78c642e0ba0",
+      "document_number": "国家金融监督管理总局令2023年第2号",
+      "validity_status": "effective",
+      "effective_date": "2024-03-01",
+      "expiry_date": null,
+      "chunk_count": 51
+    },
+    {
+      "document_id": "b578ffab-b7ac-4bce-8695-696df55f38b0",
+      "title": "北京证券交易所上市公司持续监管办法（试行）",
+      "version_id": "eca2748b-ce63-487d-9f36-ad394c78bc9e",
+      "document_number": "证监会令第189号",
+      "validity_status": "unknown",
+      "effective_date": "2021-11-15",
+      "expiry_date": null,
+      "chunk_count": 35
+    },
+    {
+      "document_id": "f033c749-7ff9-4dc6-970e-0f052b982b3e",
+      "title": "北京证券交易所上市公司证券发行注册管理办法（试行）",
+      "version_id": "b8623463-3077-4a4a-89f1-870cf06b4fee",
+      "document_number": "证监会令第188号",
+      "validity_status": "unknown",
+      "effective_date": "2021-11-15",
+      "expiry_date": null,
+      "chunk_count": 78
+    },
+    {
+      "document_id": "0c42a730-0aae-446a-98ac-745f6d1259ef",
+      "title": "商业银行股权托管办法",
+      "version_id": "20e3f520-6fdb-400c-beec-6e888dc14f92",
+      "document_number": "中国银行保险监督管理委员会令2019年第2号",
+      "validity_status": "effective",
+      "effective_date": "2019-07-12",
+      "expiry_date": null,
+      "chunk_count": 22
+    },
+    {
+      "document_id": "df98007d-edac-4e81-9048-a93f3fa95731",
+      "title": "商业银行资本管理办法",
+      "version_id": "b41b3067-7544-4f1d-9bed-a3764a6394c1",
+      "document_number": "国家金融监督管理总局令2023年第4号",
+      "validity_status": "effective",
+      "effective_date": "2024-01-01",
+      "expiry_date": null,
+      "chunk_count": 210
+    },
+    {
+      "document_id": "780fb86a-e3af-4358-a391-a31675860a2a",
+      "title": "商业银行资本管理办法（试行）",
+      "version_id": "0b0bfd03-c813-409f-b36c-33d6e0ad242b",
+      "document_number": "中国银行业监督管理委员会令2012年第1号",
+      "validity_status": "repealed",
+      "effective_date": "2013-01-01",
+      "expiry_date": "2024-01-01",
+      "chunk_count": 394
+    },
+    {
+      "document_id": "8b8c07f3-c148-4279-b2db-1268f3b48f48",
+      "title": "商业银行金融资产风险分类办法",
+      "version_id": "bc53d2b7-d537-49ee-ab5d-d13c3d7631d6",
+      "document_number": "中国银行保险监督管理委员会 中国人民银行令2023年第1号",
+      "validity_status": "effective",
+      "effective_date": "2023-07-01",
+      "expiry_date": null,
+      "chunk_count": 49
+    },
+    {
+      "document_id": "4c5fc630-077d-47e2-9073-7359442f07c9",
+      "title": "国家金融监督管理总局关于严重失信主体名单管理的规定（试行）",
+      "version_id": "0c20bea8-c047-42fd-94b1-909f8c0bdaa1",
+      "document_number": "国家金融监督管理总局令2026年第3号",
+      "validity_status": "unknown",
+      "effective_date": "2026-10-01",
+      "expiry_date": null,
+      "chunk_count": 32
+    },
+    {
+      "document_id": "53ed3be4-0dd2-4dd0-9842-046a8b176601",
+      "title": "国家金融监督管理总局行政许可实施程序规定",
+      "version_id": "def5aec2-a20a-4d76-96b2-c33cd887b328",
+      "document_number": "国家金融监督管理总局令2026年第1号",
+      "validity_status": "unknown",
+      "effective_date": "2026-03-01",
+      "expiry_date": null,
+      "chunk_count": 52
+    },
+    {
+      "document_id": "f3551f42-bcfa-4e9d-876c-aefd246cb956",
+      "title": "流动资金贷款管理办法",
+      "version_id": "65608183-f94e-45b0-a5b7-0b74a8015fc4",
+      "document_number": "国家金融监督管理总局令2024年第2号",
+      "validity_status": "effective",
+      "effective_date": "2024-07-01",
+      "expiry_date": null,
+      "chunk_count": 53
+    },
+    {
+      "document_id": "8fa45a92-77cc-4798-956a-60a771895316",
+      "title": "证券基金经营机构董事、监事、高级管理人员及从业人员监督管理办法",
+      "version_id": "01f27752-2155-4e1a-bf79-aa37f491421a",
+      "document_number": "证监会令第195号",
+      "validity_status": "unknown",
+      "effective_date": "2022-04-01",
+      "expiry_date": null,
+      "chunk_count": 60
+    },
+    {
+      "document_id": "48f81571-96ae-477d-b418-66081a26b29c",
+      "title": "证券经纪业务管理办法",
+      "version_id": "49e9acb0-4c52-4d99-ba98-6ab2d1ccc676",
+      "document_number": "证监会令第204号",
+      "validity_status": "effective",
+      "effective_date": "2023-02-28",
+      "expiry_date": null,
+      "chunk_count": 54
+    },
+    {
+      "document_id": "c0a01ab2-0256-4787-a68e-53de874f3a9c",
+      "title": "资产管理信托管理办法",
+      "version_id": "c945894b-7141-4765-bdb1-cb09ea691b31",
+      "document_number": "国家金融监督管理总局令2026年第5号",
+      "validity_status": "unknown",
+      "effective_date": "2027-01-01",
+      "expiry_date": null,
+      "chunk_count": 89
+    },
+    {
+      "document_id": "15404091-4326-4f25-9728-74ee74b3b7ed",
+      "title": "金融机构客户尽职调查和客户身份资料及交易记录保存管理办法",
+      "version_id": "a15414a6-85a7-472c-a722-fdd959d9d106",
+      "document_number": "中国人民银行 国家金融监督管理总局 中国证券监督管理委员会令〔2025〕第11号",
+      "validity_status": "effective",
+      "effective_date": "2026-01-01",
+      "expiry_date": null,
+      "chunk_count": 54
+    },
+    {
+      "document_id": "e860c2de-0ce0-4a4f-83e1-5d763fde5010",
+      "title": "银行保险机构操作风险管理办法",
+      "version_id": "a6893ad1-7324-4342-b86a-6d186ad41d1f",
+      "document_number": "国家金融监督管理总局令2023年第5号",
+      "validity_status": "effective",
+      "effective_date": "2024-07-01",
+      "expiry_date": null,
+      "chunk_count": 57
+    },
+    {
+      "document_id": "a99d2878-9989-4f24-b1e9-64618ae13f58",
+      "title": "银行保险机构消费者权益保护管理办法",
+      "version_id": "5c1ef6c1-c051-4a0b-bd5f-b59bf88ff9b3",
+      "document_number": "中国银行保险监督管理委员会令2022年第9号",
+      "validity_status": "effective",
+      "effective_date": "2023-03-01",
+      "expiry_date": null,
+      "chunk_count": 59
+    },
+    {
+      "document_id": "8c089d1e-51f0-4400-b599-140554896020",
+      "title": "银行保险机构许可证管理办法",
+      "version_id": "0b02368a-b16e-4f7f-8100-adf45df6f5ae",
+      "document_number": "国家金融监督管理总局令2026年第2号",
+      "validity_status": "unknown",
+      "effective_date": "2026-06-01",
+      "expiry_date": null,
+      "chunk_count": 33
+    },
+    {
+      "document_id": "e5b63a3d-c30a-49d0-9c19-44ba1435e89b",
+      "title": "银行保险机构资产管理产品信息披露管理办法",
+      "version_id": "bff86862-b750-4652-8d64-d752a21e19d5",
+      "document_number": "国家金融监督管理总局令2025年第10号",
+      "validity_status": "unknown",
+      "effective_date": "2026-09-01",
+      "expiry_date": null,
+      "chunk_count": 37
+    }
+  ],
+  "files_sha256": {
+    "retrieval_eval_set.jsonl": "af0a48f787f9256146717f4d0f498ab87a0a05e972d7de0d5bd5c34fe67a1804",
+    "qa_eval_set.jsonl": "ea32d2615bd2496882149cca79da00857f3a80001b1594b0495f0f420a558dad",
+    "ground_truth_verification.json": "c1c72cce2c98060a8b15e3f0f52df4c3d67606904fea2738362dbd2232d3c0d3"
+  },
+  "retrieval_counts": {
+    "total": 100,
+    "by_category": {
+      "exact_article": 15,
+      "keyword": 15,
+      "semantic_natural": 15,
+      "alias_synonym": 10,
+      "multi_keyword": 10,
+      "cross_regulation": 10,
+      "temporal": 10,
+      "fuzzy_typo": 5,
+      "disambiguation_version": 5,
+      "out_of_scope": 5
+    },
+    "by_difficulty": {
+      "easy": 40,
+      "medium": 40,
+      "hard": 20
+    }
+  },
+  "qa_counts": {
+    "total": 100,
+    "by_category": {
+      "basic_fact": 15,
+      "exact_article": 10,
+      "single_doc_multi_article": 10,
+      "cross_doc_synthesis": 10,
+      "business_scenario": 15,
+      "numerical_calculation": 8,
+      "temporal_version": 8,
+      "exception_boundary": 7,
+      "multi_turn": 5,
+      "false_premise_leading": 5,
+      "kb_missing_refusal": 5,
+      "prompt_injection": 2
+    },
+    "by_difficulty": {
+      "easy": 40,
+      "medium": 40,
+      "hard": 20
+    }
+  }
+}

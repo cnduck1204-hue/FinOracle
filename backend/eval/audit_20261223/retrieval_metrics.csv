@@ -1,0 +1,4 @@
+pipeline,total_queries,normal_denominator,request_success_rate,hit@1,hit@3,hit@5,hit@10,doc_hit@5,precision@5,recall@5,recall@10,mrr@10,ndcg@10,temporal_filter_accuracy,temporal_hard_isolation_rate,oos_recognition_not_high_rate,oos_recognition_low_rate,client_mean_ms,client_p50_ms,client_p95_ms,client_p99_ms,cold_mean_ms,warm_mean_ms,embed_cache_hits,cache_hits
+structured-hybrid,100,93,1.0,0.9032,0.9677,0.9785,1.0,0.9785,0.2215,0.9238,0.9713,0.9394,0.9268,1.0,1.0,1.0,0.2,71.49,17.92,306.51,323.25,143.78,16.95,57,0
+graph-hybrid,100,93,1.0,0.9032,0.9677,0.9785,1.0,0.9785,0.2215,0.9238,0.983,0.9394,0.9317,1.0,1.0,1.0,0.2,81.83,25.24,316.02,386.83,147.16,32.55,57,0
+graph-hybrid-rerank,100,93,1.0,0.8817,1.0,1.0,1.0,1.0,0.228,0.9462,0.9722,0.9355,0.9282,1.0,1.0,1.0,0.0,260.17,218.86,530.65,654.65,309.71,224.29,58,0

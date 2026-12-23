@@ -41,7 +41,8 @@ uv run uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
 | `DASHSCOPE_API_KEY` | 阿里云百炼向量化密钥（worker 入库与 API 检索均需要） |
 | `EMBEDDING_MODEL` / `EMBEDDING_DIMENSION` / `MILVUS_URI` | 默认 `text-embedding-v4`、1024 维；更换模型后写入新 Milvus 集合 |
 | `DEEPSEEK_API_KEY` / `CHAT_MODEL` / `CHAT_BASE_URL` | `dsh` 模型配置，默认 `deepseek-flash` |
-| `CHAT_DSH_TOKEN` / `CHAT_DSH_URL` / `CHAT_DSH_CONTEXT_WINDOW` | FastAPI 与 `dsh` 桥接配置，默认上下文窗口 32768 tokens |
+| `CHAT_DSH_TOKEN` / `CHAT_DSH_URL` / `CHAT_DSH_CONTEXT_WINDOW` | FastAPI 与 `dsh` 桥接配置，配置默认值及本机连接方式见 [dsh 说明](dsh/README.md) |
+| `CHAT_VERIFIED_LOOKUP` | 默认为 `true`。无历史、无附件时优先尝试直接核验，详见[问答执行](../docs/llm-architecture.md#问答执行) |
 
 ## 文档解析 CLI
 

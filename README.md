@@ -38,6 +38,8 @@ compose.yaml    前后端完整本地开发环境
 
 ## 文档索引
 
+- [阶段性修改说明与验证结果](docs/release-notes.md)
+
 - [后端说明](backend/README.md)：配置项、本机调试、文档解析与测试命令
 - [前端说明](frontend/README.md)：前端功能、本地开发、认证约定与测试
 - [dsh 问答运行时](backend/dsh/README.md)：问答模型配置、本机调试与独立测试

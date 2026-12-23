@@ -4,18 +4,21 @@
 
 API 只根据本轮问题的数值与决策词组合、例外和冲突信号，给私有 DSH 契约设置布尔 `think`；不读取附件、历史或评测标签来分级。命中时 Flash 使用 `low`，其他轮次关闭思考。旧契约省略该字段仍关闭。前端没有控制模型或思考预算的权限。分级是启发式判断，不保证覆盖所有复杂题，特别是省略场景的追问。
 
-仍为一次原生 Agent Loop，默认至多 8 次模型调用、6 次工具执行、单次输出 2048 Token（含推理）、整轮 30 秒。工具后由 SDK 在同一轮回传必要的思考内容，不向客户端或历史输出思考过程。私有 `trace.reasoning_effort` 记录请求档位，实际消耗按模型 `usage` 核算。若发生兼容或时延问题，将 `CHAT_RISK_THINKING=false` 并重新创建 API 容器；不在失败后自动另发一轮模型请求。
+进入 Agent Loop 后，默认每轮最多调用模型 8 次、执行工具 8 次，整轮超时为 30 秒。单次模型输出上限为 4096 Token。调用预算和超时见[后端配置](../backend/app/core/config.py)，输出上限见[运行时桥接](../backend/dsh/bridge.mjs)。工具后由 SDK 在同一轮回传必要的思考内容，不向客户端或历史输出思考过程。私有 `trace.reasoning_effort` 记录请求档位，实际消耗按模型 `usage` 核算。若发生兼容或时延问题，将 `CHAT_RISK_THINKING=false` 并重新创建 API 容器；不在失败后自动另发一轮模型请求。
 
 ## 问答执行
 
-每个问答轮次由 DeepSeek Harness（`dsh`）运行一个 Agent。模型收到原问题、已授权的会话上下文和工具，可以直接作答、向用户澄清，或组合工具查证。证据不足时，模型说明缺口并给出有依据的解释。FastAPI 执行工具、核对引用与资料范围，并保存交付结果。
+默认开启 `CHAT_VERIFIED_LOOKUP`。没有历史和附件时，FastAPI 先尝试[直接核验](../backend/app/agent/verified_lookup.py)。若已返回完整响应，本轮结束。其余情况进入 DeepSeek Harness（`dsh`）的 Agent Loop。模型收到原问题、已授权的会话上下文和工具，可以直接作答、向用户澄清，或组合工具查证。证据不足时，模型说明缺口并给出有依据的解释。FastAPI 执行工具、核对引用与资料范围，并保存交付结果。
 
 ```mermaid
 flowchart LR
     UI["工作台"] --> API["FastAPI 鉴权与轮次登记"]
     API --> History["MySQL 已交付对话"]
     History --> Agent["dsh Agent Loop"]
-    API --> Agent
+    API -->|无历史、无附件且启用| Lookup["直接核验"]
+    Lookup -->|已生成响应| UI
+    Lookup -->|未完成| Agent
+    API -->|跳过直接核验| Agent
     Agent <-->|"原生工具调用"| Tools["FastAPI 制度工具"]
     Tools --> RAG["检索管线与已发布资料"]
     Agent -->|"正文增量"| API
@@ -26,7 +29,7 @@ flowchart LR
     Guard -->|"SSE 正文和引用"| UI
 ```
 
-`dsh` 自主运行原生 Agent Loop，仅保留宽松的模型调用安全上限（防死循环）、请求超时与取消。FastAPI 校验工具参数、资料范围、调用预算与重复调用，每轮默认最多执行 6 个不同的有效工具请求（由 `backend/app/agent/tools.py` 中的 `MAX_TOOL_EXECUTIONS` 定义）。配置与部署见 [运行时连接](../backend/app/agent/dsh.py)、[dsh 说明](../backend/dsh/README.md) 与 [DSH 集成决策记录](adr-dsh-runtime-integration.md)。
+`dsh` 自主运行原生 Agent Loop，仅保留宽松的模型调用安全上限（防死循环）、请求超时与取消。FastAPI 校验工具参数、资料范围、调用预算与重复调用。配置与部署见 [运行时连接](../backend/app/agent/dsh.py)、[dsh 说明](../backend/dsh/README.md) 与 [DSH 集成决策记录](adr-dsh-runtime-integration.md)。
 
 ## 工具与证据
 
@@ -37,7 +40,7 @@ flowchart LR
 | `get_document_status` | 核对版本、时效与日期。版次线索“2020年版”和适用时间“2020年”有不同含义。 |
 | `get_related_documents` | 按资料范围查询已发布制度之间的明示关系或已确认关系，并附原文。详见[制度关系图](knowledge-graph.md)。 |
 | `compare_document_versions` | 对比条文变化，优先返回条文级引用。有多个可能的前身时列出候选。服务端按目标版本生成对比卡。 |
-| `calculate_regulatory_ratio` | 测算资本充足率、偿付能力、资产分类下限或法定期限。以未舍入的值判定达标情况，返回计算结果及可取得的条文。 |
+| `calculate_regulatory_ratio` | 测算资本充足率、偿付能力、资产分类下限、法定期限、保险资产负债管理指标和法定公积金提取或转增。以未舍入的值判定达标情况，返回计算结果及可取得的条文。 |
 | `get_document_outline` | 获取章节和代表性条文，优先保留关注主题。 |
 | `reuse_answer_evidence` | 在当前会话中重新核对原答复的引用。只给仍可访问的出处签发新标记，并报告无法复核的数量。 |
 

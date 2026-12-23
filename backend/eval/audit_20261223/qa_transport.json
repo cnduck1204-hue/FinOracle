@@ -1,0 +1,28 @@
+{
+  "count": 100,
+  "success": 100,
+  "protocol_failures": [],
+  "status": {
+    "answered": 95,
+    "partial": 5
+  },
+  "with_citations": 95,
+  "ttft_ms": {
+    "count": 100,
+    "mean": 1953.37,
+    "p50": 1522.5,
+    "p95": 6030.89,
+    "p99": 7201.43,
+    "min": 12.7,
+    "max": 8125.3
+  },
+  "total_ms": {
+    "count": 100,
+    "mean": 4331.15,
+    "p50": 4034.95,
+    "p95": 9515.55,
+    "p99": 11154.69,
+    "min": 15.3,
+    "max": 13242.4
+  }
+}

@@ -1,3 +1,10 @@
 work/
 results_v*.json
 results_ultimate_*.json
+
+# Local evaluation logs include chat sessions, intermediate output and answer keys.
+audit_*/qa_raw_results.jsonl
+audit_*/retrieval_raw_*.json*
+audit_*/review_key.json
+audit_*/blind_review.jsonl
+work-*/

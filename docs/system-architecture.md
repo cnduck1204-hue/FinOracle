@@ -77,11 +77,11 @@ FinOracle 是面向金融合规场景的知识问答与条文溯源工作台，�
 
 ### 4.1 独立运行时与桥接协议（`backend/dsh/bridge.mjs` + `app/agent/dsh.py`）
 - **`dsh` 容器（`:8091`）**：基于 `@deepseek-ai/dsh` 封装 `finoracle-bridge`，仅监听 Compose 内网并校验 `FINORACLE_DSH_TOKEN`（常量时间比较）。每次请求按 `turn_id` 创建独立的内存态运行会话，禁用 JSONL 落盘与自动压缩；`read_only` 根文件系统 + `tmpfs` 保证无状态，重启后由 MySQL 恢复业务历史。
-- **NDJSON 帧协议**：FastAPI 通过 `app/agent/dsh.py` 向 `dsh` 发起流式 POST，逐行读取 NDJSON 帧（正文增量、模型步骤、工具调用请求 `type: "tool"`），处理 409 冲突重试（最多 6 次）、单轮总超时（`CHAT_TIMEOUT_SECONDS`）与客户端取消信号透传，限制每轮最多 `MAX_MODEL_CALLS = 8` 次模型调用。
+- **NDJSON 帧协议**：FastAPI 通过 `app/agent/dsh.py` 向 `dsh` 发起流式 POST，逐行读取 NDJSON 帧（正文增量、模型步骤、工具调用请求 `type: "tool"`），处理 409 冲突（含首次请求共最多尝试 6 次）、单轮总超时（`CHAT_TIMEOUT_SECONDS`）与客户端取消信号透传，调用预算见 [LLM 架构](llm-architecture.md#逐轮推理分级)。
 
 ### 4.2 会话上下文与 8 个原生制度工具
 - **上下文裁剪（`app/agent/context.py`）**：从 MySQL `chat_sessions` / `chat_session_events` 提取当前会话最近至多 12 轮已交付问答，注入前按当前制度发布状态与请求 `document_ids` 过滤不可见轮次；历史文本作为参考资料而非系统指令注入。
-- **工具网关 `ChatTools`（`app/agent/tools.py`）**：对模型发起的工具调用执行 Pydantic 严格校验（`extra="forbid"`）、重复调用去重（`ALREADY_SEARCHED`）与预算控制（`MAX_TOOL_EXECUTIONS = 6`），并通过 `TurnEvidence` 为每条返回依据签发本轮不透明证据标记（`[[e...]]`），不向模型暴露内部切片 ID：
+- **工具网关 `ChatTools`（`app/agent/tools.py`）**：对模型发起的工具调用执行 Pydantic 严格校验（`extra="forbid"`）、重复调用去重（`ALREADY_SEARCHED`）与预算控制，并通过 `TurnEvidence` 为每条返回依据签发本轮不透明证据标记（`[[e...]]`），不向模型暴露内部切片 ID：
 
 | 工具名 | 实现文件 | 核心行为 |
 | --- | --- | --- |
@@ -90,7 +90,7 @@ FinOracle 是面向金融合规场景的知识问答与条文溯源工作台，�
 | `get_document_status` | `agent/regulations.py` | 查询发布版的文号、时效状态（`effective`/`repealed` 等）、生效与核验日期 |
 | `get_related_documents` | `agent/relations.py` | 查询条文写明或管理员确认的废止、修订、依据、引用关系（排除 `semantic` 推断），最多返回 6 条并附证据标记 |
 | `compare_document_versions` | `agent/version_diff.py` → `services/version_diff.py` | 对比同一制度的新旧版本条文差异，返回新增/删除/修订摘要 |
-| `calculate_regulatory_ratio` | `agent/calculator.py` | 测算资本充足率、偿付能力、资产分类下限或法定期限，返回计算结果与条文依据 |
+| `calculate_regulatory_ratio` | `agent/calculator.py` | 返回测算结果与条文依据，支持类型见[工具与证据](llm-architecture.md#工具与证据) |
 | `get_document_outline` | `agent/outline.py` | 获取章节目录和代表性条文，优先保留关注主题 |
 | `reuse_answer_evidence` | `agent/tools.py` | 总结或改写历史答复时，按 `turn_id` 复核原引用当前可见性并重新签发本轮标记 |
 
